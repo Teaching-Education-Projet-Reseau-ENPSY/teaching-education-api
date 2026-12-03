@@ -1,7 +1,7 @@
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /workspace
 COPY . .
-RUN mvn -q -DskipTests package
+RUN mvn -B -ntp -DskipTests -Dmaven.wagon.http.retryHandler.count=5 -Daether.connector.http.retryHandler.count=5 package
 
 FROM eclipse-temurin:21-jre
 WORKDIR /app
