@@ -1,5 +1,5 @@
 lock:
-  generatedAt: 2026-12-02T08:55:48.504Z
+  generatedAt: 2026-12-06T15:30:53.912Z
   initializrVersion: 4.3.0
   templates:
     backend-spring-hexagonal: 0.1.0
@@ -21,13 +21,12 @@ lock:
     - FEATURES.md
     - src/main/java/com/yowyob/teachingeducation/adapter/out/kernel/KernelWebClientConfiguration.java
     - src/main/java/com/yowyob/teachingeducation/adapter/out/kernel/AuthKernelClient.java
+    - src/main/java/com/yowyob/teachingeducation/adapter/out/kernel/KycKernelClient.java
     - src/main/java/com/yowyob/teachingeducation/adapter/out/kernel/RolesKernelClient.java
     - src/main/java/com/yowyob/teachingeducation/adapter/out/kernel/AdministrationKernelClient.java
     - src/main/java/com/yowyob/teachingeducation/adapter/out/kernel/OrganizationKernelClient.java
-    - src/main/java/com/yowyob/teachingeducation/adapter/out/kernel/KycKernelClient.java
     - src/main/java/com/yowyob/teachingeducation/adapter/out/kernel/FileKernelClient.java
     - src/main/java/com/yowyob/teachingeducation/adapter/out/kernel/NotificationKernelClient.java
     - src/main/java/com/yowyob/teachingeducation/adapter/out/kernel/PaymentKernelClient.java
-    - src/main/java/com/yowyob/teachingeducation/adapter/out/kernel/BillingKernelClient.java
-    - src/main/java/com/yowyob/teachingeducation/adapter/out/kernel/SearchKernelClient.java
+    - src/main/java/com/yowyob/teachingeducation/adapter/out/kernel/PlanKernelClient.java
     - API_USAGE.md

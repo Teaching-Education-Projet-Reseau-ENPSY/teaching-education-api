@@ -8,6 +8,5 @@
 | actuator | observability | - | src/main/resources/application.yml |
 | docker | delivery | - | Dockerfile, docker-compose.yml, docker-compose.prod.yml |
 | github-actions | delivery | - | .github/workflows/ci.yml |
-| minio | custom | - | - |
 
 Ce fichier est généré par le moteur de features Yowyob. Il sert de contrat entre les choix Initializr et le code produit.

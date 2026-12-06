@@ -31,7 +31,7 @@ infrastructure:
     redis: disabled
     kafka: disabled
     elasticsearch: disabled
-    minio: shared
+    minio: disabled
 deployment:
   mode: docker-compose
   domain: teaching-education.yowyob.com
@@ -44,12 +44,11 @@ kernel:
   clientId: teaching-education-api
   consumedServices:
     - AUTH
+    - KYC
     - ROLES
     - ADMINISTRATION
     - ORGANIZATION
-    - KYC
     - FILE
     - NOTIFICATION
     - PAYMENT
-    - BILLING
-    - SEARCH
+    - PLAN

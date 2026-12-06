@@ -1,6 +1,6 @@
 {
   "engineVersion": "0.1.0",
-  "generatedAt": "2026-12-02T08:55:48.457Z",
+  "generatedAt": "2026-12-06T15:30:53.777Z",
   "selected": [
     {
       "name": "postgresql",
@@ -63,15 +63,7 @@
       "files": [
         ".github/workflows/ci.yml"
       ]
-    },
-    {
-      "name": "minio",
-      "category": "custom",
-      "env": [],
-      "files": []
     }
   ],
-  "unsupported": [
-    "minio"
-  ]
+  "unsupported": []
 }

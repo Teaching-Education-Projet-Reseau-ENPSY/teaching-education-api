@@ -5,4 +5,4 @@ capabilities:
   redis: disabled
   kafka: disabled
   elasticsearch: disabled
-  minio: shared
+  minio: disabled

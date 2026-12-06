@@ -12,11 +12,13 @@ import com.yowyob.teachingeducation.adapter.in.web.KernelApiException;
 public class PaymentKernelClient {
 
   private static final Duration TIMEOUT = Duration.ofSeconds(10);
-  private static final String BASE_PATH = "/api/payments";
+  private static final String TARGET = "Kernel /api/payments";
+  private final String basePath;
   private final WebClient kernelWebClient;
 
   public PaymentKernelClient(WebClient kernelWebClient) {
     this.kernelWebClient = kernelWebClient;
+    this.basePath = "/api/payments";
   }
 
   public Mono<String> get(String path) {
@@ -46,16 +48,22 @@ public class PaymentKernelClient {
         .timeout(TIMEOUT)
         .onErrorMap(WebClientResponseException.class,
             error -> new KernelApiException(error.getStatusCode().value(),
-                "Kernel " + BASE_PATH + " a répondu " + error.getStatusCode().value(), error))
+                TARGET + " a répondu " + error.getStatusCode().value(), error))
         .onErrorMap(TimeoutException.class,
-            error -> new KernelApiException(504, "Kernel " + BASE_PATH + " n'a pas répondu dans les "
+            error -> new KernelApiException(504, TARGET + " n'a pas répondu dans les "
                 + TIMEOUT.toSeconds() + "s", error));
   }
 
+  /**
+   * Chemin relatif au préfixe du service (`/items`), ou chemin complet du noyau tel qu'il figure
+   * dans API_USAGE.md (`/api/...`).
+   */
   private String resolve(String path) {
-    if (path == null || path.isBlank() || "/".equals(path)) {
-      return BASE_PATH;
+    if (basePath.isBlank()) {
+      throw new KernelApiException(503, TARGET + " : adresse non configurée");
     }
-    return BASE_PATH + (path.startsWith("/") ? path : "/" + path);
+    if (path == null || path.isBlank() || "/".equals(path)) return basePath;
+    if (path.startsWith("/api/") && !basePath.startsWith("http")) return path;
+    return basePath + (path.startsWith("/") ? path : "/" + path);
   }
 }

@@ -9,7 +9,7 @@ Projet généré par Yowyob Initializr.
 - Architecture hexagonale
 - Web: webflux
 - Persistence: r2dbc
-- Features: postgresql,liquibase,openapi,actuator,docker,github-actions,minio
+- Features: postgresql,liquibase,openapi,actuator,docker,github-actions
 
 ## Démarrer
 
@@ -24,7 +24,7 @@ mvn spring-boot:run
 Services consommés :
 
 ```text
-auth,roles,administration,organization,kyc,file,notification,payment,billing,search
+auth,kyc,roles,administration,organization,file,notification,payment,plan
 ```
 
 Renseigner les secrets réels dans l’environnement d’exécution, jamais dans Git.
