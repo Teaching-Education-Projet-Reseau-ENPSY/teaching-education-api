@@ -1,0 +1,110 @@
+package com.yowyob.teachingeducation.campus.adapter.out.persistence;
+
+import static org.springframework.data.relational.core.query.Criteria.where;
+import static org.springframework.data.relational.core.query.Query.query;
+
+import com.yowyob.teachingeducation.campus.application.port.out.ClasseVirtuelleRepositoryPort;
+import com.yowyob.teachingeducation.campus.domain.ClasseMembre;
+import com.yowyob.teachingeducation.campus.domain.ClasseVirtuelle;
+import com.yowyob.teachingeducation.campus.domain.RoleClasse;
+import com.yowyob.teachingeducation.shared.web.PageDemandee;
+import java.util.UUID;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.r2dbc.core.R2dbcEntityTemplate;
+import org.springframework.data.relational.core.query.Criteria;
+import org.springframework.stereotype.Repository;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
+@Repository
+class ClasseVirtuelleRepositoryAdapter implements ClasseVirtuelleRepositoryPort {
+
+    private final R2dbcEntityTemplate template;
+
+    ClasseVirtuelleRepositoryAdapter(R2dbcEntityTemplate template) {
+        this.template = template;
+    }
+
+    private static Criteria dans(UUID institutionId) {
+        return where("institution_id").is(institutionId);
+    }
+
+    @Override
+    public Mono<ClasseVirtuelle> enregistrer(ClasseVirtuelle classe) {
+        return template.insert(versEntite(classe)).map(ClasseVirtuelleRepositoryAdapter::versDomaine);
+    }
+
+    @Override
+    public Mono<ClasseVirtuelle> mettreAJour(ClasseVirtuelle classe) {
+        return template.update(versEntite(classe)).map(ClasseVirtuelleRepositoryAdapter::versDomaine);
+    }
+
+    @Override
+    public Mono<ClasseVirtuelle> trouver(UUID classeId, UUID institutionId) {
+        return template.selectOne(query(dans(institutionId).and("id").is(classeId)), ClasseVirtuelleEntity.class)
+                .map(ClasseVirtuelleRepositoryAdapter::versDomaine);
+    }
+
+    @Override
+    public Flux<ClasseVirtuelle> page(UUID institutionId, PageDemandee page) {
+        return template.select(ClasseVirtuelleEntity.class)
+                .matching(query(dans(institutionId))
+                        .sort(Sort.by(Sort.Order.desc("cree_le"), Sort.Order.asc("id")))
+                        .limit(page.taille())
+                        .offset(page.decalage()))
+                .all()
+                .map(ClasseVirtuelleRepositoryAdapter::versDomaine);
+    }
+
+    @Override
+    public Mono<Long> compter(UUID institutionId) {
+        return template.count(query(dans(institutionId)), ClasseVirtuelleEntity.class);
+    }
+
+    @Override
+    public Mono<ClasseMembre> enregistrerMembre(ClasseMembre membre) {
+        return template.insert(versEntiteMembre(membre)).map(ClasseVirtuelleRepositoryAdapter::versDomaineMembre);
+    }
+
+    @Override
+    public Mono<Boolean> existeMembre(UUID institutionId, UUID classeId, String utilisateurId, RoleClasse role) {
+        return template.exists(
+                query(dans(institutionId)
+                        .and("classe_id").is(classeId)
+                        .and("utilisateur_id").is(utilisateurId)
+                        .and("role").is(role.name())),
+                ClasseMembreEntity.class);
+    }
+
+    @Override
+    public Flux<ClasseMembre> listerMembres(UUID classeId, UUID institutionId) {
+        return template.select(ClasseMembreEntity.class)
+                .matching(query(dans(institutionId).and("classe_id").is(classeId))
+                        .sort(Sort.by(Sort.Order.asc("role"), Sort.Order.asc("cree_le"))))
+                .all()
+                .map(ClasseVirtuelleRepositoryAdapter::versDomaineMembre);
+    }
+
+    @Override
+    public Mono<Void> retirerMembre(UUID membreId, UUID classeId, UUID institutionId) {
+        return template.delete(
+                query(dans(institutionId).and("classe_id").is(classeId).and("id").is(membreId)),
+                ClasseMembreEntity.class).then();
+    }
+
+    private static ClasseVirtuelleEntity versEntite(ClasseVirtuelle c) {
+        return new ClasseVirtuelleEntity(c.id(), c.institutionId(), c.nom(), c.anneeAcademique(), c.archivee(), c.programmeId(), c.matiereId(), c.creeLe());
+    }
+
+    private static ClasseVirtuelle versDomaine(ClasseVirtuelleEntity e) {
+        return new ClasseVirtuelle(e.id(), e.institutionId(), e.nom(), e.anneeAcademique(), e.archivee(), e.programmeId(), e.matiereId(), e.creeLe());
+    }
+
+    private static ClasseMembreEntity versEntiteMembre(ClasseMembre m) {
+        return new ClasseMembreEntity(m.id(), m.institutionId(), m.classeId(), m.utilisateurId(), m.role().name(), m.creeLe());
+    }
+
+    private static ClasseMembre versDomaineMembre(ClasseMembreEntity e) {
+        return new ClasseMembre(e.id(), e.institutionId(), e.classeId(), e.utilisateurId(), RoleClasse.valueOf(e.role()), e.creeLe());
+    }
+}

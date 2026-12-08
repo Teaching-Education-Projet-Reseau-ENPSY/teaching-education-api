@@ -1,0 +1,491 @@
+  openapi: 3.0.3
+info:
+  title: Module campus (M4) — Programmes, Classes Virtuelles, Inscriptions & Ressources
+  version: 1.0.0
+  description: Contrat OpenAPI du module M4 (CU12, CU13, CU14, CU15, CU16, CU18).
+security:
+  - jeton-kernel: []
+paths:
+  /api/campus/programmes:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+    post:
+      summary: Créer un programme (administrateur)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreerProgrammeRequete' }
+      responses:
+        '201':
+          description: Programme créé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProgrammeReponse' }
+    get:
+      summary: Lister les programmes de l'institution
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Taille'
+      responses:
+        '200':
+          description: Page de programmes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageProgramme' }
+
+  /api/campus/programmes/{programmeId}:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: programmeId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: Consulter un programme
+      responses:
+        '200':
+          description: Détail du programme
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProgrammeReponse' }
+
+  /api/campus/programmes/{programmeId}/publication:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: programmeId, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      summary: Publier un programme (administrateur)
+      responses:
+        '200':
+          description: Programme publié
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProgrammeReponse' }
+
+  /api/campus/programmes/{programmeId}/ues:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: programmeId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Ajouter une unité d'enseignement à un programme
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreerUeRequete' }
+      responses:
+        '201':
+          description: UE créée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UeReponse' }
+    get:
+      summary: Lister les UE d'un programme
+      responses:
+        '200':
+          description: Liste des UE
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/UeReponse' }
+
+  /api/campus/programmes/ues/{ueId}/matieres:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: ueId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Ajouter une matière à une UE
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreerMatiereRequete' }
+      responses:
+        '201':
+          description: Matière créée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatiereReponse' }
+    get:
+      summary: Lister les matières d'une UE
+      responses:
+        '200':
+          description: Liste des matières
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MatiereReponse' }
+
+  /api/campus/inscriptions:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+    post:
+      summary: Inscrire un étudiant à un programme
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InscrireEtudiantRequete' }
+      responses:
+        '201':
+          description: Inscription créée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InscriptionReponse' }
+
+  /api/campus/inscriptions/programmes/{programmeId}:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: programmeId, in: path, required: true, schema: { type: string, format: uuid } }
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/Taille'
+    get:
+      summary: Lister les inscriptions d'un programme
+      responses:
+        '200':
+          description: Page d'inscriptions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageInscription' }
+
+  /api/campus/inscriptions/{inscriptionId}/etat:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: inscriptionId, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      summary: Modifier l'état d'une inscription
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangerEtatInscriptionRequete' }
+      responses:
+        '200':
+          description: Inscription mise à jour
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InscriptionReponse' }
+
+  /api/campus/classes:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+    post:
+      summary: Créer une classe virtuelle
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreerClasseRequete' }
+      responses:
+        '201':
+          description: Classe virtuelle créée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClasseVirtuelleReponse' }
+    get:
+      summary: Lister les classes virtuelles de l'institution
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Taille'
+      responses:
+        '200':
+          description: Page de classes virtuelles
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageClasseVirtuelle' }
+
+  /api/campus/classes/{classeId}:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: classeId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: Consulter une classe virtuelle
+      responses:
+        '200':
+          description: Détail de la classe virtuelle
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClasseVirtuelleReponse' }
+
+  /api/campus/classes/{classeId}/archivage:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: classeId, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      summary: Archiver une classe virtuelle
+      responses:
+        '200':
+          description: Classe virtuelle archivée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClasseVirtuelleReponse' }
+
+  /api/campus/classes/{classeId}/membres:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: classeId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Ajouter un membre ou formateur à une classe virtuelle
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AjouterMembreRequete' }
+      responses:
+        '201':
+          description: Membre ajouté
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClasseMembreReponse' }
+    get:
+      summary: Lister les membres d'une classe virtuelle
+      responses:
+        '200':
+          description: Liste des membres
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ClasseMembreReponse' }
+
+  /api/campus/classes/{classeId}/membres/{membreId}:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: classeId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: membreId, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      summary: Retirer un membre d'une classe virtuelle
+      responses:
+        '204': { description: Membre retiré }
+
+  /api/campus/classes/{classeId}/ressources:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: classeId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Ajouter une ressource pédagogique à une classe
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreerRessourceRequete' }
+      responses:
+        '201':
+          description: Ressource créée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RessourceClasseReponse' }
+    get:
+      summary: Lister les ressources d'une classe
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Taille'
+      responses:
+        '200':
+          description: Page de ressources
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageRessourceClasse' }
+
+  /api/campus/classes/{classeId}/ressources/{ressourceId}/publication:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: classeId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: ressourceId, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      summary: Publier une ressource pédagogique
+      responses:
+        '200':
+          description: Ressource publiée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RessourceClasseReponse' }
+
+  /api/campus/classes/{classeId}/ressources/{ressourceId}:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: classeId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: ressourceId, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      summary: Supprimer une ressource pédagogique
+      responses:
+        '204': { description: Ressource supprimée }
+
+components:
+  securitySchemes:
+    jeton-kernel:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    Institution:
+      name: X-Institution-Id
+      in: header
+      required: true
+      schema: { type: string, format: uuid }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 0, default: 0 }
+    Taille:
+      name: taille
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+  schemas:
+    CreerProgrammeRequete:
+      type: object
+      required: [intitule, annee]
+      properties:
+        intitule: { type: string, maxLength: 255 }
+        annee: { type: string, maxLength: 50 }
+    ProgrammeReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        intitule: { type: string }
+        annee: { type: string }
+        version: { type: integer }
+        etat: { type: string, enum: [BROUILLON, PUBLIE, ARCHIVE] }
+        creeLe: { type: string, format: date-time }
+    PageProgramme:
+      type: object
+      properties:
+        elements: { type: array, items: { $ref: '#/components/schemas/ProgrammeReponse' } }
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer, format: int64 }
+        pages: { type: integer }
+
+    CreerUeRequete:
+      type: object
+      required: [code, intitule, credits]
+      properties:
+        code: { type: string, maxLength: 50 }
+        intitule: { type: string, maxLength: 255 }
+        credits: { type: integer, minimum: 1 }
+    UeReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        programmeId: { type: string, format: uuid }
+        code: { type: string }
+        intitule: { type: string }
+        credits: { type: integer }
+        creeLe: { type: string, format: date-time }
+
+    CreerMatiereRequete:
+      type: object
+      required: [intitule, coefficient]
+      properties:
+        formateurId: { type: string, maxLength: 64 }
+        intitule: { type: string, maxLength: 255 }
+        coefficient: { type: number, minimum: 0.01 }
+    MatiereReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        ueId: { type: string, format: uuid }
+        formateurId: { type: string }
+        intitule: { type: string }
+        coefficient: { type: number }
+        creeLe: { type: string, format: date-time }
+
+    InscrireEtudiantRequete:
+      type: object
+      required: [etudiantId, programmeId]
+      properties:
+        etudiantId: { type: string, maxLength: 64 }
+        programmeId: { type: string, format: uuid }
+    ChangerEtatInscriptionRequete:
+      type: object
+      required: [etat]
+      properties:
+        etat: { type: string, enum: [ACTIVE, SUSPENDUE, ANNULEE] }
+    InscriptionReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        etudiantId: { type: string }
+        programmeId: { type: string, format: uuid }
+        dateInscription: { type: string, format: date }
+        etat: { type: string, enum: [ACTIVE, SUSPENDUE, ANNULEE] }
+        creeLe: { type: string, format: date-time }
+    PageInscription:
+      type: object
+      properties:
+        elements: { type: array, items: { $ref: '#/components/schemas/InscriptionReponse' } }
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer, format: int64 }
+        pages: { type: integer }
+
+    CreerClasseRequete:
+      type: object
+      required: [nom, anneeAcademique]
+      properties:
+        nom: { type: string, maxLength: 255 }
+        anneeAcademique: { type: string, maxLength: 50 }
+        programmeId: { type: string, format: uuid }
+        matiereId: { type: string, format: uuid }
+    ClasseVirtuelleReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        nom: { type: string }
+        anneeAcademique: { type: string }
+        archivee: { type: boolean }
+        programmeId: { type: string, format: uuid }
+        matiereId: { type: string, format: uuid }
+        creeLe: { type: string, format: date-time }
+    PageClasseVirtuelle:
+      type: object
+      properties:
+        elements: { type: array, items: { $ref: '#/components/schemas/ClasseVirtuelleReponse' } }
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer, format: int64 }
+        pages: { type: integer }
+
+    AjouterMembreRequete:
+      type: object
+      required: [utilisateurId, role]
+      properties:
+        utilisateurId: { type: string, maxLength: 64 }
+        role: { type: string, enum: [FORMATEUR, ETUDIANT, TUTEUR] }
+    ClasseMembreReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        classeId: { type: string, format: uuid }
+        utilisateurId: { type: string }
+        role: { type: string, enum: [FORMATEUR, ETUDIANT, TUTEUR] }
+        creeLe: { type: string, format: date-time }
+
+    CreerRessourceRequete:
+      type: object
+      required: [titre, type]
+      properties:
+        titre: { type: string, maxLength: 255 }
+        type: { type: string, enum: [COURS, TD, TP, DEVOIR, SUPPORT] }
+        echeance: { type: string, format: date }
+        fichierId: { type: string, maxLength: 255 }
+    RessourceClasseReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        classeId: { type: string, format: uuid }
+        titre: { type: string }
+        type: { type: string, enum: [COURS, TD, TP, DEVOIR, SUPPORT] }
+        etat: { type: string, enum: [BROUILLON, PUBLIEE, ARCHIVEE] }
+        version: { type: integer }
+        echeance: { type: string, format: date }
+        fichierId: { type: string }
+        creeLe: { type: string, format: date-time }
+    PageRessourceClasse:
+      type: object
+      properties:
+        elements: { type: array, items: { $ref: '#/components/schemas/RessourceClasseReponse' } }
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer, format: int64 }
+        pages: { type: integer }

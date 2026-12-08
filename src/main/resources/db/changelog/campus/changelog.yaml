@@ -1,3 +1,388 @@
 # Module campus (M4).
 # Convention : id « campus-<NNN>-<description> », author « M4 ». Ne jamais modifier un changeSet fusionné.
-databaseChangeLog: []
+databaseChangeLog:
+  - changeSet:
+      id: campus-001-schema
+      author: M4
+      changes:
+        # 1. Programmes (CU13)
+        - createTable:
+            tableName: campus_programme
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: institution_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: intitule
+                  type: varchar(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: annee
+                  type: varchar(50)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: version
+                  type: integer
+                  defaultValueNumeric: 1
+                  constraints:
+                    nullable: false
+              - column:
+                  name: etat
+                  type: varchar(30)
+                  defaultValue: BROUILLON
+                  constraints:
+                    nullable: false
+              - column:
+                  name: cree_le
+                  type: timestamp with time zone
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: campus_programme
+            indexName: idx_campus_programme_institution
+            columns:
+              - column:
+                  name: institution_id
+
+        # 2. Unités d'Enseignement - UE (CU12)
+        - createTable:
+            tableName: campus_ue
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: institution_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: programme_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: code
+                  type: varchar(50)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: intitule
+                  type: varchar(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: credits
+                  type: integer
+                  constraints:
+                    nullable: false
+              - column:
+                  name: cree_le
+                  type: timestamp with time zone
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: campus_ue
+            indexName: idx_campus_ue_institution
+            columns:
+              - column:
+                  name: institution_id
+        - addForeignKeyConstraint:
+            baseTableName: campus_ue
+            baseColumnNames: programme_id
+            constraintName: fk_campus_ue_programme
+            referencedTableName: campus_programme
+            referencedColumnNames: id
+            onDelete: CASCADE
+
+        # 3. Matières (CU12)
+        - createTable:
+            tableName: campus_matiere
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: institution_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: ue_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: formateur_id
+                  type: varchar(64)
+              - column:
+                  name: intitule
+                  type: varchar(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: coefficient
+                  type: numeric(5,2)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: cree_le
+                  type: timestamp with time zone
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: campus_matiere
+            indexName: idx_campus_matiere_institution
+            columns:
+              - column:
+                  name: institution_id
+        - addForeignKeyConstraint:
+            baseTableName: campus_matiere
+            baseColumnNames: ue_id
+            constraintName: fk_campus_matiere_ue
+            referencedTableName: campus_ue
+            referencedColumnNames: id
+            onDelete: CASCADE
+
+        # 4. Inscriptions des étudiants aux programmes (CU14)
+        - createTable:
+            tableName: campus_inscription
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: institution_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: etudiant_id
+                  type: varchar(64)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: programme_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: date_inscription
+                  type: date
+                  constraints:
+                    nullable: false
+              - column:
+                  name: etat
+                  type: varchar(30)
+                  defaultValue: ACTIVE
+                  constraints:
+                    nullable: false
+              - column:
+                  name: cree_le
+                  type: timestamp with time zone
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: campus_inscription
+            indexName: idx_campus_inscription_institution
+            columns:
+              - column:
+                  name: institution_id
+        - addForeignKeyConstraint:
+            baseTableName: campus_inscription
+            baseColumnNames: programme_id
+            constraintName: fk_campus_inscription_programme
+            referencedTableName: campus_programme
+            referencedColumnNames: id
+        - addUniqueConstraint:
+            tableName: campus_inscription
+            columnNames: institution_id, etudiant_id, programme_id
+            constraintName: uq_campus_inscription_etudiant_programme
+
+        # 5. Classes virtuelles (CU15)
+        - createTable:
+            tableName: campus_classe_virtuelle
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: institution_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: nom
+                  type: varchar(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: annee_academique
+                  type: varchar(50)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: archivee
+                  type: boolean
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false
+              - column:
+                  name: programme_id
+                  type: uuid
+              - column:
+                  name: matiere_id
+                  type: uuid
+              - column:
+                  name: cree_le
+                  type: timestamp with time zone
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: campus_classe_virtuelle
+            indexName: idx_campus_classe_institution
+            columns:
+              - column:
+                  name: institution_id
+
+        # 6. Membres et formateurs des classes virtuelles (CU15)
+        - createTable:
+            tableName: campus_classe_membre
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: institution_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: classe_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: utilisateur_id
+                  type: varchar(64)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: role
+                  type: varchar(30)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: cree_le
+                  type: timestamp with time zone
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: campus_classe_membre
+            indexName: idx_campus_membre_institution
+            columns:
+              - column:
+                  name: institution_id
+        - addForeignKeyConstraint:
+            baseTableName: campus_classe_membre
+            baseColumnNames: classe_id
+            constraintName: fk_campus_membre_classe
+            referencedTableName: campus_classe_virtuelle
+            referencedColumnNames: id
+            onDelete: CASCADE
+        - addUniqueConstraint:
+            tableName: campus_classe_membre
+            columnNames: classe_id, utilisateur_id, role
+            constraintName: uq_campus_classe_membre_role
+
+        # 7. Ressources de classe (CU16, CU18)
+        - createTable:
+            tableName: campus_ressource_classe
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: institution_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: classe_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: titre
+                  type: varchar(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: type
+                  type: varchar(30)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: etat
+                  type: varchar(30)
+                  defaultValue: BROUILLON
+                  constraints:
+                    nullable: false
+              - column:
+                  name: version
+                  type: integer
+                  defaultValueNumeric: 1
+                  constraints:
+                    nullable: false
+              - column:
+                  name: echeance
+                  type: date
+              - column:
+                  name: fichier_id
+                  type: varchar(255)
+              - column:
+                  name: cree_le
+                  type: timestamp with time zone
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: campus_ressource_classe
+            indexName: idx_campus_ressource_institution
+            columns:
+              - column:
+                  name: institution_id
+        - addForeignKeyConstraint:
+            baseTableName: campus_ressource_classe
+            baseColumnNames: classe_id
+            constraintName: fk_campus_ressource_classe
+            referencedTableName: campus_classe_virtuelle
+            referencedColumnNames: id
+            onDelete: CASCADE
