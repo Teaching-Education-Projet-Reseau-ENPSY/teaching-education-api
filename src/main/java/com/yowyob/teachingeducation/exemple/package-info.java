@@ -2,8 +2,9 @@
  * MODULE D'EXEMPLE : mémos internes d'une institution.
  *
  * <p>Ce module ne répond à aucune exigence du cahier des charges. Il montre, sur un cas simple et
- * complet, comment écrire un module : à copier pour démarrer le sien, puis à supprimer avant la
- * recette (dossier, migration {@code db/changelog/exemple/} et sa ligne dans le changelog maître).
+ * complet, comment écrire un module. Personne ne le développe ni ne le modifie : on le lit et on
+ * reproduit sa structure dans son propre package. M1 le supprime avant la recette (voir
+ * docs/CONVENTIONS.md, section 2).
  *
  * <p>Couches, de l'extérieur vers l'intérieur :
  * <ul>

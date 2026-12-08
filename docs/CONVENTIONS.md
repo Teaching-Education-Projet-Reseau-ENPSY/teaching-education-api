@@ -51,7 +51,42 @@ com.yowyob.teachingeducation
   `GererAutorisationsUseCase`, pas `AutorisationRepositoryAdapter`.
 - Les classes d'adaptateurs (entités, dépôts) sont *package-private* quand c'est possible.
 
-## 2. Nommage
+## 2. Le module `exemple` : un modèle, pas un module à développer
+
+**Personne ne travaille dans `exemple/`.** Il a été écrit par M1 et il est terminé. C'est une
+fonctionnalité fictive (les mémos internes d'une institution), qui ne répond à aucune exigence du
+cahier des charges. Il sert uniquement de **modèle de référence** : chaque règle de ce guide y est
+appliquée dans un code qui compile et qui est testé.
+
+**À quoi il sert :** quand vous écrivez une partie de votre module, ouvrez le fichier équivalent
+dans `exemple/` et reproduisez sa structure dans **votre** package.
+
+| Je dois écrire… | Je regarde… |
+|---|---|
+| une règle métier | `exemple/domain/Memo.java` |
+| un cas d'utilisation (interface) | `exemple/application/port/in/GererMemosUseCase.java` |
+| un besoin de persistance | `exemple/application/port/out/MemoRepositoryPort.java` |
+| un contrôle de droits par rôle | `exemple/application/service/MemoService.java` |
+| un endpoint REST, une validation, une liste paginée | `exemple/adapter/in/web/MemoController.java` |
+| un accès R2DBC filtré par institution | `exemple/adapter/out/persistence/MemoRepositoryAdapter.java` |
+| une migration | `src/main/resources/db/changelog/exemple/changelog.yaml` |
+| un contrat d'API | `docs/contrats/exemple.yaml` |
+| un test de domaine | `src/test/java/.../exemple/domain/MemoTest.java` |
+| un test d'isolation entre institutions | `src/test/java/.../integration/SocleIntegrationTest.java` |
+
+**Règles :**
+
+- ne modifiez pas `exemple/` ; une amélioration du modèle se propose à M1 ;
+- n'appelez jamais `exemple/` depuis votre module : il disparaîtra ;
+- ne copiez pas les noms (`Memo`, `exemple_memo`, `/api/exemple`) : renommez selon votre module.
+
+**Suppression avant la recette (M1) :** le dossier `exemple/` (code et tests), le dossier
+`db/changelog/exemple/` et sa ligne `include` dans le changelog maître, la partie « mémos » de
+`SocleIntegrationTest`, et les routes de `docs/contrats/exemple.yaml` (ses schémas communs
+`ErreurApi` et réponses d'erreur sont déplacés dans `socle.yaml`). Sur une base déjà déployée,
+la table est supprimée par un **nouveau** changeSet `dropTable`, jamais en effaçant l'ancien.
+
+## 3. Nommage
 
 | Élément | Convention | Exemple |
 |---|---|---|
@@ -69,7 +104,7 @@ com.yowyob.teachingeducation
 Le code est en français (domaine métier du cahier des charges), sauf les termes techniques
 imposés par les frameworks.
 
-## 3. Sécurité et contexte de requête
+## 4. Sécurité et contexte de requête
 
 - L'API **ne gère aucun mot de passe**. Le frontend obtient un jeton auprès du Kernel (core AUTH)
   et l'envoie dans `Authorization: Bearer …`. L'API vérifie la signature (JWKS du Kernel),
@@ -100,7 +135,7 @@ contexte.administrateurPlateforme().flatMap(admin -> ...)
 - Les premiers administrateurs de la plateforme sont listés dans `ADMINISTRATEURS_PLATEFORME`
   (identifiants Kernel séparés par des virgules).
 
-## 4. Isolation des institutions (RNF-06)
+## 5. Isolation des institutions (RNF-06)
 
 1. L'institution courante vient de l'en-tête `X-Institution-Id`, **vérifiée** par
    `ContexteRequete.institution()`. N'utilisez jamais un `institutionId` lu dans le corps ou l'URL.
@@ -111,7 +146,7 @@ contexte.administrateurPlateforme().flatMap(admin -> ...)
 5. Une table sans institution (catalogue, rôles plateforme…) porte `@PorteeGlobale(raison = "…")`.
    Le test `IsolationDesEntitesTest` fait échouer la CI sinon.
 
-## 5. Erreurs
+## 6. Erreurs
 
 Format unique pour toutes les erreurs :
 
@@ -136,7 +171,7 @@ Le `code` est stable, en MAJUSCULES_SOULIGNÉES : le frontend le teste. Les erre
 `@Valid` sont traduites automatiquement (400, `details` par champ). Une erreur inattendue renvoie
 500 sans détail ; la trace est dans les journaux, retrouvable par `correlationId`.
 
-## 6. Pagination
+## 7. Pagination
 
 Toute liste est paginée : paramètres `page` (à partir de 0) et `taille` (défaut 20, max 100) ;
 réponse `PageReponse` :
@@ -153,7 +188,7 @@ public Mono<PageReponse<MemoReponse>> lister(@RequestParam(required = false) Int
 }
 ```
 
-## 7. Persistance (R2DBC)
+## 8. Persistance (R2DBC)
 
 - Créer avec `R2dbcEntityTemplate.insert(...)`. `repository.save()` d'une entité dont l'identifiant
   est déjà renseigné fait un `UPDATE` et échoue silencieusement (0 ligne).
@@ -161,7 +196,7 @@ public Mono<PageReponse<MemoReponse>> lister(@RequestParam(required = false) Int
 - Montants en `numeric(…)` / `BigDecimal`, jamais `double`.
 - Opérations à plusieurs écritures : `@Transactional` sur la méthode du service.
 
-## 8. Migrations Liquibase
+## 9. Migrations Liquibase
 
 - Un fichier par module, **déjà créé et inclus** dans `db.changelog-master.yaml` :
   `src/main/resources/db/changelog/<module>/changelog.yaml`. Remplacez `databaseChangeLog: []`
@@ -169,7 +204,7 @@ public Mono<PageReponse<MemoReponse>> lister(@RequestParam(required = false) Int
 - Identifiant de changeSet : `<module>-<NNN>-<description>` ; `author` : votre code membre (M4…).
 - **Ne jamais modifier un changeSet déjà fusionné** : en ajouter un nouveau.
 
-## 9. Appeler le Kernel Yowyob
+## 10. Appeler le Kernel Yowyob
 
 Un client par core dans `kernel/` (`OrganizationKernelClient`, `PaymentKernelClient`…). Les
 chemins sont ceux de `API_USAGE.md`.
@@ -192,19 +227,19 @@ module : le service ne doit pas manipuler de JSON brut.
 
 FILE et NOTIFICATION ne sont appelés que par la façade du module plateforme.
 
-## 10. Journaux et corrélation (RNF-14)
+## 11. Journaux et corrélation (RNF-14)
 
 Chaque requête reçoit un `X-Correlation-Id` (repris du client s'il est fourni), renvoyé dans la
 réponse, présent dans chaque ligne de journal et transmis au Kernel. Ne journalisez **jamais** un
 jeton, un mot de passe, une clé ni des données personnelles complètes.
 
-## 11. Contrats d'API
+## 12. Contrats d'API
 
 Avant de coder un endpoint consommé par le frontend, le contrat est écrit dans
 `docs/contrats/<module>.yaml` (OpenAPI 3) et validé avec le membre frontend concerné. Voir
 `docs/contrats/README.md`.
 
-## 12. Tests
+## 13. Tests
 
 | Niveau | Quoi | Outil |
 |---|---|---|
@@ -216,7 +251,7 @@ Chaque module fournit au moins un test d'isolation : une donnée de l'institutio
 (404) depuis l'institution B. Voir `SocleIntegrationTest`. Les tests Testcontainers sont ignorés
 si Docker est absent ; la CI les exécute.
 
-## 13. Git
+## 14. Git
 
 - Branche par tâche : `<membre>/<sujet>` (ex. `m4/evaluations-qcm`), depuis `main`.
 - Commits en français, à l'impératif : « Ajoute la correction automatique des QCM ».

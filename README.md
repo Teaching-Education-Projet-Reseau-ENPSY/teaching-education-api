@@ -22,8 +22,9 @@ mvn spring-boot:run
 ## Pour les développeurs de l'équipe
 
 À lire avant d'écrire du code : **[docs/CONVENTIONS.md](docs/CONVENTIONS.md)**. Le module
-`exemple` (mémos d'une institution) montre un module complet, du contrôleur à la migration :
-copiez-le pour démarrer le vôtre. Les contrats d'API sont dans [docs/contrats/](docs/contrats/).
+`exemple` (mémos d'une institution) est un **modèle à lire, pas un module à développer** (voir
+la section 2 du guide). Il montre un module complet, du contrôleur à la migration :
+reproduisez sa structure dans votre package. Les contrats d'API sont dans [docs/contrats/](docs/contrats/).
 
 Ce que fournit le socle (`shared/`, `kernel/`) :
 
