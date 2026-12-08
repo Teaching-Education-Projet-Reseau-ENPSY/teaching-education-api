@@ -1,0 +1,39 @@
+# Module socle (M1) : droits d'accès.
+# Convention : id « <module>-<NNN>-<description> », author « <code du membre> ».
+databaseChangeLog:
+  - changeSet:
+      id: socle-001-roles
+      author: M1
+      changes:
+        - createTable:
+            tableName: autorisation_role_campus
+            remarks: Rôles d'un utilisateur Kernel dans une institution
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: utilisateur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: role, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: attribue_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - addUniqueConstraint:
+            tableName: autorisation_role_campus
+            columnNames: institution_id, utilisateur_id, role
+            constraintName: uk_autorisation_role_campus
+        - createIndex:
+            tableName: autorisation_role_campus
+            indexName: ix_autorisation_role_campus_utilisateur
+            columns:
+              - column: { name: utilisateur_id }
+        - sql:
+            sql: ALTER TABLE autorisation_role_campus ADD CONSTRAINT ck_autorisation_role_campus CHECK (role IN ('ADMINISTRATEUR','FORMATEUR','ETUDIANT'))
+        - createTable:
+            tableName: autorisation_role_plateforme
+            remarks: Rôles au niveau de la plateforme (hors institution)
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: utilisateur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: role, type: varchar(30), constraints: { nullable: false } }
+              - column: { name: attribue_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - addUniqueConstraint:
+            tableName: autorisation_role_plateforme
+            columnNames: utilisateur_id, role
+            constraintName: uk_autorisation_role_plateforme

@@ -1,0 +1,142 @@
+openapi: 3.0.3
+info:
+  title: Module exemple — mémos d'une institution
+  version: 1.0.0
+  description: Modèle de contrat à copier. Module à supprimer avant la recette.
+security:
+  - jeton-kernel: []
+paths:
+  /api/exemple/memos:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+    post:
+      summary: Créer un mémo (formateur ou administrateur)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreerMemoRequete'
+      responses:
+        '201':
+          description: Mémo créé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemoReponse' }
+        '400': { $ref: '#/components/responses/RequeteInvalide' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+    get:
+      summary: Lister les mémos de l'institution (plus récents d'abord)
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Taille'
+      responses:
+        '200':
+          description: Page de mémos
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageMemo' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+  /api/exemple/memos/{memoId}:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: memoId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: Consulter un mémo
+      responses:
+        '200':
+          description: Le mémo
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemoReponse' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+    delete:
+      summary: Supprimer un mémo (auteur ou administrateur)
+      responses:
+        '204': { description: Supprimé }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+components:
+  securitySchemes:
+    jeton-kernel:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    Institution:
+      name: X-Institution-Id
+      in: header
+      required: true
+      description: Institution dans laquelle l'utilisateur agit
+      schema: { type: string, format: uuid }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 0, default: 0 }
+    Taille:
+      name: taille
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+  schemas:
+    CreerMemoRequete:
+      type: object
+      required: [titre]
+      properties:
+        titre: { type: string, maxLength: 120 }
+        contenu: { type: string, maxLength: 2000 }
+    MemoReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        titre: { type: string }
+        contenu: { type: string }
+        auteurId: { type: string }
+        creeLe: { type: string, format: date-time }
+    PageMemo:
+      type: object
+      properties:
+        elements:
+          type: array
+          items: { $ref: '#/components/schemas/MemoReponse' }
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer, format: int64 }
+        pages: { type: integer }
+    ErreurApi:
+      type: object
+      required: [success, status, error, code, message, timestamp]
+      properties:
+        success: { type: boolean, enum: [false] }
+        status: { type: integer }
+        error: { type: string }
+        code: { type: string, example: RESSOURCE_INTROUVABLE }
+        message: { type: string }
+        details:
+          type: object
+          additionalProperties: { type: string }
+        path: { type: string }
+        correlationId: { type: string }
+        timestamp: { type: string, format: date-time }
+  responses:
+    RequeteInvalide:
+      description: Requête invalide (REQUETE_INVALIDE, INSTITUTION_MANQUANTE…)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErreurApi' }
+    NonAuthentifie:
+      description: Jeton absent, expiré ou invalide
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErreurApi' }
+    AccesRefuse:
+      description: Non membre de l'institution ou rôle insuffisant
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErreurApi' }
+    Introuvable:
+      description: Absent, ou appartenant à une autre institution
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErreurApi' }

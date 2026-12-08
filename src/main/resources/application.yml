@@ -14,6 +14,11 @@ spring:
     password: ${DB_PASSWORD:}
     change-log: classpath:db/changelog/db.changelog-master.yaml
 
+logging:
+  pattern:
+    # Identifiant de corrélation de la requête dans chaque ligne de journal (RNF-14).
+    correlation: "[%X{correlationId:-}] "
+
 management:
   endpoint:
     health:
@@ -31,3 +36,19 @@ yowyob:
     api-key: ${KERNEL_API_KEY:}
     tenant-id: ${KERNEL_TENANT_ID:11111111-1111-1111-1111-111111111111}
 
+
+teaching:
+  securite:
+    # Clés publiques et émetteur des jetons du Kernel.
+    jwks-uri: ${SECURITE_JWKS_URI:${KERNEL_BASE_URL:https://kernel-core.yowyob.com}/.well-known/jwks.json}
+    emetteur: ${SECURITE_EMETTEUR:kernel-core}
+    # Refuse les jetons d'un autre espace de travail (claim tenantId = KERNEL_TENANT_ID).
+    verifier-tenant: ${SECURITE_VERIFIER_TENANT:true}
+    # Origines autorisées depuis un navigateur (développement local du frontend), séparées par des virgules.
+    origines-cors: ${CORS_ORIGINES:}
+    # Identifiants Kernel des premiers administrateurs de la plateforme, séparés par des virgules.
+    administrateurs-initiaux: ${ADMINISTRATEURS_PLATEFORME:}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html

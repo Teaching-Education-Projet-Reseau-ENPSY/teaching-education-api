@@ -1,0 +1,46 @@
+openapi: 3.0.3
+info:
+  title: Socle — utilisateur connecté
+  version: 1.0.0
+security:
+  - jeton-kernel: []
+paths:
+  /api/moi:
+    get:
+      summary: Utilisateur connecté, ses institutions et ses rôles
+      description: Appelé par le frontend après la connexion pour choisir quoi afficher.
+      responses:
+        '200':
+          description: Utilisateur connecté
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Moi'
+        '401':
+          $ref: 'exemple.yaml#/components/responses/NonAuthentifie'
+components:
+  securitySchemes:
+    jeton-kernel:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Moi:
+      type: object
+      required: [id, institutions, rolesPlateforme]
+      properties:
+        id: { type: string, description: Identifiant Kernel (sub du jeton) }
+        email: { type: string, nullable: true }
+        nomUtilisateur: { type: string, nullable: true }
+        institutions:
+          type: array
+          items:
+            type: object
+            properties:
+              institutionId: { type: string, format: uuid }
+              roles:
+                type: array
+                items: { type: string, enum: [ADMINISTRATEUR, FORMATEUR, ETUDIANT] }
+        rolesPlateforme:
+          type: array
+          items: { type: string, enum: [ADMINISTRATEUR] }

@@ -1,0 +1,22 @@
+# Module d'exemple (à supprimer avant la recette, avec sa ligne dans le changelog maître).
+databaseChangeLog:
+  - changeSet:
+      id: exemple-001-memo
+      author: M1
+      changes:
+        - createTable:
+            tableName: exemple_memo
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              # Toute table d'un module campus porte institution_id NOT NULL, indexée (RNF-06).
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: titre, type: varchar(120), constraints: { nullable: false } }
+              - column: { name: contenu, type: varchar(2000), constraints: { nullable: false } }
+              - column: { name: auteur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - createIndex:
+            tableName: exemple_memo
+            indexName: ix_exemple_memo_institution
+            columns:
+              - column: { name: institution_id }
+              - column: { name: cree_le, descending: true }

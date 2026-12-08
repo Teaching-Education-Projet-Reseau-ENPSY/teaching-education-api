@@ -28,3 +28,19 @@ databaseChangeLog:
                   constraints:
                     nullable: false
 
+
+  # Table d'exemple du générateur, remplacée par le module « exemple ». Ce changeSet et le
+  # précédent ne doivent plus être modifiés (Liquibase compare leur somme de contrôle).
+  - changeSet:
+      id: 002-suppression-sample-items
+      author: M1
+      changes:
+        - dropTable:
+            tableName: sample_items
+
+  # Un fichier par module, dans l'ordre des dépendances. Ajouter une ligne ici est la SEULE
+  # modification du changelog maître permise à un module (relue par M1).
+  - include:
+      file: db/changelog/socle/changelog.yaml
+  - include:
+      file: db/changelog/exemple/changelog.yaml

@@ -19,6 +19,24 @@ mvn test
 mvn spring-boot:run
 ```
 
+## Pour les développeurs de l'équipe
+
+À lire avant d'écrire du code : **[docs/CONVENTIONS.md](docs/CONVENTIONS.md)**. Le module
+`exemple` (mémos d'une institution) montre un module complet, du contrôleur à la migration :
+copiez-le pour démarrer le vôtre. Les contrats d'API sont dans [docs/contrats/](docs/contrats/).
+
+Ce que fournit le socle (`shared/`, `kernel/`) :
+
+- validation des jetons du Kernel (JWKS), utilisateur courant et rôles par institution ;
+- isolation des institutions (`X-Institution-Id` vérifié, garde-fou `IsolationDesEntitesTest`) ;
+- format d'erreur unique, pagination, identifiant de corrélation `X-Correlation-Id` ;
+- clients Kernel complets (GET/POST/PUT/PATCH/DELETE, jeton utilisateur, nouvelles tentatives).
+
+Documentation interactive : `http://localhost:8080/swagger-ui.html`.
+
+Tests : `mvn test`. Les tests d'intégration démarrent PostgreSQL avec Testcontainers (Docker
+requis, sinon ils sont ignorés).
+
 ## Kernel
 
 Services consommés :
