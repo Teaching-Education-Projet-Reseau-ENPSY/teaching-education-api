@@ -1,0 +1,3 @@
+# Module institutions (M3).
+# Convention : id « institutions-<NNN>-<description> », author « M3 ». Ne jamais modifier un changeSet fusionné.
+databaseChangeLog: []

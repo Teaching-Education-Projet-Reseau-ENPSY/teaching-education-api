@@ -1,0 +1,3 @@
+# Module comptes (M2).
+# Convention : id « comptes-<NNN>-<description> », author « M2 ». Ne jamais modifier un changeSet fusionné.
+databaseChangeLog: []

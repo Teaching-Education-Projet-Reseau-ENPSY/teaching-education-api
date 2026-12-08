@@ -1,0 +1,3 @@
+# Module plateforme (M9).
+# Convention : id « plateforme-<NNN>-<description> », author « M9 ». Ne jamais modifier un changeSet fusionné.
+databaseChangeLog: []

@@ -1,0 +1,3 @@
+# Module catalogue (M6).
+# Convention : id « catalogue-<NNN>-<description> », author « M6 ». Ne jamais modifier un changeSet fusionné.
+databaseChangeLog: []

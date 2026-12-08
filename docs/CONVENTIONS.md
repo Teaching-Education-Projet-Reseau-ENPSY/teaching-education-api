@@ -20,8 +20,16 @@ com.yowyob.teachingeducation
 │   ├── securite/            jetons, utilisateur courant, ContexteRequete
 │   ├── isolation/           institution courante, @PorteeGlobale
 │   └── autorisation/        rôles campus et plateforme, GET /api/moi
+├── comptes/                 M2  comptes publics
+├── institutions/            M3  institutions et abonnements
+├── campus/                  M4  programmes et classes virtuelles
+├── evaluation/              M5  évaluations, notes, bulletins
+├── catalogue/               M6  catalogue public et certification
+├── vente/                   M7  tarification, panier, commandes, paiement
+├── acces/                   M8  accès, revenus, progression
+├── plateforme/              M9  façades FILE et NOTIFICATION, administration
 ├── exemple/                 module modèle (à supprimer avant la recette)
-└── <votre-module>/
+└── <chaque module>/         (packages déjà créés, avec un package-info.java)
     ├── domain/              règles métier : Java pur, sans Spring ni base
     ├── application/
     │   ├── port/in/         interfaces des cas d'utilisation (ce que le module offre)
@@ -29,7 +37,8 @@ com.yowyob.teachingeducation
     │   └── service/         implémentation des cas d'utilisation
     └── adapter/
         ├── in/web/          contrôleurs REST + objets requête/réponse
-        └── out/persistence/ entités et dépôts R2DBC
+        ├── out/persistence/ entités et dépôts R2DBC
+        └── out/kernel/      ports de sortie implémentés avec les clients Kernel
 ```
 
 **Règles de dépendance**
@@ -154,9 +163,9 @@ public Mono<PageReponse<MemoReponse>> lister(@RequestParam(required = false) Int
 
 ## 8. Migrations Liquibase
 
-- Un dossier par module : `src/main/resources/db/changelog/<module>/changelog.yaml`.
-- L'ajouter **une fois** dans `db.changelog-master.yaml` (seule modification du maître autorisée,
-  relue par M1), dans l'ordre des dépendances.
+- Un fichier par module, **déjà créé et inclus** dans `db.changelog-master.yaml` :
+  `src/main/resources/db/changelog/<module>/changelog.yaml`. Remplacez `databaseChangeLog: []`
+  par vos changeSets ; ne modifiez pas le fichier maître (réservé à M1).
 - Identifiant de changeSet : `<module>-<NNN>-<description>` ; `author` : votre code membre (M4…).
 - **Ne jamais modifier un changeSet déjà fusionné** : en ajouter un nouveau.
 

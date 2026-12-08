@@ -1,0 +1,3 @@
+# Module campus (M4).
+# Convention : id « campus-<NNN>-<description> », author « M4 ». Ne jamais modifier un changeSet fusionné.
+databaseChangeLog: []

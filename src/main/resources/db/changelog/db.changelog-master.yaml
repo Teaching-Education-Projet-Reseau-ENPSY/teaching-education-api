@@ -38,9 +38,25 @@ databaseChangeLog:
         - dropTable:
             tableName: sample_items
 
-  # Un fichier par module, dans l'ordre des dépendances. Ajouter une ligne ici est la SEULE
-  # modification du changelog maître permise à un module (relue par M1).
+  # Un fichier par module, dans l'ordre des dépendances. Chaque module écrit ses changeSets dans
+  # SON fichier ; ce fichier maître n'est modifié que par M1 (nouveau module, ordre à changer).
   - include:
       file: db/changelog/socle/changelog.yaml
+  - include:
+      file: db/changelog/comptes/changelog.yaml
+  - include:
+      file: db/changelog/institutions/changelog.yaml
+  - include:
+      file: db/changelog/campus/changelog.yaml
+  - include:
+      file: db/changelog/evaluation/changelog.yaml
+  - include:
+      file: db/changelog/catalogue/changelog.yaml
+  - include:
+      file: db/changelog/vente/changelog.yaml
+  - include:
+      file: db/changelog/acces/changelog.yaml
+  - include:
+      file: db/changelog/plateforme/changelog.yaml
   - include:
       file: db/changelog/exemple/changelog.yaml

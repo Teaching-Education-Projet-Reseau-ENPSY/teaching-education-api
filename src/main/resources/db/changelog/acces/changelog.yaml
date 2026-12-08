@@ -1,0 +1,3 @@
+# Module acces (M8).
+# Convention : id « acces-<NNN>-<description> », author « M8 ». Ne jamais modifier un changeSet fusionné.
+databaseChangeLog: []

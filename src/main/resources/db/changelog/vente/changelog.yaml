@@ -1,0 +1,3 @@
+# Module vente (M7).
+# Convention : id « vente-<NNN>-<description> », author « M7 ». Ne jamais modifier un changeSet fusionné.
+databaseChangeLog: []

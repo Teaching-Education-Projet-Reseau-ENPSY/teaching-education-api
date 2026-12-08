@@ -1,0 +1,3 @@
+# Module evaluation (M5).
+# Convention : id « evaluation-<NNN>-<description> », author « M5 ». Ne jamais modifier un changeSet fusionné.
+databaseChangeLog: []
