@@ -167,12 +167,13 @@ class PlateformeIntegrationTest {
 
     @Test
     void unUtilisateurSuspenduRecoit403() {
+        String cible = "etudiant-suspendu-" + UUID.randomUUID();
         client.post().uri("/api/plateforme/admin/suspensions")
                 .headers(h -> h.setBearerAuth(jeton("admin-p")))
                 .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(Map.of("utilisateurId", "etudiant-a", "motif", "Abus"))
+                .bodyValue(Map.of("utilisateurId", cible, "motif", "Abus"))
                 .exchange().expectStatus().isCreated();
-        client.get().uri("/api/moi").headers(h -> h.setBearerAuth(jeton("etudiant-a")))
+        client.get().uri("/api/moi").headers(h -> h.setBearerAuth(jeton(cible)))
                 .exchange().expectStatus().isForbidden()
                 .expectBody().jsonPath("$.code").isEqualTo("COMPTE_SUSPENDU");
     }
