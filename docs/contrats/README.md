@@ -33,4 +33,4 @@ partagée entre le backend et le frontend.
 | catalogue | `catalogue.yaml` | M6 | à rédiger |
 | vente | `vente.yaml` | M7 | à rédiger |
 | acces | `acces.yaml` | M8 | à rédiger |
-| plateforme | `plateforme.yaml` | M9 | à rédiger |
+| plateforme | `plateforme.yaml` | M9 | rédigé (façades + admin) |
