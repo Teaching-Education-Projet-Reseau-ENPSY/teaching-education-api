@@ -83,7 +83,7 @@ class PlateformeIntegrationTest {
 
         @Bean
         @Primary
-        StockageFichiersPort stockageFichiers() {
+        StockageFichiersPort stockageFichiersDeTest() {
             return new StockageFichiersPort() {
                 @Override
                 public Mono<String> lienSigne(String kernelFileId, Duration duree, KernelAppel appel) {
@@ -99,7 +99,7 @@ class PlateformeIntegrationTest {
 
         @Bean
         @Primary
-        EnvoiNotificationsPort envoiNotifications() {
+        EnvoiNotificationsPort envoiNotificationsDeTest() {
             return new EnvoiNotificationsPort() {
                 @Override
                 public Mono<String> livrer(String destinataireId, ModeleNotification modele, String titre, String corps,
@@ -119,7 +119,7 @@ class PlateformeIntegrationTest {
 
         @Bean
         @Primary
-        SessionsKernelPort sessionsKernel() {
+        SessionsKernelPort sessionsKernelDeTest() {
             return utilisateurId -> Mono.empty();
         }
     }
