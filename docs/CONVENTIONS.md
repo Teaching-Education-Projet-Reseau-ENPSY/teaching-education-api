@@ -19,6 +19,7 @@ com.yowyob.teachingeducation
 │   ├── web/                 erreurs, pagination, corrélation
 │   ├── securite/            jetons, utilisateur courant, ContexteRequete
 │   ├── isolation/           institution courante, @PorteeGlobale
+│   ├── evenement/           événements entre modules (boîte d'envoi / de réception)
 │   └── autorisation/        rôles campus et plateforme, GET /api/moi
 ├── comptes/                 M2  comptes publics
 ├── institutions/            M3  institutions et abonnements
@@ -50,6 +51,9 @@ com.yowyob.teachingeducation
   son **port d'entrée** (`application.port.in`). Exemple : le module institutions appelle
   `GererAutorisationsUseCase`, pas `AutorisationRepositoryAdapter`.
 - Les classes d'adaptateurs (entités, dépôts) sont *package-private* quand c'est possible.
+- Quand un fait d'un module doit déclencher un effet dans un autre (paiement confirmé → droits),
+  on publie un **événement** (`PublicationEvenements`) et l'autre module s'y abonne
+  (`AbonneEvenement`). Mode d'emploi et catalogue : [`docs/evenements.md`](evenements.md).
 
 ## 2. Le module `exemple` : un modèle, pas un module à développer
 

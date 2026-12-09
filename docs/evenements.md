@@ -1,0 +1,122 @@
+# Événements entre modules — mode d'emploi et catalogue
+
+Socle fourni par M1 (`shared/evenement`). Exigence du jalon du 29 janvier : **« une confirmation
+rejouée ne crée pas de second droit »**. Ce mécanisme la garantit, à condition de suivre les
+quatre règles ci-dessous.
+
+## 1. Quand utiliser un événement plutôt qu'un appel direct
+
+| Besoin | Moyen |
+|---|---|
+| Lire une donnée d'un autre module, maintenant (« l'étudiant est-il inscrit ? ») | appel de son **port d'entrée** (`application.port.in`) |
+| Un fait de mon module doit déclencher un effet dans un autre (« paiement confirmé → créer les droits ») | **événement** |
+
+Un événement découple les modules : M7 ne connaît pas M8 ; si M8 est en panne, le paiement reste
+confirmé et les droits seront créés dès que M8 répondra.
+
+## 2. Garanties du socle
+
+- **Publication atomique (boîte d'envoi).** L'événement est une ligne de `socle_evenement_sortant`
+  écrite dans la **même transaction** que le changement d'état. Transaction annulée → pas
+  d'événement. Transaction validée → l'événement sera livré, même après un redémarrage.
+- **Publication unique.** Chaque événement porte une **clé d'idempotence** unique. Une seconde
+  publication avec la même clé est ignorée (`publier` renvoie `false`).
+- **Traitement unique par abonné (boîte de réception).** Avant d'appeler un abonné, le relais écrit
+  un accusé `(evenement_id, abonne)` dans `socle_evenement_traite`, **dans la même transaction que
+  les écritures de l'abonné**. Un événement relivré (panne, deux instances) n'a donc qu'un effet.
+- **Nouvel essai.** Si un abonné échoue, ses écritures sont annulées et l'événement est représenté
+  après 5 s, 10 s, 20 s… (plafond 1 h). Les abonnés qui avaient réussi ne sont pas rappelés. Après
+  `teaching.evenements.tentatives-max` échecs (10), l'événement passe en **ECHEC** :
+  `SupervisionEvenements.enEchec()` le liste, `relancer(id)` le remet dans la file.
+- **Plusieurs instances de l'API.** Le relais réserve les événements avec `FOR UPDATE SKIP LOCKED` :
+  deux instances ne livrent jamais le même événement en même temps.
+- **Délai.** Le relais passe toutes les 2 s : un abonné reçoit l'événement en quelques secondes.
+
+Tout cela est vérifié par `EvenementsIntegrationTest` (vraie base PostgreSQL).
+
+## 3. Publier (module émetteur)
+
+```java
+@Transactional
+public Mono<Paiement> confirmer(UUID paiementId, ...) {
+    return paiements.trouver(paiementId)
+            // 1. Transition d'état idempotente : si le paiement est déjà CONFIRME, ne rien refaire.
+            .flatMap(p -> p.estConfirme() ? Mono.just(p) : paiements.enregistrer(p.confirmer())
+                    // 2. Publier DANS la même transaction, avec une clé déterministe.
+                    .flatMap(confirme -> evenements.publier(EvenementAPublier.de(
+                                    "vente.paiement.confirme",
+                                    "paiement-confirme:" + confirme.id(),
+                                    null,
+                                    new PaiementConfirme(confirme.id(), confirme.commandeId(), ...)))
+                            .thenReturn(confirme)));
+}
+```
+
+Injectez `PublicationEvenements`. La charge est un **record** de votre module (sérialisé en JSON).
+
+## 4. S'abonner (module récepteur)
+
+Un bean dans `adapter/in/evenement` de votre module :
+
+```java
+@Component
+class DroitsApresPaiement implements AbonneEvenement {
+
+    private final AttribuerDroitsUseCase droits;
+
+    @Override public String nom() { return "acces.droits-apres-paiement"; }   // stable, jamais renommé
+    @Override public Set<String> types() { return Set.of("vente.paiement.confirme"); }
+
+    @Override
+    public Mono<Void> traiter(EvenementRecu evenement) {
+        PaiementConfirme p = evenement.charge(PaiementConfirme.class);   // record de VOTRE module
+        return droits.attribuerApresAchat(p.commandeId(), p.acheteurId(), p.unites());
+    }
+}
+```
+
+- Le record de lecture est déclaré **dans le module récepteur**, avec les seuls champs utiles : pas
+  de dépendance de code vers le module émetteur. Les champs inconnus sont ignorés.
+- `traiter` s'exécute **hors requête HTTP** : pas de `ContexteRequete`. Appelez un port interne
+  qui ne vérifie pas l'utilisateur courant (comme `ouvrirApresControle` chez M9).
+- Une erreur dans `traiter` annule tout et provoque un nouvel essai : ne l'avalez pas.
+
+## 5. Les quatre règles
+
+1. **Publier dans la transaction** du changement d'état (`@Transactional` sur la méthode de service).
+2. **Clé d'idempotence déterministe**, tirée du fait métier : `paiement-confirme:<paiementId>`,
+   `inscription-creee:<inscriptionId>`. Jamais un `UUID.randomUUID()`.
+3. **Transition d'état idempotente** chez l'émetteur : un deuxième « confirmer » sur un paiement
+   déjà confirmé ne fait rien.
+4. **Contrainte d'unicité métier** chez le récepteur, en dernier rempart : par exemple un seul droit
+   par `(acheteur, unité, origine)`.
+
+## 6. Catalogue des événements
+
+Nommage : `<module>.<objet>.<fait au passé>`, en minuscules. **Proposition à valider à l'atelier
+des contrats** : chaque émetteur fige la charge avec ses abonnés, puis M1 met ce tableau à jour.
+Toute modification d'une charge publiée se fait en **ajoutant** des champs, jamais en en retirant.
+
+| Type | Émetteur | Abonnés | Clé d'idempotence | Charge (champs minimaux) |
+|---|---|---|---|---|
+| `vente.paiement.confirme` | M7 | M8 (droits, registre), M9 (notification) | `paiement-confirme:<paiementId>` | paiementId, commandeId, acheteurId, montantXaf, sousCommandes[vendeurId, montantXaf, unites[]] |
+| `vente.paiement.converti_en_avoir` | M7 | M8 (avoir) | `paiement-avoir:<paiementId>` | paiementId, commandeId, acheteurId, montantXaf |
+| `campus.inscription.creee` | M4 | M8 (droit campus) | `inscription-creee:<inscriptionId>` | inscriptionId, institutionId, etudiantId, programmeVersionId |
+| `campus.inscription.retiree` | M4 | M8 (révocation du droit) | `inscription-retiree:<inscriptionId>` | inscriptionId, institutionId, etudiantId |
+| `evaluation.resultats.publies` | M5 | M6 (certificat de réussite) | `resultats-publies:<calculId>` | institutionId, etudiantId, programmeVersionId, semestreId, moyenne, creditsAcquis, valide |
+| `catalogue.cours.publie` | M6 | M7 (offre), M8 | `cours-publie:<coursId>:v<version>` | coursId, version, vendeurId, unites[] |
+| `catalogue.cours.retire` | M6 | M7 (retrait de l'offre) | `cours-retire:<coursId>:v<version>` | coursId, version, motif |
+| `institutions.institution.verifiee` | M3 | M9 (notification) | `institution-verifiee:<institutionId>` | institutionId |
+| `institutions.abonnement.etat_change` | M3 | M4, M5, M6, M8 (lecture seule, blocage) | `abonnement-etat:<abonnementId>:<etat>:<depuis>` | institutionId, etat (ACTIF, LECTURE_SEULE, BLOQUE, ANONYMISE), depuis |
+| `acces.droit.revoque` | M8 | M9 (notification) | `droit-revoque:<droitId>` | droitId, apprenantId, motif |
+
+## 7. Configuration
+
+```yaml
+teaching:
+  evenements:
+    relais-actif: true      # EVENEMENTS_RELAIS_ACTIF ; false dans un test qui appelle relayer() lui-même
+    intervalle: PT2S
+    lot: 50
+    tentatives-max: 10
+```
