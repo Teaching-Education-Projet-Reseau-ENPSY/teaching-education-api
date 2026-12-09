@@ -54,6 +54,12 @@ teaching:
     # Valeurs par défaut CU52 — à valider avec le métier (conception).
     commission-pourcent-defaut: 30
     seuil-versement-xaf-defaut: 10000
+  evenements:
+    # Livraison des événements entre modules (docs/evenements.md).
+    relais-actif: ${EVENEMENTS_RELAIS_ACTIF:true}
+    intervalle: PT2S
+    lot: 50
+    tentatives-max: 10
 
 springdoc:
   swagger-ui:
