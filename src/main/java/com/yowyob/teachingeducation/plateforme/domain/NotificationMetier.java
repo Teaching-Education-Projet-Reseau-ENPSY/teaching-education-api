@@ -27,9 +27,10 @@ public record NotificationMetier(UUID id, String destinataireId, UUID institutio
 
     public static NotificationMetier nouvelle(String destinataireId, UUID institutionId, ModeleNotification modele,
             String titre, String corps) {
+        Instant maintenant = Instant.now();
         return new NotificationMetier(UUID.randomUUID(), destinataireId, institutionId, modele, titre.trim(),
-                corps == null ? "" : corps.trim(), null, false, Instant.now(), EtatEnvoi.EN_ATTENTE, 0, Instant.now(),
-                null);
+                corps == null ? "" : corps.trim(), null, false, maintenant, EtatEnvoi.EN_ATTENTE, 0,
+                maintenant.plus(Duration.ofMinutes(1)), null);
     }
 
     public NotificationMetier marquerLue() {

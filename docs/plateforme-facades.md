@@ -15,6 +15,10 @@ Durée max des liens : 15 minutes.
 Usages campus : `JUSTIFICATIF`, `RESSOURCE_CAMPUS`, `CONTENU`, `AVATAR`.
 Fichiers publics : seulement `CONTENU` et `AVATAR`.
 
+Si le Kernel ne renvoie pas le propriétaire dans les métadonnées, le rattachement **accepte** le
+fichier sans contrôle d'appartenance (seul le tenant est vérifié s'il est présent). À revalider
+quand le core FILE sera testable.
+
 ## Notifications — `NotifierUseCase`
 
 Modèles par module (à compléter avec eux) :
@@ -37,6 +41,8 @@ Préférences : `PUT /api/plateforme/notifications/preferences/{modele}` pour co
 ## Paramètres (M7 / M8)
 
 `LireParametresCommerciauxUseCase` : commission (%) et seuil de versement (FCFA) **en vigueur** à un instant.
+Une date d'effet antérieure à maintenant est refusée. Les valeurs par défaut sont dans
+`application.yml` (`teaching.plateforme.*`), à valider avec le métier.
 
 ## Journal
 
@@ -44,5 +50,15 @@ Préférences : `PUT /api/plateforme/notifications/preferences/{modele}` pour co
 
 ## Accès support (CU45 / CU46)
 
-`POST /api/plateforme/support` (admin plateforme) puis acceptation/refus par l'admin d'institution.
-Durée 24 h, journalisé.
+`POST /api/plateforme/support` (admin plateforme) notifie les administrateurs de l'institution.
+Acceptation / refus par l'admin d'institution. Fermeture anticipée :
+`POST /api/plateforme/support/{id}/fermeture` (demandeur ou admin d'institution). Durée 24 h,
+expiration journalisée (`SUPPORT_EXPIRE`).
+
+Liste institution : `GET /api/plateforme/support`.
+Liste des demandes de l'admin plateforme : `GET /api/plateforme/support/demandes`.
+
+Les modules injectent **`AccesSupportActifPort.actif(institutionId)`**. S'il y a un accès
+`ACCEPTE` non expiré, ils peuvent laisser l'administrateur de la plateforme consulter les données
+de l'institution. Ils **refusent les notes** si `notesAutorisees` est false, et **les copies** si
+`copiesAutorisees` est false.

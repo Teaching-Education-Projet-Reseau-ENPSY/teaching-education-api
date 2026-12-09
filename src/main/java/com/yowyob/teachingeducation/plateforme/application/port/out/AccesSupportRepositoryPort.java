@@ -17,5 +17,11 @@ public interface AccesSupportRepositoryPort {
 
     Mono<Long> compterInstitution(UUID institutionId);
 
+    Flux<AccesSupport> pageDemandeur(String demandeurId, PageDemandee page);
+
+    Mono<Long> compterDemandeur(String demandeurId);
+
+    Mono<AccesSupport> actif(UUID institutionId, Instant maintenant);
+
     Flux<AccesSupport> expires(Instant maintenant);
 }

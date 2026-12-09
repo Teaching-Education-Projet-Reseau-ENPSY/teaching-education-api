@@ -55,6 +55,34 @@ class AccesSupportRepositoryAdapter implements AccesSupportRepositoryPort {
     }
 
     @Override
+    public Flux<AccesSupport> pageDemandeur(String demandeurId, PageDemandee page) {
+        return template.select(AccesSupportEntity.class)
+                .matching(query(where("demandeur_id").is(demandeurId))
+                        .sort(Sort.by(Sort.Order.desc("demande_le")))
+                        .limit(page.taille())
+                        .offset(page.decalage()))
+                .all()
+                .map(AccesSupportRepositoryAdapter::versDomaine);
+    }
+
+    @Override
+    public Mono<Long> compterDemandeur(String demandeurId) {
+        return template.count(query(where("demandeur_id").is(demandeurId)), AccesSupportEntity.class);
+    }
+
+    @Override
+    public Mono<AccesSupport> actif(UUID institutionId, Instant maintenant) {
+        return template.select(AccesSupportEntity.class)
+                .matching(query(where("institution_id").is(institutionId)
+                        .and("etat").is(AccesSupport.Etat.ACCEPTE.name())
+                        .and("expire_le").greaterThan(maintenant))
+                        .sort(Sort.by(Sort.Order.desc("expire_le")))
+                        .limit(1))
+                .first()
+                .map(AccesSupportRepositoryAdapter::versDomaine);
+    }
+
+    @Override
     public Flux<AccesSupport> expires(Instant maintenant) {
         return template.select(AccesSupportEntity.class)
                 .matching(query(where("etat").is(AccesSupport.Etat.ACCEPTE.name())

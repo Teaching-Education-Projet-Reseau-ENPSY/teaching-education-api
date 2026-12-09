@@ -15,7 +15,11 @@ public interface GererAccesSupportUseCase {
 
     Mono<AccesSupport> refuser(UUID accesId, String adresseIp);
 
+    Mono<AccesSupport> fermer(UUID accesId, String adresseIp);
+
     Mono<PageReponse<AccesSupport>> lister(PageDemandee page);
+
+    Mono<PageReponse<AccesSupport>> listerMesDemandes(PageDemandee page);
 
     Mono<Void> expirerEchus();
 }

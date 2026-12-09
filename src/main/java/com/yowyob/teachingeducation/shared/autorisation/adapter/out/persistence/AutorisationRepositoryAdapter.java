@@ -68,6 +68,14 @@ class AutorisationRepositoryAdapter implements AutorisationRepositoryPort {
     }
 
     @Override
+    public Flux<String> utilisateursAyant(UUID institutionId, RoleCampus role) {
+        return template.select(RoleCampusEntity.class)
+                .matching(query(where("institution_id").is(institutionId).and("role").is(role.name())))
+                .all()
+                .map(RoleCampusEntity::utilisateurId);
+    }
+
+    @Override
     public Flux<RolePlateforme> rolesPlateforme(String utilisateurId) {
         return template.select(RolePlateformeEntity.class)
                 .matching(query(where("utilisateur_id").is(utilisateurId)))

@@ -210,6 +210,14 @@ class PlateformeIntegrationTest {
                 .exchange().expectStatus().isForbidden();
     }
 
+    @Test
+    void unEtudiantNePeutPasLireLeTableauDeBordCampus() {
+        client.get().uri("/api/plateforme/tableaux-de-bord/campus")
+                .headers(h -> h.setBearerAuth(jeton("etudiant-a")))
+                .header("X-Institution-Id", institutionA.toString())
+                .exchange().expectStatus().isForbidden();
+    }
+
     @SuppressWarnings("unchecked")
     private Map<String, Object> rattacher(String kernelId) {
         return client.post().uri("/api/plateforme/fichiers")

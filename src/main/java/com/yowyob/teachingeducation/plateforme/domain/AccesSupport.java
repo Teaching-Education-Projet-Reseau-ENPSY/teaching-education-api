@@ -47,6 +47,11 @@ public record AccesSupport(UUID id, UUID institutionId, String motif, String dem
                 expireLe, notesAutorisees, copiesAutorisees);
     }
 
+    public AccesSupport fermer() {
+        return new AccesSupport(id, institutionId, motif, demandeurId, Etat.FERME, demandeLe, Instant.now(),
+                decideurId, expireLe, notesAutorisees, copiesAutorisees);
+    }
+
     public boolean estActif(Instant maintenant) {
         return etat == Etat.ACCEPTE && expireLe != null && maintenant.isBefore(expireLe);
     }

@@ -1,5 +1,6 @@
 package com.yowyob.teachingeducation.plateforme.application.service;
 
+import com.yowyob.teachingeducation.plateforme.PlateformeProperties;
 import com.yowyob.teachingeducation.plateforme.application.port.in.AdministrerPlateformeUseCase;
 import com.yowyob.teachingeducation.plateforme.application.port.in.JournaliserUseCase;
 import com.yowyob.teachingeducation.plateforme.application.port.in.LireParametresCommerciauxUseCase;
@@ -36,11 +37,12 @@ public class AdministrationService
     private final NotificationRepositoryPort notifications;
     private final SessionsKernelPort sessions;
     private final ConsultationSuspensionsPort cacheSuspensions;
+    private final PlateformeProperties defauts;
 
     public AdministrationService(ContexteRequete contexte, SuspensionRepositoryPort suspensions,
             ParametreRepositoryPort parametres, JournalRepositoryPort journal,
             NotificationRepositoryPort notifications, SessionsKernelPort sessions,
-            ConsultationSuspensionsPort cacheSuspensions) {
+            ConsultationSuspensionsPort cacheSuspensions, PlateformeProperties defauts) {
         this.contexte = contexte;
         this.suspensions = suspensions;
         this.parametres = parametres;
@@ -48,6 +50,7 @@ public class AdministrationService
         this.notifications = notifications;
         this.sessions = sessions;
         this.cacheSuspensions = cacheSuspensions;
+        this.defauts = defauts;
     }
 
     @Override
@@ -65,6 +68,8 @@ public class AdministrationService
                                 .flatMap(enregistree -> {
                                     cacheSuspensions.invalider(utilisateurId);
                                     return sessions.revoquerSessions(utilisateurId)
+                                            .onErrorResume(e -> journaliser(admin.id(), "REVOCATION_SESSIONS_ECHEC",
+                                                    utilisateurId, e.getMessage(), adresseIp).then())
                                             .then(journaliser(admin.id(), "SUSPENSION", utilisateurId, motif, adresseIp))
                                             .thenReturn(enregistree);
                                 });
@@ -101,6 +106,10 @@ public class AdministrationService
     public Mono<ParametrePlateforme> enregistrerParametre(CleParametre cle, String valeur, Instant effetLe,
             String adresseIp) {
         return contexte.administrateurPlateforme().flatMap(admin -> {
+            if (effetLe != null && effetLe.isBefore(Instant.now())) {
+                return Mono.error(new Erreurs.RequeteInvalide("PARAMETRE_INVALIDE",
+                        "La date d'effet ne peut pas être antérieure à maintenant."));
+            }
             try {
                 ParametrePlateforme p = ParametrePlateforme.de(cle, valeur, effetLe, admin.id());
                 return parametres.enregistrer(p)
@@ -140,14 +149,14 @@ public class AdministrationService
     public Mono<BigDecimal> commissionPourcent(Instant a) {
         return parametres.enVigueur(CleParametre.COMMISSION_POURCENT, a)
                 .map(p -> new BigDecimal(p.valeur()))
-                .defaultIfEmpty(new BigDecimal("30"));
+                .defaultIfEmpty(defauts.commissionPourcentDefaut());
     }
 
     @Override
     public Mono<Long> seuilVersementXaf(Instant a) {
         return parametres.enVigueur(CleParametre.SEUIL_VERSEMENT_XAF, a)
                 .map(p -> Long.parseLong(p.valeur()))
-                .defaultIfEmpty(10_000L);
+                .defaultIfEmpty(defauts.seuilVersementXafDefaut());
     }
 
     @Override

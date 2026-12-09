@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
+import com.yowyob.teachingeducation.plateforme.PlateformeProperties;
 import com.yowyob.teachingeducation.plateforme.application.port.out.JournalRepositoryPort;
 import com.yowyob.teachingeducation.plateforme.application.port.out.NotificationRepositoryPort;
 import com.yowyob.teachingeducation.plateforme.application.port.out.ParametreRepositoryPort;
@@ -15,6 +16,8 @@ import com.yowyob.teachingeducation.shared.securite.ConsultationSuspensionsPort;
 import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
 import com.yowyob.teachingeducation.shared.securite.UtilisateurCourant;
 import com.yowyob.teachingeducation.shared.web.Erreurs;
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -47,7 +50,8 @@ class AdministrationServiceTest {
 
     @BeforeEach
     void init() {
-        service = new AdministrationService(contexte, suspensions, parametres, journal, notifications, sessions, cache);
+        service = new AdministrationService(contexte, suspensions, parametres, journal, notifications, sessions, cache,
+                new PlateformeProperties(new BigDecimal("30"), 10_000L));
         admin = new UtilisateurCourant("admin-p", "p@test", "admin", null, Set.of(), "j");
         org.mockito.Mockito.lenient().when(contexte.administrateurPlateforme()).thenReturn(Mono.just(admin));
     }
@@ -77,6 +81,14 @@ class AdministrationServiceTest {
     @Test
     void commissionHorsPlageEstRefusee() {
         StepVerifier.create(service.enregistrerParametre(CleParametre.COMMISSION_POURCENT, "150", null, "127.0.0.1"))
+                .expectError(Erreurs.RequeteInvalide.class)
+                .verify();
+    }
+
+    @Test
+    void uneDateDEffetPasseeEstRefusee() {
+        StepVerifier.create(service.enregistrerParametre(CleParametre.COMMISSION_POURCENT, "10",
+                        Instant.now().minusSeconds(60), "127.0.0.1"))
                 .expectError(Erreurs.RequeteInvalide.class)
                 .verify();
     }

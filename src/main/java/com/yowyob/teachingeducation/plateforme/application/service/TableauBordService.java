@@ -11,6 +11,7 @@ import com.yowyob.teachingeducation.plateforme.domain.FiltreJournal;
 import com.yowyob.teachingeducation.plateforme.domain.IndicateursCampus;
 import com.yowyob.teachingeducation.plateforme.domain.IndicateursPlateforme;
 import com.yowyob.teachingeducation.plateforme.domain.IndicateursVendeur;
+import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
 import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -44,7 +45,7 @@ public class TableauBordService implements ConsulterTableauBordUseCase {
     @Override
     public Mono<IndicateursCampus> campus(Instant debut, Instant fin) {
         Instant[] p = periode(debut, fin);
-        return contexte.institution().flatMap(ctx -> Mono.zip(
+        return contexte.institution(RoleCampus.ADMINISTRATEUR).flatMap(ctx -> Mono.zip(
                 statsInstitution.inscrits(ctx.institutionId(), p[0], p[1]),
                 statsInstitution.comptesActives(ctx.institutionId(), p[0], p[1]),
                 statsInstitution.etudiantsActifs(ctx.institutionId(), p[0], p[1])

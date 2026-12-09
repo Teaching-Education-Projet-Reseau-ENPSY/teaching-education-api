@@ -53,10 +53,24 @@ public class AccesSupportController {
         return support.refuser(accesId, Adresses.ip(http)).map(AccesReponse::de);
     }
 
+    @PostMapping("/{accesId}/fermeture")
+    @Operation(summary = "Fermeture anticipée par le demandeur ou l'administrateur de l'institution")
+    public Mono<AccesReponse> fermer(@PathVariable UUID accesId, ServerHttpRequest http) {
+        return support.fermer(accesId, Adresses.ip(http)).map(AccesReponse::de);
+    }
+
     @GetMapping
+    @Operation(summary = "Demandes concernant l'institution courante")
     public Mono<PageReponse<AccesReponse>> lister(@RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer taille) {
         return support.lister(PageDemandee.de(page, taille)).map(p -> p.map(AccesReponse::de));
+    }
+
+    @GetMapping("/demandes")
+    @Operation(summary = "Demandes de l'administrateur de la plateforme connecté")
+    public Mono<PageReponse<AccesReponse>> mesDemandes(@RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer taille) {
+        return support.listerMesDemandes(PageDemandee.de(page, taille)).map(p -> p.map(AccesReponse::de));
     }
 
     public record DemandeRequete(

@@ -69,10 +69,13 @@ class NotificationRepositoryAdapter implements NotificationRepositoryPort {
     @Override
     public Flux<NotificationMetier> aRelancer(Instant maintenant) {
         return template.select(NotificationEntity.class)
-                .matching(query(where("etat").is(EtatEnvoi.EN_ATTENTE.name())).limit(50))
+                .matching(query(where("etat").is(EtatEnvoi.EN_ATTENTE.name())
+                        .and(where("prochaine_tentative").isNull()
+                                .or("prochaine_tentative").lessThanOrEquals(maintenant)))
+                        .sort(Sort.by(Sort.Order.asc("prochaine_tentative")))
+                        .limit(50))
                 .all()
-                .map(NotificationRepositoryAdapter::versDomaine)
-                .filter(n -> n.aRelancer(maintenant));
+                .map(NotificationRepositoryAdapter::versDomaine);
     }
 
     @Override
