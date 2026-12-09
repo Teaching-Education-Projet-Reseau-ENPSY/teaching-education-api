@@ -1,3 +1,99 @@
 # Module plateforme (M9).
 # Convention : id « plateforme-<NNN>-<description> », author « M9 ». Ne jamais modifier un changeSet fusionné.
-databaseChangeLog: []
+databaseChangeLog:
+  - changeSet:
+      id: plateforme-001-fichier
+      author: M9
+      changes:
+        - createTable:
+            tableName: plateforme_fichier
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: kernel_file_id, type: varchar(128), constraints: { nullable: false } }
+              - column: { name: institution_id, type: uuid }
+              - column: { name: proprietaire_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: usage, type: varchar(40), constraints: { nullable: false } }
+              - column: { name: nom, type: varchar(255), constraints: { nullable: false } }
+              - column: { name: type_mime, type: varchar(120), constraints: { nullable: false } }
+              - column: { name: taille_octets, type: bigint, constraints: { nullable: false } }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - createIndex:
+            tableName: plateforme_fichier
+            indexName: ix_plateforme_fichier_institution
+            columns:
+              - column: { name: institution_id }
+              - column: { name: cree_le, descending: true }
+        - createIndex:
+            tableName: plateforme_fichier
+            indexName: ix_plateforme_fichier_kernel
+            columns:
+              - column: { name: kernel_file_id }
+  - changeSet:
+      id: plateforme-002-notification
+      author: M9
+      changes:
+        - createTable:
+            tableName: plateforme_notification
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: destinataire_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: institution_id, type: uuid }
+              - column: { name: modele, type: varchar(60), constraints: { nullable: false } }
+              - column: { name: titre, type: varchar(180), constraints: { nullable: false } }
+              - column: { name: corps, type: varchar(4000), constraints: { nullable: false } }
+              - column: { name: kernel_delivery_id, type: varchar(128) }
+              - column: { name: lue, type: boolean, constraints: { nullable: false } }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - createIndex:
+            tableName: plateforme_notification
+            indexName: ix_plateforme_notification_destinataire
+            columns:
+              - column: { name: destinataire_id }
+              - column: { name: cree_le, descending: true }
+  - changeSet:
+      id: plateforme-003-journal
+      author: M9
+      changes:
+        - createTable:
+            tableName: plateforme_journal
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: acteur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: action, type: varchar(80), constraints: { nullable: false } }
+              - column: { name: cible_id, type: varchar(128) }
+              - column: { name: detail, type: varchar(2000), constraints: { nullable: false } }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - createIndex:
+            tableName: plateforme_journal
+            indexName: ix_plateforme_journal_cree
+            columns:
+              - column: { name: cree_le, descending: true }
+  - changeSet:
+      id: plateforme-004-parametre
+      author: M9
+      changes:
+        - createTable:
+            tableName: plateforme_parametre
+            columns:
+              - column: { name: cle, type: varchar(80), constraints: { primaryKey: true, nullable: false } }
+              - column: { name: valeur, type: varchar(2000), constraints: { nullable: false } }
+              - column: { name: modifie_le, type: timestamp with time zone, constraints: { nullable: false } }
+  - changeSet:
+      id: plateforme-005-suspension
+      author: M9
+      changes:
+        - createTable:
+            tableName: plateforme_suspension
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: utilisateur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: motif, type: varchar(500), constraints: { nullable: false } }
+              - column: { name: auteur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: debut, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: fin, type: timestamp with time zone }
+        - createIndex:
+            tableName: plateforme_suspension
+            indexName: ix_plateforme_suspension_utilisateur
+            columns:
+              - column: { name: utilisateur_id }
+              - column: { name: fin }
