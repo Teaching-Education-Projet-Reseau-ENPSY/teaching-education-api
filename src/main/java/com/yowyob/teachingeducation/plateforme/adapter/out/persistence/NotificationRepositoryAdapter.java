@@ -4,9 +4,11 @@ import static org.springframework.data.relational.core.query.Criteria.where;
 import static org.springframework.data.relational.core.query.Query.query;
 
 import com.yowyob.teachingeducation.plateforme.application.port.out.NotificationRepositoryPort;
+import com.yowyob.teachingeducation.plateforme.domain.EtatEnvoi;
 import com.yowyob.teachingeducation.plateforme.domain.ModeleNotification;
 import com.yowyob.teachingeducation.plateforme.domain.NotificationMetier;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
+import java.time.Instant;
 import java.util.UUID;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.r2dbc.core.R2dbcEntityTemplate;
@@ -64,13 +66,41 @@ class NotificationRepositoryAdapter implements NotificationRepositoryPort {
         return template.count(query(Criteria.empty()), NotificationEntity.class);
     }
 
+    @Override
+    public Flux<NotificationMetier> aRelancer(Instant maintenant) {
+        return template.select(NotificationEntity.class)
+                .matching(query(where("etat").is(EtatEnvoi.EN_ATTENTE.name())).limit(50))
+                .all()
+                .map(NotificationRepositoryAdapter::versDomaine)
+                .filter(n -> n.aRelancer(maintenant));
+    }
+
+    @Override
+    public Flux<NotificationMetier> echecs(PageDemandee page) {
+        return template.select(NotificationEntity.class)
+                .matching(query(where("etat").is(EtatEnvoi.ECHEC.name()))
+                        .sort(Sort.by(Sort.Order.desc("cree_le")))
+                        .limit(page.taille())
+                        .offset(page.decalage()))
+                .all()
+                .map(NotificationRepositoryAdapter::versDomaine);
+    }
+
+    @Override
+    public Mono<Long> compterEchecs() {
+        return template.count(query(where("etat").is(EtatEnvoi.ECHEC.name())), NotificationEntity.class);
+    }
+
     private static NotificationEntity versEntite(NotificationMetier n) {
         return new NotificationEntity(n.id(), n.destinataireId(), n.institutionId(), n.modele().name(), n.titre(),
-                n.corps(), n.kernelDeliveryId(), n.lue(), n.creeLe());
+                n.corps(), n.kernelDeliveryId(), n.lue(), n.creeLe(), n.etat().name(), n.tentatives(),
+                n.prochaineTentative(), n.erreur());
     }
 
     private static NotificationMetier versDomaine(NotificationEntity e) {
+        EtatEnvoi etat = e.etat() == null ? EtatEnvoi.ENVOYEE : EtatEnvoi.valueOf(e.etat());
         return new NotificationMetier(e.id(), e.destinataireId(), e.institutionId(),
-                ModeleNotification.valueOf(e.modele()), e.titre(), e.corps(), e.kernelDeliveryId(), e.lue(), e.creeLe());
+                ModeleNotification.valueOf(e.modele()), e.titre(), e.corps(), e.kernelDeliveryId(), e.lue(), e.creeLe(),
+                etat, e.tentatives(), e.prochaineTentative(), e.erreur());
     }
 }

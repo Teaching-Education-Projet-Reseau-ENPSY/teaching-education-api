@@ -1,12 +1,16 @@
 package com.yowyob.teachingeducation.plateforme.application.service;
 
 import com.yowyob.teachingeducation.kernel.KernelAppel;
+import com.yowyob.teachingeducation.kernel.KernelClientProperties;
 import com.yowyob.teachingeducation.plateforme.application.port.in.GererFichiersUseCase;
 import com.yowyob.teachingeducation.plateforme.application.port.out.FichierRepositoryPort;
+import com.yowyob.teachingeducation.plateforme.application.port.out.MetadonneesFichier;
 import com.yowyob.teachingeducation.plateforme.application.port.out.StockageFichiersPort;
 import com.yowyob.teachingeducation.plateforme.domain.Fichier;
 import com.yowyob.teachingeducation.plateforme.domain.LienSigne;
+import com.yowyob.teachingeducation.plateforme.domain.UsageFichier;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
+import com.yowyob.teachingeducation.shared.securite.ContexteInstitution;
 import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
 import com.yowyob.teachingeducation.shared.web.Erreurs;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
@@ -22,28 +26,67 @@ public class FichierService implements GererFichiersUseCase {
     private final ContexteRequete contexte;
     private final FichierRepositoryPort fichiers;
     private final StockageFichiersPort stockage;
+    private final KernelClientProperties kernel;
 
-    public FichierService(ContexteRequete contexte, FichierRepositoryPort fichiers, StockageFichiersPort stockage) {
+    public FichierService(ContexteRequete contexte, FichierRepositoryPort fichiers, StockageFichiersPort stockage,
+            KernelClientProperties kernel) {
         this.contexte = contexte;
         this.fichiers = fichiers;
         this.stockage = stockage;
+        this.kernel = kernel;
     }
 
     @Override
     public Mono<Fichier> rattacher(RattacherFichierCommande commande) {
         return contexte.institution(RoleCampus.FORMATEUR, RoleCampus.ADMINISTRATEUR)
-                .flatMap(ctx -> creer(commande, ctx.institutionId(), ctx.utilisateurId()));
+                .flatMap(ctx -> contexte.appelKernel()
+                        .flatMap(appel -> rattacherApresKernel(commande, ctx.institutionId(), ctx.utilisateurId(),
+                                appel)));
     }
 
     @Override
     public Mono<Fichier> rattacherPublic(RattacherFichierCommande commande) {
-        return contexte.utilisateur().flatMap(moi -> creer(commande, null, moi.id()));
+        if (commande.usage() != UsageFichier.CONTENU && commande.usage() != UsageFichier.AVATAR) {
+            return Mono.error(new Erreurs.RequeteInvalide("USAGE_PUBLIC_INTERDIT",
+                    "Un fichier public n'accepte que les usages CONTENU et AVATAR."));
+        }
+        return contexte.utilisateur().flatMap(moi -> contexte.appelKernel()
+                .flatMap(appel -> rattacherApresKernel(commande, null, moi.id(), appel)));
     }
 
-    private Mono<Fichier> creer(RattacherFichierCommande commande, UUID institutionId, String proprietaireId) {
+    private Mono<Fichier> rattacherApresKernel(RattacherFichierCommande commande, UUID institutionId,
+            String proprietaireId, KernelAppel appel) {
+        return fichiers.trouverParKernelFileId(commande.kernelFileId())
+                .flatMap(existant -> Mono.<Fichier>error(
+                        new Erreurs.Conflit("FICHIER_DEJA_RATTACHE", "Ce fichier Kernel est déjà rattaché.")))
+                .switchIfEmpty(stockage.metadonnees(commande.kernelFileId(), appel)
+                        .onErrorMap(e -> new Erreurs.RequeteInvalide("FICHIER_KERNEL_INTROUVABLE",
+                                "Le fichier n'existe pas auprès du core FILE."))
+                        .flatMap(meta -> validerMeta(meta, proprietaireId)
+                                .then(creer(commande, institutionId, proprietaireId, meta))));
+    }
+
+    private Mono<Void> validerMeta(MetadonneesFichier meta, String proprietaireId) {
+        if (meta.id() == null) {
+            return Mono.error(new Erreurs.RequeteInvalide("FICHIER_KERNEL_INTROUVABLE",
+                    "Le fichier n'existe pas auprès du core FILE."));
+        }
+        if (meta.proprietaireId() != null && !meta.proprietaireId().equals(proprietaireId)) {
+            return Mono.error(new Erreurs.AccesRefuse("Ce fichier Kernel n'appartient pas à l'utilisateur connecté."));
+        }
+        if (meta.tenantId() != null && kernel.tenantId() != null && !meta.tenantId().equals(kernel.tenantId())) {
+            return Mono.error(new Erreurs.AccesRefuse("Ce fichier n'appartient pas à cet espace de travail."));
+        }
+        return Mono.empty();
+    }
+
+    private Mono<Fichier> creer(RattacherFichierCommande commande, UUID institutionId, String proprietaireId,
+            MetadonneesFichier meta) {
+        String mime = meta.typeMime() != null ? meta.typeMime() : commande.typeMime();
+        long taille = meta.tailleOctets() > 0 ? meta.tailleOctets() : commande.tailleOctets();
         try {
             Fichier fichier = Fichier.nouveau(commande.kernelFileId(), institutionId, proprietaireId, commande.usage(),
-                    commande.nom(), commande.typeMime(), commande.tailleOctets());
+                    commande.nom(), mime, taille);
             return fichiers.enregistrer(fichier);
         } catch (IllegalArgumentException e) {
             return Mono.error(new Erreurs.RequeteInvalide("FICHIER_INVALIDE", e.getMessage()));
@@ -52,9 +95,11 @@ public class FichierService implements GererFichiersUseCase {
 
     @Override
     public Mono<PageReponse<Fichier>> lister(PageDemandee page) {
-        return contexte.institution()
-                .flatMap(ctx -> PageReponse.de(fichiers.page(ctx.institutionId(), page),
-                        fichiers.compter(ctx.institutionId()), page));
+        return contexte.institution().flatMap(ctx -> {
+            String filtreProprio = ctx.a(RoleCampus.ADMINISTRATEUR) ? null : ctx.utilisateurId();
+            return PageReponse.de(fichiers.page(ctx.institutionId(), filtreProprio, page),
+                    fichiers.compter(ctx.institutionId(), filtreProprio), page);
+        });
     }
 
     @Override
@@ -67,16 +112,15 @@ public class FichierService implements GererFichiersUseCase {
     @Override
     public Mono<Fichier> consulter(UUID fichierId) {
         return contexte.institution()
-                .flatMap(ctx -> fichiers.trouver(fichierId, ctx.institutionId()))
-                .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Fichier introuvable.")));
+                .flatMap(ctx -> fichiers.trouver(fichierId, ctx.institutionId())
+                        .filter(f -> peutLire(ctx, f))
+                        .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Fichier introuvable."))));
     }
 
     @Override
     public Mono<LienSigne> ouvrir(UUID fichierId, Duration duree) {
-        return contexte.institution().flatMap(ctx -> fichiers.trouver(fichierId, ctx.institutionId())
-                .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Fichier introuvable.")))
-                .flatMap(fichier -> contexte.appelKernel()
-                        .flatMap(appel -> signer(fichier, duree, appel))));
+        return consulter(fichierId).flatMap(fichier -> contexte.appelKernel()
+                .flatMap(appel -> signer(fichier, duree, appel)));
     }
 
     @Override
@@ -91,6 +135,10 @@ public class FichierService implements GererFichiersUseCase {
         return fichiers.trouverPublic(fichierId)
                 .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Fichier introuvable.")))
                 .flatMap(fichier -> signer(fichier, duree, KernelAppel.application()));
+    }
+
+    private static boolean peutLire(ContexteInstitution ctx, Fichier fichier) {
+        return ctx.a(RoleCampus.ADMINISTRATEUR) || fichier.estProprietaire(ctx.utilisateurId());
     }
 
     private Mono<LienSigne> signer(Fichier fichier, Duration duree, KernelAppel appel) {

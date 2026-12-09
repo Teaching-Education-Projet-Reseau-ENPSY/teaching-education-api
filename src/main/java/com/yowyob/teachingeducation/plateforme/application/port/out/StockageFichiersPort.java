@@ -7,4 +7,6 @@ import reactor.core.publisher.Mono;
 public interface StockageFichiersPort {
 
     Mono<String> lienSigne(String kernelFileId, Duration duree, KernelAppel appel);
+
+    Mono<MetadonneesFichier> metadonnees(String kernelFileId, KernelAppel appel);
 }

@@ -15,9 +15,11 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
+import com.yowyob.teachingeducation.plateforme.domain.EtatEnvoi;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -60,9 +62,19 @@ public class NotificationController {
     }
 
     @PostMapping("/ticket-temps-reel")
-    @Operation(summary = "Obtenir un ticket Kernel pour le canal temps réel")
+    @Operation(summary = "Ticket temps réel borné à l'institution courante (X-Institution-Id)")
     public Mono<TicketReponse> ticket() {
         return notifications.ticketTempsReel().map(TicketReponse::new);
+    }
+
+    @GetMapping("/preferences")
+    public Mono<java.util.List<PreferenceReponse>> preferences() {
+        return notifications.preferences().map(p -> new PreferenceReponse(p.modele(), p.emailActif())).collectList();
+    }
+
+    @PutMapping("/preferences/{modele}")
+    public Mono<Void> preference(@PathVariable ModeleNotification modele, @RequestBody PreferenceRequete requete) {
+        return notifications.enregistrerPreference(modele, requete.emailActif());
     }
 
     public record EnvoyerNotificationRequete(
@@ -75,13 +87,19 @@ public class NotificationController {
     }
 
     public record NotificationReponse(UUID id, String destinataireId, UUID institutionId, ModeleNotification modele,
-            String titre, String corps, boolean lue, Instant creeLe) {
+            String titre, String corps, boolean lue, Instant creeLe, EtatEnvoi etat, String erreur) {
         static NotificationReponse de(NotificationMetier n) {
             return new NotificationReponse(n.id(), n.destinataireId(), n.institutionId(), n.modele(), n.titre(),
-                    n.corps(), n.lue(), n.creeLe());
+                    n.corps(), n.lue(), n.creeLe(), n.etat(), n.erreur());
         }
     }
 
     public record TicketReponse(String ticket) {
+    }
+
+    public record PreferenceRequete(boolean emailActif) {
+    }
+
+    public record PreferenceReponse(ModeleNotification modele, boolean emailActif) {
     }
 }

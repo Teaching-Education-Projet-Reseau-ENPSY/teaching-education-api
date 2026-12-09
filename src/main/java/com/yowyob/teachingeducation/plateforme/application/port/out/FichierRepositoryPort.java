@@ -14,11 +14,13 @@ public interface FichierRepositoryPort {
 
     Mono<Fichier> trouverPublic(UUID fichierId);
 
-    Flux<Fichier> page(UUID institutionId, PageDemandee page);
+    Mono<Fichier> trouverParKernelFileId(String kernelFileId);
+
+    Flux<Fichier> page(UUID institutionId, String proprietaireId, PageDemandee page);
 
     Flux<Fichier> pagePublics(String proprietaireId, PageDemandee page);
 
-    Mono<Long> compter(UUID institutionId);
+    Mono<Long> compter(UUID institutionId, String proprietaireId);
 
     Mono<Long> compterPublics(String proprietaireId);
 

@@ -3,8 +3,8 @@ package com.yowyob.teachingeducation.plateforme.domain;
 import java.time.Instant;
 import java.util.UUID;
 
-/** Journal local des actions d'administration (ajout seul). */
-public record ActionJournal(UUID id, String acteurId, String action, String cibleId, String detail, Instant creeLe) {
+public record ActionJournal(UUID id, String acteurId, String action, String cibleId, String detail, String adresseIp,
+        Instant creeLe) {
 
     public static final int ACTION_MAX = 80;
     public static final int DETAIL_MAX = 2000;
@@ -21,8 +21,8 @@ public record ActionJournal(UUID id, String acteurId, String action, String cibl
         }
     }
 
-    public static ActionJournal de(String acteurId, String action, String cibleId, String detail) {
+    public static ActionJournal de(String acteurId, String action, String cibleId, String detail, String adresseIp) {
         return new ActionJournal(UUID.randomUUID(), acteurId, action, cibleId, detail == null ? "" : detail,
-                Instant.now());
+                adresseIp, Instant.now());
     }
 }

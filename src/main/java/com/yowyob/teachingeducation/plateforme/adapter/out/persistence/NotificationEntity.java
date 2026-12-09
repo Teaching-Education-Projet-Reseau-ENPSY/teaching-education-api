@@ -15,5 +15,9 @@ record NotificationEntity(
         String corps,
         String kernelDeliveryId,
         boolean lue,
-        Instant creeLe) {
+        Instant creeLe,
+        String etat,
+        int tentatives,
+        Instant prochaineTentative,
+        String erreur) {
 }

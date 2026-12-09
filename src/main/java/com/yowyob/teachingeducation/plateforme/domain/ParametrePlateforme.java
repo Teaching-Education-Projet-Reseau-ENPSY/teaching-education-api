@@ -1,25 +1,19 @@
 package com.yowyob.teachingeducation.plateforme.domain;
 
 import java.time.Instant;
+import java.util.UUID;
 
-public record ParametrePlateforme(String cle, String valeur, Instant modifieLe) {
-
-    public static final int CLE_MAX = 80;
-    public static final int VALEUR_MAX = 2000;
+public record ParametrePlateforme(UUID id, CleParametre cle, String valeur, Instant effetLe, String auteurId) {
 
     public ParametrePlateforme {
-        if (cle == null || cle.isBlank() || cle.length() > CLE_MAX) {
-            throw new IllegalArgumentException("Clé obligatoire, au plus " + CLE_MAX + " caractères.");
+        if (id == null || cle == null || effetLe == null || auteurId == null) {
+            throw new IllegalArgumentException("Clé, date d'effet et auteur sont obligatoires.");
         }
-        if (valeur == null || valeur.length() > VALEUR_MAX) {
-            throw new IllegalArgumentException("Valeur au plus " + VALEUR_MAX + " caractères.");
-        }
-        if (modifieLe == null) {
-            throw new IllegalArgumentException("Date obligatoire.");
-        }
+        cle.valider(valeur);
     }
 
-    public static ParametrePlateforme de(String cle, String valeur) {
-        return new ParametrePlateforme(cle.trim(), valeur == null ? "" : valeur, Instant.now());
+    public static ParametrePlateforme de(CleParametre cle, String valeur, Instant effetLe, String auteurId) {
+        return new ParametrePlateforme(UUID.randomUUID(), cle, valeur.trim(), effetLe == null ? Instant.now() : effetLe,
+                auteurId);
     }
 }

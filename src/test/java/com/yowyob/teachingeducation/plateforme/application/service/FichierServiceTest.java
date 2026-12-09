@@ -1,13 +1,13 @@
 package com.yowyob.teachingeducation.plateforme.application.service;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 import com.yowyob.teachingeducation.kernel.KernelAppel;
+import com.yowyob.teachingeducation.kernel.KernelClientProperties;
 import com.yowyob.teachingeducation.plateforme.application.port.in.GererFichiersUseCase.RattacherFichierCommande;
 import com.yowyob.teachingeducation.plateforme.application.port.out.FichierRepositoryPort;
+import com.yowyob.teachingeducation.plateforme.application.port.out.MetadonneesFichier;
 import com.yowyob.teachingeducation.plateforme.application.port.out.StockageFichiersPort;
 import com.yowyob.teachingeducation.plateforme.domain.Fichier;
 import com.yowyob.teachingeducation.plateforme.domain.UsageFichier;
@@ -16,7 +16,6 @@ import com.yowyob.teachingeducation.shared.securite.ContexteInstitution;
 import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
 import com.yowyob.teachingeducation.shared.securite.UtilisateurCourant;
 import com.yowyob.teachingeducation.shared.web.Erreurs;
-import java.time.Duration;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,53 +38,51 @@ class FichierServiceTest {
 
     FichierService service;
     UUID institutionA;
-    UUID institutionB;
     UtilisateurCourant formateur;
+    UtilisateurCourant etudiant;
 
     @BeforeEach
     void init() {
-        service = new FichierService(contexte, depot, stockage);
+        service = new FichierService(contexte, depot, stockage,
+                new KernelClientProperties("http://k", "c", "k", "tenant"));
         institutionA = UUID.randomUUID();
-        institutionB = UUID.randomUUID();
         formateur = new UtilisateurCourant("formateur-a", "a@test", "formateur-a", "org", Set.of(), "jeton");
+        etudiant = new UtilisateurCourant("etudiant-a", "e@test", "etudiant-a", "org", Set.of(), "jeton");
     }
 
     @Test
-    void rattacherRefuseUnTypeNonAdmis() {
+    void rattacherRefuseUnTypeNonAdmisSurLesMetadonneesReelles() {
         when(contexte.institution(RoleCampus.FORMATEUR, RoleCampus.ADMINISTRATEUR))
                 .thenReturn(Mono.just(new ContexteInstitution(institutionA, formateur, Set.of(RoleCampus.FORMATEUR))));
+        when(contexte.appelKernel()).thenReturn(Mono.just(KernelAppel.application()));
+        when(depot.trouverParKernelFileId(any())).thenReturn(Mono.empty());
+        when(stockage.metadonnees(any(), any()))
+                .thenReturn(Mono.just(new MetadonneesFichier("k1", "formateur-a", "tenant", "application/octet-stream", 10)));
 
         StepVerifier.create(service.rattacher(new RattacherFichierCommande("k1", UsageFichier.JUSTIFICATIF, "x.bin",
-                        "application/octet-stream", 10)))
+                        "application/pdf", 10)))
                 .expectError(Erreurs.RequeteInvalide.class)
                 .verify();
     }
 
     @Test
-    void unFichierDeAEstIntrouvableDepuisB() {
-        UUID id = UUID.randomUUID();
+    void unEtudiantNeLitPasLeFichierDUnAutre() {
+        Fichier fichier = Fichier.nouveau("kf", institutionA, "formateur-a", UsageFichier.JUSTIFICATIF, "a.pdf",
+                "application/pdf", 100);
         when(contexte.institution()).thenReturn(
-                Mono.just(new ContexteInstitution(institutionB, formateur, Set.of(RoleCampus.ADMINISTRATEUR))));
-        when(depot.trouver(id, institutionB)).thenReturn(Mono.empty());
+                Mono.just(new ContexteInstitution(institutionA, etudiant, Set.of(RoleCampus.ETUDIANT))));
+        when(depot.trouver(fichier.id(), institutionA)).thenReturn(Mono.just(fichier));
 
-        StepVerifier.create(service.consulter(id))
+        StepVerifier.create(service.consulter(fichier.id()))
                 .expectError(Erreurs.RessourceIntrouvable.class)
                 .verify();
     }
 
     @Test
-    void ouvrirApresControleSigneUnLienBorne() {
-        Fichier fichier = Fichier.nouveau("kf", institutionA, "u1", UsageFichier.JUSTIFICATIF, "a.pdf",
-                "application/pdf", 100);
-        when(depot.trouver(fichier.id(), institutionA)).thenReturn(Mono.just(fichier));
-        when(stockage.lienSigne(eq("kf"), any(Duration.class), eq(KernelAppel.application())))
-                .thenReturn(Mono.just("https://files.example/signe"));
-
-        StepVerifier.create(service.ouvrirApresControle(fichier.id(), institutionA, Duration.ofHours(1)))
-                .assertNext(lien -> {
-                    assertThat(lien.url()).isEqualTo("https://files.example/signe");
-                    assertThat(lien.fichierId()).isEqualTo(fichier.id());
-                })
-                .verifyComplete();
+    void fichierPublicRefuseUnJustificatif() {
+        StepVerifier.create(service.rattacherPublic(new RattacherFichierCommande("k", UsageFichier.JUSTIFICATIF, "a.pdf",
+                        "application/pdf", 10)))
+                .expectError(Erreurs.RequeteInvalide.class)
+                .verify();
     }
 }

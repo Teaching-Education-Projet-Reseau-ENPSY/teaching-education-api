@@ -6,35 +6,43 @@ Ils injectent les ports d'entrée du module `plateforme`.
 ## Fichiers — `GererFichiersUseCase`
 
 1. Le navigateur téléverse via le BFF (`POST /api/kernel/api/files`).
-2. Le frontend envoie `kernelFileId`, `usage`, `nom`, `typeMime`, `tailleOctets` à
-   `POST /api/plateforme/fichiers` (campus, en-tête `X-Institution-Id`) ou
-   `POST /api/plateforme/fichiers-publics` (catalogue).
-3. Lecture : `GET /api/plateforme/fichiers/{id}/lien` (membre de l'institution).
+2. L'API vérifie les métadonnées FILE (`GET /api/files/{id}/metadata`) puis rattache.
+3. Lecture REST : **propriétaire ou administrateur d'institution**. Les autres accès passent par
+   `ouvrirApresControle` (M4, M5, M8) après contrôle du droit.
 
-**Depuis un autre module (M8, après contrôle du droit) :**
+Durée max des liens : 15 minutes.
 
-```java
-fichiers.ouvrirApresControle(fichierId, institutionId, Duration.ofMinutes(15));
-fichiers.ouvrirPublicApresControle(fichierId, Duration.ofMinutes(15));
-```
-
-Durée max : 15 minutes. Au renouvellement, M8 revérifie le droit puis rappelle la façade.
-
-Usages : `JUSTIFICATIF`, `RESSOURCE_CAMPUS`, `CONTENU`, `AVATAR` (types MIME et tailles dans `UsageFichier`).
+Usages campus : `JUSTIFICATIF`, `RESSOURCE_CAMPUS`, `CONTENU`, `AVATAR`.
+Fichiers publics : seulement `CONTENU` et `AVATAR`.
 
 ## Notifications — `NotifierUseCase`
 
-```java
-notifications.envoyer(new EnvoyerNotificationCommande(
-    destinataireKernelId, institutionIdOuNull, ModeleNotification.INVITATION_MEMBRE,
-    "Invitation", "…", Map.of("role", "ETUDIANT")));
-```
+Modèles par module (à compléter avec eux) :
 
-L'échec du core NOTIFICATION n'empêche pas l'enregistrement de la copie locale (boîte in-app).
+| Module | Modèles |
+|---|---|
+| M3 | `INVITATION_MEMBRE`, `INSTITUTION_VERIFIEE`, `ABONNEMENT_ECHEANCE` |
+| M4 | `RESSOURCE_DISPONIBLE` |
+| M5 | `NOTE_PUBLIEE` |
+| M7 | `PAIEMENT_CONFIRME` |
+| M9 | `FICHIER_REFUSE`, `SUPPORT_PLATEFORME` |
 
-Boîte utilisateur : `GET /api/plateforme/notifications`. Temps réel : `POST /api/plateforme/notifications/ticket-temps-reel`.
+États d'envoi : `EN_ATTENTE`, `ENVOYEE`, `ECHEC`. Relance automatique. Échecs visibles sous
+`GET /api/plateforme/admin/notifications-echec`.
 
-## Administration
+Ticket temps réel : exige `X-Institution-Id`.
 
-Réservé à `contexte.administrateurPlateforme()` (`ADMINISTRATEURS_PLATEFORME`).
-Routes sous `/api/plateforme/admin/**` et `/api/plateforme/tableaux-de-bord/admin`.
+Préférences : `PUT /api/plateforme/notifications/preferences/{modele}` pour couper l'e-mail.
+
+## Paramètres (M7 / M8)
+
+`LireParametresCommerciauxUseCase` : commission (%) et seuil de versement (FCFA) **en vigueur** à un instant.
+
+## Journal
+
+`JournaliserUseCase` pour les actions sensibles des autres modules.
+
+## Accès support (CU45 / CU46)
+
+`POST /api/plateforme/support` (admin plateforme) puis acceptation/refus par l'admin d'institution.
+Durée 24 h, journalisé.

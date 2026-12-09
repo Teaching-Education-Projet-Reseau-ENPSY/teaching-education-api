@@ -2,6 +2,11 @@ package com.yowyob.teachingeducation.plateforme.adapter.in.web;
 
 import com.yowyob.teachingeducation.plateforme.application.port.in.AdministrerPlateformeUseCase;
 import com.yowyob.teachingeducation.plateforme.domain.ActionJournal;
+import com.yowyob.teachingeducation.plateforme.domain.CleParametre;
+import com.yowyob.teachingeducation.plateforme.domain.EtatEnvoi;
+import com.yowyob.teachingeducation.plateforme.domain.FiltreJournal;
+import com.yowyob.teachingeducation.plateforme.domain.ModeleNotification;
+import com.yowyob.teachingeducation.plateforme.domain.NotificationMetier;
 import com.yowyob.teachingeducation.plateforme.domain.ParametrePlateforme;
 import com.yowyob.teachingeducation.plateforme.domain.Suspension;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
@@ -10,10 +15,12 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -38,19 +45,17 @@ public class AdministrationController {
 
     @PostMapping("/suspensions")
     @ResponseStatus(HttpStatus.CREATED)
-    @Operation(summary = "Suspendre un utilisateur")
-    public Mono<SuspensionReponse> suspendre(@Valid @RequestBody SuspendreRequete requete) {
-        return admin.suspendre(requete.utilisateurId(), requete.motif()).map(SuspensionReponse::de);
+    @Operation(summary = "Suspendre un utilisateur (CU51)")
+    public Mono<SuspensionReponse> suspendre(@Valid @RequestBody SuspendreRequete requete, ServerHttpRequest http) {
+        return admin.suspendre(requete.utilisateurId(), requete.motif(), Adresses.ip(http)).map(SuspensionReponse::de);
     }
 
     @PostMapping("/suspensions/{suspensionId}/levee")
-    @Operation(summary = "Lever une suspension")
-    public Mono<SuspensionReponse> lever(@PathVariable UUID suspensionId) {
-        return admin.leverSuspension(suspensionId).map(SuspensionReponse::de);
+    public Mono<SuspensionReponse> lever(@PathVariable UUID suspensionId, ServerHttpRequest http) {
+        return admin.leverSuspension(suspensionId, Adresses.ip(http)).map(SuspensionReponse::de);
     }
 
     @GetMapping("/suspensions")
-    @Operation(summary = "Lister les suspensions")
     public Mono<PageReponse<SuspensionReponse>> listerSuspensions(
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer taille,
@@ -60,31 +65,43 @@ public class AdministrationController {
     }
 
     @PutMapping("/parametres/{cle}")
-    @Operation(summary = "Enregistrer un paramètre de plateforme")
-    public Mono<ParametreReponse> parametre(@PathVariable String cle, @Valid @RequestBody ParametreRequete requete) {
-        return admin.enregistrerParametre(cle, requete.valeur()).map(ParametreReponse::de);
+    public Mono<ParametreReponse> parametre(@PathVariable CleParametre cle, @Valid @RequestBody ParametreRequete requete,
+            ServerHttpRequest http) {
+        return admin.enregistrerParametre(cle, requete.valeur(), requete.effetLe(), Adresses.ip(http))
+                .map(ParametreReponse::de);
     }
 
     @GetMapping("/parametres")
-    @Operation(summary = "Lister les paramètres")
     public Mono<PageReponse<ParametreReponse>> parametres(@RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer taille) {
         return admin.listerParametres(PageDemandee.de(page, taille)).map(p -> p.map(ParametreReponse::de));
     }
 
     @GetMapping("/journal")
-    @Operation(summary = "Journal des actions d'administration")
-    public Mono<PageReponse<JournalReponse>> journal(@RequestParam(required = false) Integer page,
+    public Mono<PageReponse<JournalReponse>> journal(
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer taille,
+            @RequestParam(required = false) String acteurId,
+            @RequestParam(required = false) String action,
+            @RequestParam(required = false) String cibleId,
+            @RequestParam(required = false) Instant depuis,
+            @RequestParam(required = false) Instant jusqua) {
+        FiltreJournal filtre = new FiltreJournal(acteurId, action, cibleId, depuis, jusqua);
+        return admin.journal(filtre, PageDemandee.de(page, taille)).map(p -> p.map(JournalReponse::de));
+    }
+
+    @GetMapping("/notifications-echec")
+    public Mono<PageReponse<EchecNotificationReponse>> echecs(@RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer taille) {
-        return admin.journal(PageDemandee.de(page, taille)).map(p -> p.map(JournalReponse::de));
+        return admin.notificationsEnEchec(PageDemandee.de(page, taille)).map(p -> p.map(EchecNotificationReponse::de));
     }
 
     public record SuspendreRequete(
             @NotBlank @Size(max = 64) String utilisateurId,
-            @NotBlank @Size(max = Suspension.MOTIF_MAX) String motif) {
+            @NotBlank(message = "Le motif de suspension est obligatoire.") @Size(max = Suspension.MOTIF_MAX) String motif) {
     }
 
-    public record ParametreRequete(@Size(max = ParametrePlateforme.VALEUR_MAX) String valeur) {
+    public record ParametreRequete(@NotNull String valeur, Instant effetLe) {
     }
 
     public record SuspensionReponse(UUID id, String utilisateurId, String motif, String auteurId, Instant debut,
@@ -95,15 +112,25 @@ public class AdministrationController {
         }
     }
 
-    public record ParametreReponse(String cle, String valeur, Instant modifieLe) {
+    public record ParametreReponse(UUID id, CleParametre cle, String valeur, Instant effetLe, String auteurId) {
         static ParametreReponse de(ParametrePlateforme p) {
-            return new ParametreReponse(p.cle(), p.valeur(), p.modifieLe());
+            return new ParametreReponse(p.id(), p.cle(), p.valeur(), p.effetLe(), p.auteurId());
         }
     }
 
-    public record JournalReponse(UUID id, String acteurId, String action, String cibleId, String detail, Instant creeLe) {
+    public record JournalReponse(UUID id, String acteurId, String action, String cibleId, String detail,
+            String adresseIp, Instant creeLe) {
         static JournalReponse de(ActionJournal a) {
-            return new JournalReponse(a.id(), a.acteurId(), a.action(), a.cibleId(), a.detail(), a.creeLe());
+            return new JournalReponse(a.id(), a.acteurId(), a.action(), a.cibleId(), a.detail(), a.adresseIp(),
+                    a.creeLe());
+        }
+    }
+
+    public record EchecNotificationReponse(UUID id, String destinataireId, ModeleNotification modele, EtatEnvoi etat,
+            String erreur, int tentatives) {
+        static EchecNotificationReponse de(NotificationMetier n) {
+            return new EchecNotificationReponse(n.id(), n.destinataireId(), n.modele(), n.etat(), n.erreur(),
+                    n.tentatives());
         }
     }
 }

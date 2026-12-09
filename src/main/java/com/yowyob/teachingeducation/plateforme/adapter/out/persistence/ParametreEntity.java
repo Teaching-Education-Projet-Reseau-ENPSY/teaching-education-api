@@ -2,13 +2,16 @@ package com.yowyob.teachingeducation.plateforme.adapter.out.persistence;
 
 import com.yowyob.teachingeducation.shared.isolation.PorteeGlobale;
 import java.time.Instant;
+import java.util.UUID;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.relational.core.mapping.Table;
 
-@Table("plateforme_parametre")
-@PorteeGlobale(raison = "Paramètres globaux de la plateforme.")
+@Table("plateforme_parametre_version")
+@PorteeGlobale(raison = "Historique des paramètres globaux de la plateforme.")
 record ParametreEntity(
-        @Id String cle,
+        @Id UUID id,
+        String cle,
         String valeur,
-        Instant modifieLe) {
+        Instant effetLe,
+        String auteurId) {
 }

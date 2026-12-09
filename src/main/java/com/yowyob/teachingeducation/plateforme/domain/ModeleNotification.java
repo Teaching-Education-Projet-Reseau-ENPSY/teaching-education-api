@@ -1,6 +1,15 @@
 package com.yowyob.teachingeducation.plateforme.domain;
 
-/** Modèles métier envoyés via le core NOTIFICATION. Les autres modules n'inventent pas de canal. */
+/**
+ * Modèles utilisés par les modules (à compléter avec eux) :
+ * <ul>
+ *   <li>M3 institutions : {@link #INVITATION_MEMBRE}, {@link #INSTITUTION_VERIFIEE}, {@link #ABONNEMENT_ECHEANCE}</li>
+ *   <li>M4 campus : {@link #RESSOURCE_DISPONIBLE}</li>
+ *   <li>M5 évaluation : {@link #NOTE_PUBLIEE}</li>
+ *   <li>M7 vente : {@link #PAIEMENT_CONFIRME}</li>
+ *   <li>M9 plateforme : {@link #FICHIER_REFUSE}, {@link #SUPPORT_PLATEFORME}</li>
+ * </ul>
+ */
 public enum ModeleNotification {
     INVITATION_MEMBRE,
     RESSOURCE_DISPONIBLE,

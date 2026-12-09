@@ -4,8 +4,10 @@ import static org.springframework.data.relational.core.query.Criteria.where;
 import static org.springframework.data.relational.core.query.Query.query;
 
 import com.yowyob.teachingeducation.plateforme.application.port.out.ParametreRepositoryPort;
+import com.yowyob.teachingeducation.plateforme.domain.CleParametre;
 import com.yowyob.teachingeducation.plateforme.domain.ParametrePlateforme;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
+import java.time.Instant;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.r2dbc.core.R2dbcEntityTemplate;
 import org.springframework.data.relational.core.query.Criteria;
@@ -24,10 +26,16 @@ class ParametreRepositoryAdapter implements ParametreRepositoryPort {
 
     @Override
     public Mono<ParametrePlateforme> enregistrer(ParametrePlateforme parametre) {
-        ParametreEntity entite = versEntite(parametre);
-        return template.selectOne(query(where("cle").is(parametre.cle())), ParametreEntity.class)
-                .flatMap(existante -> template.update(entite))
-                .switchIfEmpty(template.insert(entite))
+        return template.insert(versEntite(parametre)).map(ParametreRepositoryAdapter::versDomaine);
+    }
+
+    @Override
+    public Mono<ParametrePlateforme> enVigueur(CleParametre cle, Instant a) {
+        return template.select(ParametreEntity.class)
+                .matching(query(where("cle").is(cle.name()).and("effet_le").lessThanOrEquals(a))
+                        .sort(Sort.by(Sort.Order.desc("effet_le"), Sort.Order.desc("id")))
+                        .limit(1))
+                .one()
                 .map(ParametreRepositoryAdapter::versDomaine);
     }
 
@@ -35,7 +43,7 @@ class ParametreRepositoryAdapter implements ParametreRepositoryPort {
     public Flux<ParametrePlateforme> page(PageDemandee page) {
         return template.select(ParametreEntity.class)
                 .matching(query(Criteria.empty())
-                        .sort(Sort.by(Sort.Order.asc("cle")))
+                        .sort(Sort.by(Sort.Order.desc("effet_le"), Sort.Order.asc("cle")))
                         .limit(page.taille())
                         .offset(page.decalage()))
                 .all()
@@ -48,10 +56,10 @@ class ParametreRepositoryAdapter implements ParametreRepositoryPort {
     }
 
     private static ParametreEntity versEntite(ParametrePlateforme p) {
-        return new ParametreEntity(p.cle(), p.valeur(), p.modifieLe());
+        return new ParametreEntity(p.id(), p.cle().name(), p.valeur(), p.effetLe(), p.auteurId());
     }
 
     private static ParametrePlateforme versDomaine(ParametreEntity e) {
-        return new ParametrePlateforme(e.cle(), e.valeur(), e.modifieLe());
+        return new ParametrePlateforme(e.id(), CleParametre.valueOf(e.cle()), e.valeur(), e.effetLe(), e.auteurId());
     }
 }

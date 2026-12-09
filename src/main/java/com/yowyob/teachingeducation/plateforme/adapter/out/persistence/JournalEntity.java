@@ -14,5 +14,6 @@ record JournalEntity(
         String action,
         String cibleId,
         String detail,
+        String adresseIp,
         Instant creeLe) {
 }

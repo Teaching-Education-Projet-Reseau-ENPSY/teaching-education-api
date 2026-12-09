@@ -42,9 +42,19 @@ class FichierRepositoryAdapter implements FichierRepositoryPort {
     }
 
     @Override
-    public Flux<Fichier> page(UUID institutionId, PageDemandee page) {
+    public Mono<Fichier> trouverParKernelFileId(String kernelFileId) {
+        return template.selectOne(query(where("kernel_file_id").is(kernelFileId)), FichierEntity.class)
+                .map(FichierRepositoryAdapter::versDomaine);
+    }
+
+    @Override
+    public Flux<Fichier> page(UUID institutionId, String proprietaireId, PageDemandee page) {
+        Criteria filtre = where("institution_id").is(institutionId);
+        if (proprietaireId != null) {
+            filtre = filtre.and("proprietaire_id").is(proprietaireId);
+        }
         return template.select(FichierEntity.class)
-                .matching(query(where("institution_id").is(institutionId))
+                .matching(query(filtre)
                         .sort(Sort.by(Sort.Order.desc("cree_le"), Sort.Order.asc("id")))
                         .limit(page.taille())
                         .offset(page.decalage()))
@@ -65,8 +75,12 @@ class FichierRepositoryAdapter implements FichierRepositoryPort {
     }
 
     @Override
-    public Mono<Long> compter(UUID institutionId) {
-        return template.count(query(where("institution_id").is(institutionId)), FichierEntity.class);
+    public Mono<Long> compter(UUID institutionId, String proprietaireId) {
+        Criteria filtre = where("institution_id").is(institutionId);
+        if (proprietaireId != null) {
+            filtre = filtre.and("proprietaire_id").is(proprietaireId);
+        }
+        return template.count(query(filtre), FichierEntity.class);
     }
 
     @Override
