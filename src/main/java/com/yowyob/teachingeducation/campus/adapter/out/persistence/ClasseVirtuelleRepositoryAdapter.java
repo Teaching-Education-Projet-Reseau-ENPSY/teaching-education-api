@@ -131,6 +131,22 @@ class ClasseVirtuelleRepositoryAdapter implements ClasseVirtuelleRepositoryPort 
                 ClasseMembreEntity.class).then();
     }
 
+    @Override
+    public Mono<Void> retirerMembreDesClassesDuProgramme(UUID institutionId, UUID programmeId, String utilisateurId) {
+        return template.select(ClasseVirtuelleEntity.class)
+                .matching(query(dans(institutionId).and("programme_id").is(programmeId)))
+                .all()
+                .map(ClasseVirtuelleEntity::id)
+                .collectList()
+                .flatMap(classeIds -> classeIds.isEmpty()
+                        ? Mono.empty()
+                        : template.delete(
+                                query(dans(institutionId)
+                                        .and("classe_id").in(classeIds)
+                                        .and("utilisateur_id").is(utilisateurId)),
+                                ClasseMembreEntity.class).then());
+    }
+
     private static ClasseVirtuelleEntity versEntite(ClasseVirtuelle c) {
         return new ClasseVirtuelleEntity(c.id(), c.institutionId(), c.nom(), c.anneeAcademique(), c.archivee(), c.programmeId(), c.matiereId(), c.creeLe());
     }

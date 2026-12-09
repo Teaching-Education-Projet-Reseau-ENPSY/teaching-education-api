@@ -33,4 +33,6 @@ public interface ClasseVirtuelleRepositoryPort {
     Flux<ClasseMembre> listerMembres(UUID classeId, UUID institutionId);
 
     Mono<Void> retirerMembre(UUID membreId, UUID classeId, UUID institutionId);
+
+    Mono<Void> retirerMembreDesClassesDuProgramme(UUID institutionId, UUID programmeId, String utilisateurId);
 }

@@ -63,6 +63,22 @@ class ProgrammeRepositoryAdapter implements ProgrammeRepositoryPort {
     }
 
     @Override
+    public Flux<Programme> pageParEtat(UUID institutionId, EtatProgramme etat, PageDemandee page) {
+        return template.select(ProgrammeEntity.class)
+                .matching(query(dans(institutionId).and("etat").is(etat.name()))
+                        .sort(Sort.by(Sort.Order.desc("cree_le"), Sort.Order.asc("id")))
+                        .limit(page.taille())
+                        .offset(page.decalage()))
+                .all()
+                .map(ProgrammeRepositoryAdapter::versDomaine);
+    }
+
+    @Override
+    public Mono<Long> compterParEtat(UUID institutionId, EtatProgramme etat) {
+        return template.count(query(dans(institutionId).and("etat").is(etat.name())), ProgrammeEntity.class);
+    }
+
+    @Override
     public Mono<UniteEnseignement> enregistrerUe(UniteEnseignement ue) {
         return template.insert(versEntite(ue)).map(ProgrammeRepositoryAdapter::versDomaine);
     }
@@ -85,6 +101,12 @@ class ProgrammeRepositoryAdapter implements ProgrammeRepositoryPort {
     @Override
     public Mono<Matiere> enregistrerMatiere(Matiere matiere) {
         return template.insert(versEntite(matiere)).map(ProgrammeRepositoryAdapter::versDomaine);
+    }
+
+    @Override
+    public Mono<Matiere> trouverMatiere(UUID matiereId, UUID institutionId) {
+        return template.selectOne(query(dans(institutionId).and("id").is(matiereId)), MatiereEntity.class)
+                .map(ProgrammeRepositoryAdapter::versDomaine);
     }
 
     @Override

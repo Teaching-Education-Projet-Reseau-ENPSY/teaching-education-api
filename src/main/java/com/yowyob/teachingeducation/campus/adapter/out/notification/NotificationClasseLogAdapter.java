@@ -10,8 +10,10 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 /**
- * Adaptateur de notification pour CU17 (« Notifier les membres »).
- * Point de branchement vers la façade NOTIFICATION du module plateforme (M9) dès qu'elle est disponible.
+ * Implémentation temporaire par journalisation pour CU17 (« Notifier les membres »).
+ *
+ * <p>À remplacer par l'adaptateur appelant la façade de notifications du module {@code plateforme} (M9)
+ * dès que le contrat de notification multi-canal sera exposé.
  */
 @Component
 class NotificationClasseLogAdapter implements NotificationClassePort {
@@ -22,7 +24,7 @@ class NotificationClasseLogAdapter implements NotificationClassePort {
     public Mono<Void> notifierPublicationRessource(
             UUID institutionId, UUID classeId, RessourceClasse ressource, List<String> destinatairesIds) {
         return Mono.fromRunnable(() -> log.info(
-                "CU17 - Notification publication ressource [institution={}, classe={}, ressource={}, titre='{}', destinataires={}]",
+                "CU17 [En attente façade M9] - Notification publication ressource [institution={}, classe={}, ressource={}, titre='{}', destinataires={}]",
                 institutionId,
                 classeId,
                 ressource.id(),

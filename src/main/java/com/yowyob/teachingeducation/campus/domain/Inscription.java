@@ -1,5 +1,6 @@
 package com.yowyob.teachingeducation.campus.domain;
 
+import com.yowyob.teachingeducation.shared.web.Erreurs;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
@@ -36,6 +37,21 @@ public record Inscription(
     public Inscription changerEtat(EtatInscription nouvelEtat) {
         if (nouvelEtat == null) {
             throw new IllegalArgumentException("Le nouvel état est obligatoire.");
+        }
+        if (this.etat == nouvelEtat) {
+            throw new Erreurs.RegleMetier(
+                    "TRANSITION_INSCRIPTION_INVALIDE",
+                    "L'inscription est déjà à l'état " + nouvelEtat.name() + ".");
+        }
+        boolean autorisee = switch (this.etat) {
+            case ACTIVE -> nouvelEtat == EtatInscription.SUSPENDUE || nouvelEtat == EtatInscription.ANNULEE;
+            case SUSPENDUE -> nouvelEtat == EtatInscription.ACTIVE || nouvelEtat == EtatInscription.ANNULEE;
+            case ANNULEE -> false;
+        };
+        if (!autorisee) {
+            throw new Erreurs.RegleMetier(
+                    "TRANSITION_INSCRIPTION_INVALIDE",
+                    "Transition interdite de " + this.etat.name() + " vers " + nouvelEtat.name() + ".");
         }
         return new Inscription(id, institutionId, etudiantId, programmeId, dateInscription, nouvelEtat, creeLe);
     }

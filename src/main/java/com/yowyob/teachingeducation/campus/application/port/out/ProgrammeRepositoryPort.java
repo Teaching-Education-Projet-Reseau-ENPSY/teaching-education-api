@@ -1,5 +1,6 @@
 package com.yowyob.teachingeducation.campus.application.port.out;
 
+import com.yowyob.teachingeducation.campus.domain.EtatProgramme;
 import com.yowyob.teachingeducation.campus.domain.Matiere;
 import com.yowyob.teachingeducation.campus.domain.Programme;
 import com.yowyob.teachingeducation.campus.domain.UniteEnseignement;
@@ -20,6 +21,10 @@ public interface ProgrammeRepositoryPort {
 
     Mono<Long> compter(UUID institutionId);
 
+    Flux<Programme> pageParEtat(UUID institutionId, EtatProgramme etat, PageDemandee page);
+
+    Mono<Long> compterParEtat(UUID institutionId, EtatProgramme etat);
+
     Mono<UniteEnseignement> enregistrerUe(UniteEnseignement ue);
 
     Mono<UniteEnseignement> trouverUe(UUID ueId, UUID institutionId);
@@ -27,6 +32,8 @@ public interface ProgrammeRepositoryPort {
     Flux<UniteEnseignement> listerUes(UUID programmeId, UUID institutionId);
 
     Mono<Matiere> enregistrerMatiere(Matiere matiere);
+
+    Mono<Matiere> trouverMatiere(UUID matiereId, UUID institutionId);
 
     Flux<Matiere> listerMatieres(UUID ueId, UUID institutionId);
 }

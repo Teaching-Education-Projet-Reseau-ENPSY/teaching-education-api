@@ -1,9 +1,7 @@
 package com.yowyob.teachingeducation.campus.domain;
 
 public enum TypeRessource {
-    COURS,
+    FICHE_DE_COURS,
     TD,
-    TP,
-    DEVOIR,
-    SUPPORT
+    QUIZ
 }

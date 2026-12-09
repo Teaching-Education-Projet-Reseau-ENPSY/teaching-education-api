@@ -16,6 +16,7 @@ import java.math.BigDecimal;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -55,7 +56,7 @@ class ProgrammeController {
         return programmes.consulterProgramme(programmeId);
     }
 
-    @PostMapping("/programmes/{programmeId}/publier")
+    @PatchMapping("/programmes/{programmeId}/publication")
     Mono<Programme> publierProgramme(@PathVariable UUID programmeId) {
         return programmes.publierProgramme(programmeId);
     }

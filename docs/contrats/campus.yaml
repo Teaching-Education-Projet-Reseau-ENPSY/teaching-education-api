@@ -466,7 +466,7 @@ components:
       required: [titre, type]
       properties:
         titre: { type: string, maxLength: 255 }
-        type: { type: string, enum: [COURS, TD, TP, DEVOIR, SUPPORT] }
+        type: { type: string, enum: [FICHE_DE_COURS, TD, QUIZ] }
         echeance: { type: string, format: date }
         fichierId: { type: string, maxLength: 255 }
     RessourceClasseReponse:
@@ -475,7 +475,7 @@ components:
         id: { type: string, format: uuid }
         classeId: { type: string, format: uuid }
         titre: { type: string }
-        type: { type: string, enum: [COURS, TD, TP, DEVOIR, SUPPORT] }
+        type: { type: string, enum: [FICHE_DE_COURS, TD, QUIZ] }
         etat: { type: string, enum: [BROUILLON, PUBLIEE, ARCHIVEE] }
         version: { type: integer }
         echeance: { type: string, format: date }

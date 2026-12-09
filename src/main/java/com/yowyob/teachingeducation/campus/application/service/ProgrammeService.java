@@ -8,12 +8,14 @@ import com.yowyob.teachingeducation.campus.domain.Programme;
 import com.yowyob.teachingeducation.campus.domain.UniteEnseignement;
 import com.yowyob.teachingeducation.shared.autorisation.application.port.in.GererAutorisationsUseCase;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
+import com.yowyob.teachingeducation.shared.securite.ContexteInstitution;
 import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
 import com.yowyob.teachingeducation.shared.web.Erreurs;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import com.yowyob.teachingeducation.shared.web.PageReponse;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -23,14 +25,17 @@ public class ProgrammeService implements GererProgrammesUseCase {
     private final ContexteRequete contexte;
     private final ProgrammeRepositoryPort programmes;
     private final GererAutorisationsUseCase autorisations;
+    private final TransactionalOperator transactions;
 
     public ProgrammeService(
             ContexteRequete contexte,
             ProgrammeRepositoryPort programmes,
-            GererAutorisationsUseCase autorisations) {
+            GererAutorisationsUseCase autorisations,
+            TransactionalOperator transactions) {
         this.contexte = contexte;
         this.programmes = programmes;
         this.autorisations = autorisations;
+        this.transactions = transactions;
     }
 
     @Override
@@ -43,17 +48,27 @@ public class ProgrammeService implements GererProgrammesUseCase {
     @Override
     public Mono<PageReponse<Programme>> listerProgrammes(PageDemandee page) {
         return contexte.institution()
-                .flatMap(ctx -> PageReponse.de(
-                        programmes.page(ctx.institutionId(), page),
-                        programmes.compter(ctx.institutionId()),
-                        page));
+                .flatMap(ctx -> {
+                    if (ctx.aUnDe(RoleCampus.ADMINISTRATEUR, RoleCampus.FORMATEUR)) {
+                        return PageReponse.de(
+                                programmes.page(ctx.institutionId(), page),
+                                programmes.compter(ctx.institutionId()),
+                                page);
+                    }
+                    // Un étudiant ne voit que les programmes publiés
+                    return PageReponse.de(
+                            programmes.pageParEtat(ctx.institutionId(), EtatProgramme.PUBLIE, page),
+                            programmes.compterParEtat(ctx.institutionId(), EtatProgramme.PUBLIE),
+                            page);
+                });
     }
 
     @Override
     public Mono<Programme> consulterProgramme(UUID programmeId) {
         return contexte.institution()
-                .flatMap(ctx -> programmes.trouver(programmeId, ctx.institutionId()))
-                .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Programme introuvable.")));
+                .flatMap(ctx -> programmes.trouver(programmeId, ctx.institutionId())
+                        .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Programme introuvable.")))
+                        .flatMap(p -> verifierVisibiliteProgramme(ctx, p).thenReturn(p)));
     }
 
     @Override
@@ -75,11 +90,17 @@ public class ProgrammeService implements GererProgrammesUseCase {
                 .flatMap(ctx -> programmes.trouver(programmeId, ctx.institutionId())
                         .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Programme introuvable.")))
                         .flatMap(source -> {
+                            if (source.etat() != EtatProgramme.PUBLIE) {
+                                return Mono.error(new Erreurs.RegleMetier(
+                                        "VERSION_RESERVEE_AU_PUBLIE",
+                                        "Seul un programme publié peut faire l'objet d'une nouvelle version."));
+                            }
                             Programme copie = source.nouvelleVersion(
                                     commande == null ? null : commande.intitule(),
                                     commande == null ? null : commande.annee());
-                            return programmes.enregistrer(copie)
-                                    .flatMap(nouveauProg -> copierStructure(source, nouveauProg).thenReturn(nouveauProg));
+                            return transactions.transactional(
+                                    programmes.enregistrer(copie)
+                                            .flatMap(nouveauProg -> copierStructure(source, nouveauProg).thenReturn(nouveauProg)));
                         }));
     }
 
@@ -121,6 +142,7 @@ public class ProgrammeService implements GererProgrammesUseCase {
         return contexte.institution()
                 .flatMapMany(ctx -> programmes.trouver(programmeId, ctx.institutionId())
                         .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Programme introuvable.")))
+                        .flatMap(p -> verifierVisibiliteProgramme(ctx, p).thenReturn(p))
                         .flatMapMany(p -> programmes.listerUes(p.id(), ctx.institutionId())));
     }
 
@@ -147,6 +169,27 @@ public class ProgrammeService implements GererProgrammesUseCase {
                                 })));
     }
 
+    @Override
+    public Flux<Matiere> listerMatieres(UUID ueId) {
+        return contexte.institution()
+                .flatMapMany(ctx -> programmes.trouverUe(ueId, ctx.institutionId())
+                        .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Unité d'enseignement introuvable.")))
+                        .flatMap(ue -> programmes.trouver(ue.programmeId(), ctx.institutionId())
+                                .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Programme introuvable.")))
+                                .flatMap(p -> verifierVisibiliteProgramme(ctx, p).thenReturn(ue)))
+                        .flatMapMany(ue -> programmes.listerMatieres(ue.id(), ctx.institutionId())));
+    }
+
+    private Mono<Void> verifierVisibiliteProgramme(ContexteInstitution ctx, Programme programme) {
+        if (ctx.aUnDe(RoleCampus.ADMINISTRATEUR, RoleCampus.FORMATEUR)) {
+            return Mono.empty();
+        }
+        if (programme.etat() != EtatProgramme.PUBLIE) {
+            return Mono.error(new Erreurs.AccesRefuse("Ce programme n'est pas encore publié."));
+        }
+        return Mono.empty();
+    }
+
     private Mono<Void> verifierFormateur(UUID institutionId, String formateurId) {
         if (formateurId == null || formateurId.isBlank()) {
             return Mono.empty();
@@ -157,13 +200,5 @@ public class ProgrammeService implements GererProgrammesUseCase {
                         : Mono.error(new Erreurs.RegleMetier(
                                 "FORMATEUR_INVALIDE",
                                 "Le formateur affecté doit être membre de l'institution avec le rôle FORMATEUR.")));
-    }
-
-    @Override
-    public Flux<Matiere> listerMatieres(UUID ueId) {
-        return contexte.institution()
-                .flatMapMany(ctx -> programmes.trouverUe(ueId, ctx.institutionId())
-                        .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Unité d'enseignement introuvable.")))
-                        .flatMapMany(ue -> programmes.listerMatieres(ue.id(), ctx.institutionId())));
     }
 }
