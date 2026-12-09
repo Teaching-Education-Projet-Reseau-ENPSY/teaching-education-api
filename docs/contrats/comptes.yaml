@@ -1,0 +1,346 @@
+openapi: 3.0.3
+info:
+  title: Module comptes — données personnelles des comptes publics
+  version: 1.0.0
+  description: |
+    M2. CU02 « Gérer ses données personnelles » (RF-CPT-03) : consulter ses données et ses
+    consentements, enregistrer son consentement, exporter ses données, supprimer son compte.
+
+    **Périmètre.** Comptes publics uniquement (acteur : apprenant, et par héritage formateur
+    indépendant). Un compte campus reçoit 403 `COMPTE_CAMPUS` : ses données relèvent de son
+    institution (export du campus, CU11). L'identité, le mot de passe et l'e-mail restent dans le
+    Kernel (core AUTH) ; ce module ne stocke que ce que le Kernel ne garde pas : consentements
+    datés, demandes d'export, demandes de suppression.
+
+    **Contexte.** Toutes les routes exigent un jeton et agissent sur l'utilisateur connecté
+    (`ContexteRequete.utilisateur()`, claim `sub`) ; aucune ne prend d'identifiant d'utilisateur
+    ni d'en-tête `X-Institution-Id`.
+
+    **Consentement.** Le compte est créé par le frontend auprès du Kernel, sans jeton : le
+    consentement ne peut donc pas être enregistré ici à l'inscription. Il l'est à la première
+    connexion : `GET /api/comptes/moi` renvoie `consentementRequis: true` tant qu'aucun
+    consentement n'existe pour la version en vigueur de la politique ; le frontend affiche alors la
+    politique et appelle `POST /api/comptes/moi/consentements`. Le même mécanisme couvre une
+    nouvelle version de la politique. L'historique est en ajout seul.
+
+    **Suppression (CU02, 3a et 3a1).** Après confirmation :
+    - versement en cours (lu par un port d'entrée de M8) → la demande est enregistrée et
+      **différée** (`etat: DIFFEREE`, `motif: VERSEMENT_EN_COURS`) ; elle s'exécute à la clôture
+      du versement ;
+    - sinon → la suppression est **effectuée** : événement `comptes.compte.supprime` (droits
+      clos par M8, commandes et factures conservées sans données personnelles par M7, documents
+      conservés sans données personnelles par M6), suppression du compte Kernel, anonymisation
+      des tables du module. Le jeton de l'utilisateur cesse ensuite d'être valide.
+
+    **Événements publiés** (à inscrire au catalogue `docs/evenements.md`, M1) :
+
+    | Type | Abonnés | Clé d'idempotence | Charge |
+    |---|---|---|---|
+    | `comptes.compte.supprime` | M6, M7, M8, M9 | `compte-supprime:<utilisateurId>` | utilisateurId, supprimeLe |
+
+    **Dépendances à fournir par les autres modules** (à valider en atelier des contrats) :
+    - M8 : port d'entrée « versement en cours pour ce vendeur ? », et événement de clôture d'un
+      versement pour reprendre une suppression différée ;
+    - M6, M7, M8 : port d'entrée « données de l'utilisateur pour l'export » ;
+    - M9 : un usage de fichier `EXPORT_DONNEES` sans institution, téléversé par le serveur, et un
+      modèle de notification `EXPORT_PRET`.
+
+    **Paramètres à valider** : durée de mise à disposition de l'archive (7 jours, comme CU11) ;
+    format de l'archive (ZIP : JSON et CSV).
+security:
+  - jeton-kernel: []
+paths:
+  /api/comptes/moi:
+    get:
+      summary: Mes données et l'état de mes consentements (CU02, étape 2)
+      responses:
+        '200':
+          description: Données du compte public connecté
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CompteReponse' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/CompteCampus' }
+
+  /api/comptes/moi/consentements:
+    post:
+      summary: Accepter la politique de confidentialité en vigueur (CU01 étape 5, CU02)
+      description: |
+        Idempotent pour une même version : un second appel renvoie 200 et le consentement
+        existant, sans créer de doublon. Refuser la politique, c'est ne pas appeler cette route.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConsentirRequete' }
+      responses:
+        '201':
+          description: Consentement enregistré
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsentementReponse' }
+        '200':
+          description: Consentement déjà enregistré pour cette version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsentementReponse' }
+        '400': { $ref: 'exemple.yaml#/components/responses/RequeteInvalide' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/CompteCampus' }
+        '409':
+          description: La version acceptée n'est plus celle en vigueur (`POLITIQUE_PERIMEE`)
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+    get:
+      summary: Historique de mes consentements (plus récents d'abord)
+      parameters:
+        - $ref: 'exemple.yaml#/components/parameters/Page'
+        - $ref: 'exemple.yaml#/components/parameters/Taille'
+      responses:
+        '200':
+          description: Page de consentements
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageConsentement' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/CompteCampus' }
+
+  /api/comptes/moi/exports:
+    post:
+      summary: Demander l'export de mes données (CU02, étapes 3-4)
+      description: |
+        L'archive est produite en tâche de fond ; l'utilisateur est prévenu quand elle est prête
+        (notification `EXPORT_PRET`). Une seule demande en préparation à la fois.
+      responses:
+        '202':
+          description: Export demandé, en préparation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExportReponse' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/CompteCampus' }
+        '409':
+          description: Un export est déjà en préparation (`EXPORT_EN_COURS`)
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+    get:
+      summary: Mes demandes d'export (plus récentes d'abord)
+      parameters:
+        - $ref: 'exemple.yaml#/components/parameters/Page'
+        - $ref: 'exemple.yaml#/components/parameters/Taille'
+      responses:
+        '200':
+          description: Page d'exports
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageExport' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/CompteCampus' }
+
+  /api/comptes/moi/exports/{exportId}:
+    parameters:
+      - { name: exportId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: Suivre une demande d'export
+      responses:
+        '200':
+          description: La demande
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExportReponse' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/CompteCampus' }
+        '404': { $ref: '#/components/responses/IntrouvableCompte' }
+
+  /api/comptes/moi/exports/{exportId}/lien:
+    parameters:
+      - { name: exportId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: Lien de téléchargement de l'archive (signé, 15 minutes au plus, RNF-07)
+      responses:
+        '200':
+          description: Lien signé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LienTelechargementReponse' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/CompteCampus' }
+        '404': { $ref: '#/components/responses/IntrouvableCompte' }
+        '409':
+          description: Archive pas encore prête (`EXPORT_NON_PRET`) ou en échec (`EXPORT_ECHEC`)
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+        '410':
+          description: Archive expirée, à redemander (`EXPORT_EXPIRE`)
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+
+  /api/comptes/moi/suppression:
+    post:
+      summary: Supprimer mon compte (CU02, 3a ; différé si un versement est en cours, 3a1)
+      description: |
+        La confirmation de l'étape 3a est portée par le champ `confirmation`, qui doit valoir
+        exactement `SUPPRIMER`. Sans confirmation (3b), le frontend n'appelle pas cette route.
+        Une seconde demande alors qu'une suppression est déjà différée renvoie la demande existante.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupprimerCompteRequete' }
+      responses:
+        '202':
+          description: Suppression effectuée (`EFFECTUEE`) ou différée (`DIFFEREE`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuppressionReponse' }
+        '400':
+          description: Confirmation absente ou incorrecte (`CONFIRMATION_INVALIDE`)
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/CompteCampus' }
+    get:
+      summary: État de ma demande de suppression différée
+      responses:
+        '200':
+          description: La demande en cours
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuppressionReponse' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/CompteCampus' }
+        '404': { $ref: '#/components/responses/IntrouvableCompte' }
+
+components:
+  securitySchemes:
+    jeton-kernel:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    CompteReponse:
+      type: object
+      required: [id, consentementRequis, politiqueEnVigueur]
+      properties:
+        id: { type: string, description: Identifiant Kernel (sub du jeton) }
+        email: { type: string, nullable: true, description: Lu dans le jeton ; la source reste le Kernel }
+        nomUtilisateur: { type: string, nullable: true }
+        consentementRequis:
+          type: boolean
+          description: Vrai si aucun consentement n'existe pour la version en vigueur de la politique
+        politiqueEnVigueur: { $ref: '#/components/schemas/PolitiqueReponse' }
+        dernierConsentement:
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/ConsentementReponse' }]
+        suppression:
+          nullable: true
+          description: Demande de suppression différée, s'il en existe une
+          allOf: [{ $ref: '#/components/schemas/SuppressionReponse' }]
+    PolitiqueReponse:
+      type: object
+      required: [version, enVigueurDepuis]
+      properties:
+        version: { type: string, example: '2026-12' }
+        enVigueurDepuis: { type: string, format: date }
+    ConsentirRequete:
+      type: object
+      required: [document, version]
+      properties:
+        document:
+          type: string
+          enum: [POLITIQUE_CONFIDENTIALITE]
+        version:
+          type: string
+          description: Version lue par l'utilisateur ; doit être celle en vigueur
+          example: '2026-12'
+    ConsentementReponse:
+      type: object
+      required: [id, document, version, accepteLe]
+      properties:
+        id: { type: string, format: uuid }
+        document: { type: string, enum: [POLITIQUE_CONFIDENTIALITE] }
+        version: { type: string }
+        accepteLe: { type: string, format: date-time }
+    PageConsentement:
+      type: object
+      properties:
+        elements:
+          type: array
+          items: { $ref: '#/components/schemas/ConsentementReponse' }
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer, format: int64 }
+        pages: { type: integer }
+    ExportReponse:
+      type: object
+      required: [id, etat, demandeLe]
+      properties:
+        id: { type: string, format: uuid }
+        etat:
+          type: string
+          enum: [EN_PREPARATION, PRET, ECHEC, EXPIRE]
+          description: EN_PREPARATION → PRET → EXPIRE ; ECHEC si la production échoue (à redemander)
+        demandeLe: { type: string, format: date-time }
+        pretLe: { type: string, format: date-time, nullable: true }
+        disponibleJusquAu:
+          type: string
+          format: date-time
+          nullable: true
+          description: Après cette date, l'archive est supprimée et l'export passe à EXPIRE
+        tailleOctets: { type: integer, format: int64, nullable: true }
+    PageExport:
+      type: object
+      properties:
+        elements:
+          type: array
+          items: { $ref: '#/components/schemas/ExportReponse' }
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer, format: int64 }
+        pages: { type: integer }
+    LienTelechargementReponse:
+      type: object
+      required: [url, expireLe]
+      properties:
+        url: { type: string, format: uri }
+        expireLe: { type: string, format: date-time, description: 15 minutes au plus après l'émission }
+    SupprimerCompteRequete:
+      type: object
+      required: [confirmation]
+      properties:
+        confirmation:
+          type: string
+          enum: [SUPPRIMER]
+          description: Confirmation explicite de l'utilisateur (CU02, 3a)
+    SuppressionReponse:
+      type: object
+      required: [etat, demandeeLe]
+      properties:
+        etat:
+          type: string
+          enum: [EFFECTUEE, DIFFEREE]
+        motif:
+          type: string
+          enum: [VERSEMENT_EN_COURS]
+          nullable: true
+          description: Raison du report (si DIFFEREE)
+        demandeeLe: { type: string, format: date-time }
+        effectueeLe: { type: string, format: date-time, nullable: true }
+  responses:
+    CompteCampus:
+      description: |
+        Rôle insuffisant (`ACCES_REFUSE`), ou compte campus (`COMPTE_CAMPUS`) : ces routes
+        concernent les comptes publics ; les données d'un campus s'exportent par CU11.
+      content:
+        application/json:
+          schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+    IntrouvableCompte:
+      description: Absent, ou appartenant à un autre utilisateur (`RESSOURCE_INTROUVABLE`)
+      content:
+        application/json:
+          schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }

@@ -26,7 +26,7 @@ partagée entre le backend et le frontend.
 |---|---|---|---|
 | socle (`/api/moi`) | `socle.yaml` | M1 | implémenté |
 | exemple | `exemple.yaml` | M1 | implémenté (modèle) |
-| comptes | `comptes.yaml` | M2 | à rédiger |
+| comptes | `comptes.yaml` | M2 | rédigé (en relecture) |
 | institutions | `institutions.yaml` | M3 | à rédiger |
 | campus | `campus.yaml` | M4 | à rédiger |
 | evaluation | `evaluation.yaml` | M5 | à rédiger |
