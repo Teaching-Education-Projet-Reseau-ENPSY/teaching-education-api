@@ -112,7 +112,7 @@ class CampusIntegrationTest {
                 .expectStatus().isCreated()
                 .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
 
-        // Point 2.4 & 2.8 : Un étudiant ne voit pas les programmes en brouillon
+        // Un étudiant ne voit pas les programmes en brouillon
         Map<?, ?> programmesEtudiantAvant = client.get().uri("/api/campus/programmes")
                 .headers(h -> h.setBearerAuth(jeton("etudiant-a1")))
                 .header("X-Institution-Id", institutionA.toString())
@@ -127,7 +127,7 @@ class CampusIntegrationTest {
                 .exchange()
                 .expectStatus().isForbidden();
 
-        // Point 2.3 & 2.8 : Inscription à un programme en brouillon refusée
+        // Inscription à un programme en brouillon refusée
         client.post().uri("/api/campus/inscriptions")
                 .headers(h -> h.setBearerAuth(jeton("admin-a")))
                 .header("X-Institution-Id", institutionA.toString())
@@ -136,7 +136,7 @@ class CampusIntegrationTest {
                 .exchange()
                 .expectStatus().is4xxClientError();
 
-        // Point 2.6 : Nouvelle version refusée tant que le programme est en brouillon
+        // Nouvelle version refusée tant que le programme est en brouillon
         client.post().uri("/api/campus/programmes/{id}/nouvelle-version", progA)
                 .headers(h -> h.setBearerAuth(jeton("admin-a")))
                 .header("X-Institution-Id", institutionA.toString())
@@ -160,7 +160,7 @@ class CampusIntegrationTest {
                 .exchange()
                 .expectStatus().isCreated();
 
-        // 2. Publication du programme via PATCH /publication (Point 1.3)
+        // 2. Publication du programme via PATCH /publication
         client.patch().uri("/api/campus/programmes/{id}/publication", progA)
                 .headers(h -> h.setBearerAuth(jeton("admin-a")))
                 .header("X-Institution-Id", institutionA.toString())
@@ -193,7 +193,7 @@ class CampusIntegrationTest {
         assertThat(progV2.get("version")).isEqualTo(2);
         assertThat(progV2.get("etat")).isEqualTo("BROUILLON");
 
-        // 3. Inscription valide d'un étudiant de l'institution à un programme publié (Point 2.3 & 2.5)
+        // 3. Inscription valide d'un étudiant de l'institution à un programme publié
         client.post().uri("/api/campus/inscriptions")
                 .headers(h -> h.setBearerAuth(jeton("admin-a")))
                 .header("X-Institution-Id", institutionA.toString())
@@ -211,6 +211,15 @@ class CampusIntegrationTest {
                 .expectStatus().isCreated()
                 .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
 
+        // Doublon d'inscription avec espaces autour de etudiantId -> refusé (409)
+        client.post().uri("/api/campus/inscriptions")
+                .headers(h -> h.setBearerAuth(jeton("admin-a")))
+                .header("X-Institution-Id", institutionA.toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("etudiantId", "  etudiant-a1  ", "programmeId", progA))
+                .exchange()
+                .expectStatus().isEqualTo(409);
+
         // 4. Isolation : le programme de A est introuvable (404) depuis institution B
         client.get().uri("/api/campus/programmes/{id}", progA)
                 .headers(h -> h.setBearerAuth(jeton("admin-b")))
@@ -218,7 +227,7 @@ class CampusIntegrationTest {
                 .exchange()
                 .expectStatus().isNotFound();
 
-        // 5. Point 2.2 & 2.8 : Une classe rattachée au programme d'une autre institution est refusée
+        // 5. Une classe rattachée au programme d'une autre institution est refusée
         String progB = client.post().uri("/api/campus/programmes")
                 .headers(h -> h.setBearerAuth(jeton("admin-b")))
                 .header("X-Institution-Id", institutionB.toString())
@@ -233,6 +242,33 @@ class CampusIntegrationTest {
                 .header("X-Institution-Id", institutionA.toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(Map.of("nom", "Classe Inter-Tenant", "anneeAcademique", "2026-2027", "programmeId", progB))
+                .exchange()
+                .expectStatus().is4xxClientError();
+
+        // Matière seule (sans programmeId dans la requête) dont le programme parent est en BROUILLON -> refusée
+        String ueB = client.post().uri("/api/campus/programmes/{id}/ues", progB)
+                .headers(h -> h.setBearerAuth(jeton("admin-b")))
+                .header("X-Institution-Id", institutionB.toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("code", "INF501", "intitule", "UE Brouillon B", "credits", 5))
+                .exchange()
+                .expectStatus().isCreated()
+                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+
+        String matiereB = client.post().uri("/api/campus/ues/{ueId}/matieres", ueB)
+                .headers(h -> h.setBearerAuth(jeton("admin-b")))
+                .header("X-Institution-Id", institutionB.toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("intitule", "Matière Brouillon B", "coefficient", 1.0))
+                .exchange()
+                .expectStatus().isCreated()
+                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+
+        client.post().uri("/api/campus/classes")
+                .headers(h -> h.setBearerAuth(jeton("admin-b")))
+                .header("X-Institution-Id", institutionB.toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("nom", "Classe Matière Seule Brouillon", "anneeAcademique", "2026-2027", "matiereId", matiereB))
                 .exchange()
                 .expectStatus().is4xxClientError();
 
@@ -263,7 +299,7 @@ class CampusIntegrationTest {
                 .exchange()
                 .expectStatus().isCreated();
 
-        // 6. Point 2.1 & 2.8 : Un formateur non affecté (formateur-a2) ne voit pas la classe et est refusé en consultation/édition
+        // 6. Un formateur non affecté (formateur-a2) ne voit pas la classe et est refusé en consultation/édition
         Map<?, ?> classesFormateurA2 = client.get().uri("/api/campus/classes")
                 .headers(h -> h.setBearerAuth(jeton("formateur-a2")))
                 .header("X-Institution-Id", institutionA.toString())
@@ -292,7 +328,7 @@ class CampusIntegrationTest {
                 .exchange()
                 .expectStatus().isForbidden();
 
-        // 7. formateur-a1 dépose une ressource (BROUILLON) avec type FICHE_DE_COURS (Point 1.1)
+        // 7. formateur-a1 dépose une ressource (BROUILLON) avec type FICHE_DE_COURS
         String ressourceId = client.post().uri("/api/campus/classes/{classeId}/ressources", classeA)
                 .headers(h -> h.setBearerAuth(jeton("formateur-a1")))
                 .header("X-Institution-Id", institutionA.toString())
@@ -312,7 +348,7 @@ class CampusIntegrationTest {
                 .expectBody(Map.class).returnResult().getResponseBody();
         assertThat((List<?>) ressourcesAvantPub.get("elements")).isEmpty();
 
-        // Publication via PATCH …/publication (Point 1.2)
+        // Publication via PATCH …/publication
         client.patch().uri("/api/campus/classes/{classeId}/ressources/{ressourceId}/publication", classeA, ressourceId)
                 .headers(h -> h.setBearerAuth(jeton("formateur-a1")))
                 .header("X-Institution-Id", institutionA.toString())
@@ -327,7 +363,37 @@ class CampusIntegrationTest {
                 .expectBody(Map.class).returnResult().getResponseBody();
         assertThat((List<?>) ressourcesApresPub.get("elements")).hasSize(1);
 
-        // 9. Point 2.5 : Désinscription (ANNULEE) ferme l'accès de etudiant-a1 aux classes du programme
+        // 9. Suspension : ferme l'accès aux classes/ressources sans supprimer l'appartenance à la classe
+        client.patch().uri("/api/campus/inscriptions/{id}/etat", inscriptionId)
+                .headers(h -> h.setBearerAuth(jeton("admin-a")))
+                .header("X-Institution-Id", institutionA.toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("etat", "SUSPENDUE"))
+                .exchange()
+                .expectStatus().isOk();
+
+        client.get().uri("/api/campus/classes/{id}", classeA)
+                .headers(h -> h.setBearerAuth(jeton("etudiant-a1")))
+                .header("X-Institution-Id", institutionA.toString())
+                .exchange()
+                .expectStatus().isForbidden();
+
+        // Réactivation : l'accès revient immédiatement sans avoir à ré-ajouter l'étudiant dans la classe
+        client.patch().uri("/api/campus/inscriptions/{id}/etat", inscriptionId)
+                .headers(h -> h.setBearerAuth(jeton("admin-a")))
+                .header("X-Institution-Id", institutionA.toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("etat", "ACTIVE"))
+                .exchange()
+                .expectStatus().isOk();
+
+        client.get().uri("/api/campus/classes/{id}", classeA)
+                .headers(h -> h.setBearerAuth(jeton("etudiant-a1")))
+                .header("X-Institution-Id", institutionA.toString())
+                .exchange()
+                .expectStatus().isOk();
+
+        // 10. Désinscription (ANNULEE) ferme définitivement l'accès de etudiant-a1 aux classes du programme
         client.patch().uri("/api/campus/inscriptions/{id}/etat", inscriptionId)
                 .headers(h -> h.setBearerAuth(jeton("admin-a")))
                 .header("X-Institution-Id", institutionA.toString())

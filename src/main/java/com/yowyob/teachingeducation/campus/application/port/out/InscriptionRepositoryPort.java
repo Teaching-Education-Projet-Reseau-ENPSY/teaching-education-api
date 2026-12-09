@@ -16,6 +16,8 @@ public interface InscriptionRepositoryPort {
 
     Mono<Boolean> existeInscription(UUID institutionId, String etudiantId, UUID programmeId);
 
+    Mono<Boolean> existeInscriptionActive(UUID institutionId, String etudiantId, UUID programmeId);
+
     Flux<Inscription> pageParProgramme(UUID institutionId, UUID programmeId, PageDemandee page);
 
     Mono<Long> compterParProgramme(UUID institutionId, UUID programmeId);

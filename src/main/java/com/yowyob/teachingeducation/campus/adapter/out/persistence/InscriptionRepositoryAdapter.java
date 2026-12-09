@@ -46,8 +46,22 @@ class InscriptionRepositoryAdapter implements InscriptionRepositoryPort {
 
     @Override
     public Mono<Boolean> existeInscription(UUID institutionId, String etudiantId, UUID programmeId) {
+        String idNormalise = etudiantId == null ? "" : etudiantId.trim();
         return template.exists(
-                query(dans(institutionId).and("etudiant_id").is(etudiantId).and("programme_id").is(programmeId)),
+                query(dans(institutionId)
+                        .and("etudiant_id").is(idNormalise)
+                        .and("programme_id").is(programmeId)),
+                InscriptionEntity.class);
+    }
+
+    @Override
+    public Mono<Boolean> existeInscriptionActive(UUID institutionId, String etudiantId, UUID programmeId) {
+        String idNormalise = etudiantId == null ? "" : etudiantId.trim();
+        return template.exists(
+                query(dans(institutionId)
+                        .and("etudiant_id").is(idNormalise)
+                        .and("programme_id").is(programmeId)
+                        .and("etat").is(EtatInscription.ACTIVE.name())),
                 InscriptionEntity.class);
     }
 
@@ -55,7 +69,7 @@ class InscriptionRepositoryAdapter implements InscriptionRepositoryPort {
     public Flux<Inscription> pageParProgramme(UUID institutionId, UUID programmeId, PageDemandee page) {
         return template.select(InscriptionEntity.class)
                 .matching(query(dans(institutionId).and("programme_id").is(programmeId))
-                        .sort(Sort.by(Sort.Order.desc("cree_le"), Sort.Order.asc("id")))
+                        .sort(Sort.by(Sort.Order.desc("date_inscription"), Sort.Order.asc("id")))
                         .limit(page.taille())
                         .offset(page.decalage()))
                 .all()
@@ -68,10 +82,12 @@ class InscriptionRepositoryAdapter implements InscriptionRepositoryPort {
     }
 
     private static InscriptionEntity versEntite(Inscription i) {
-        return new InscriptionEntity(i.id(), i.institutionId(), i.etudiantId(), i.programmeId(), i.dateInscription(), i.etat().name(), i.creeLe());
+        return new InscriptionEntity(
+                i.id(), i.institutionId(), i.etudiantId().trim(), i.programmeId(), i.dateInscription(), i.etat().name(), i.creeLe());
     }
 
     private static Inscription versDomaine(InscriptionEntity e) {
-        return new Inscription(e.id(), e.institutionId(), e.etudiantId(), e.programmeId(), e.dateInscription(), EtatInscription.valueOf(e.etat()), e.creeLe());
+        return new Inscription(
+                e.id(), e.institutionId(), e.etudiantId(), e.programmeId(), e.dateInscription(), EtatInscription.valueOf(e.etat()), e.creeLe());
     }
 }

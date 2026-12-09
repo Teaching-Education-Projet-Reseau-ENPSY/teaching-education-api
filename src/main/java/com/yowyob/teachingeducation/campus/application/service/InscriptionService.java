@@ -45,6 +45,7 @@ public class InscriptionService implements GererInscriptionsUseCase {
 
     @Override
     public Mono<Inscription> inscrire(InscrireEtudiantCommande commande) {
+        String etudiantIdNormalise = commande.etudiantId() == null ? "" : commande.etudiantId().trim();
         return contexte.institution(RoleCampus.ADMINISTRATEUR)
                 .flatMap(ctx -> programmes.trouver(commande.programmeId(), ctx.institutionId())
                         .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Programme introuvable.")))
@@ -54,19 +55,19 @@ public class InscriptionService implements GererInscriptionsUseCase {
                                         "PROGRAMME_NON_PUBLIE",
                                         "Impossible d'inscrire un étudiant à un programme non publié."));
                             }
-                            return verifierEtudiantInstitution(ctx.institutionId(), commande.etudiantId())
-                                    .then(inscriptions.existeInscription(ctx.institutionId(), commande.etudiantId().trim(), p.id()))
+                            return verifierEtudiantInstitution(ctx.institutionId(), etudiantIdNormalise)
+                                    .then(inscriptions.existeInscription(ctx.institutionId(), etudiantIdNormalise, p.id()))
                                     .flatMap(existe -> existe
                                             ? Mono.error(new Erreurs.Conflit("INSCRIPTION_EXISTANTE", "Cet étudiant est déjà inscrit à ce programme."))
-                                            : inscriptions.enregistrer(Inscription.nouvelle(ctx.institutionId(), commande.etudiantId(), p.id())));
+                                            : inscriptions.enregistrer(Inscription.nouvelle(ctx.institutionId(), etudiantIdNormalise, p.id())));
                         }));
     }
 
     private Mono<Void> verifierEtudiantInstitution(UUID institutionId, String etudiantId) {
-        if (etudiantId == null || etudiantId.isBlank()) {
+        if (etudiantId.isBlank()) {
             return Mono.error(new Erreurs.RequeteInvalide("ETUDIANT_INVALIDE", "L'identifiant de l'étudiant est obligatoire."));
         }
-        return autorisations.rolesDans(etudiantId.trim(), institutionId)
+        return autorisations.rolesDans(etudiantId, institutionId)
                 .flatMap(roles -> {
                     if (roles.isEmpty()) {
                         return Mono.error(new Erreurs.RegleMetier(
@@ -102,7 +103,7 @@ public class InscriptionService implements GererInscriptionsUseCase {
                             Inscription miseAJour = ins.changerEtat(nouvelEtat);
                             Mono<Inscription> action = inscriptions.mettreAJour(miseAJour);
                             if (nouvelEtat == EtatInscription.ANNULEE) {
-                                // RF-INS-02 : fermeture des accès de l'étudiant aux classes du programme
+                                // Seule l'annulation retire définitivement l'étudiant des classes du programme
                                 return transactions.transactional(
                                         action.flatMap(saved -> classes
                                                 .retirerMembreDesClassesDuProgramme(ctx.institutionId(), saved.programmeId(), saved.etudiantId())

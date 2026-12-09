@@ -2,6 +2,7 @@ package com.yowyob.teachingeducation.campus.application.service;
 
 import com.yowyob.teachingeducation.campus.application.port.in.GererClassesVirtuellesUseCase;
 import com.yowyob.teachingeducation.campus.application.port.out.ClasseVirtuelleRepositoryPort;
+import com.yowyob.teachingeducation.campus.application.port.out.InscriptionRepositoryPort;
 import com.yowyob.teachingeducation.campus.application.port.out.ProgrammeRepositoryPort;
 import com.yowyob.teachingeducation.campus.domain.ClasseMembre;
 import com.yowyob.teachingeducation.campus.domain.ClasseVirtuelle;
@@ -25,16 +26,19 @@ public class ClasseVirtuelleService implements GererClassesVirtuellesUseCase {
     private final ContexteRequete contexte;
     private final ClasseVirtuelleRepositoryPort classes;
     private final ProgrammeRepositoryPort programmes;
+    private final InscriptionRepositoryPort inscriptions;
     private final GererAutorisationsUseCase autorisations;
 
     public ClasseVirtuelleService(
             ContexteRequete contexte,
             ClasseVirtuelleRepositoryPort classes,
             ProgrammeRepositoryPort programmes,
+            InscriptionRepositoryPort inscriptions,
             GererAutorisationsUseCase autorisations) {
         this.contexte = contexte;
         this.classes = classes;
         this.programmes = programmes;
+        this.inscriptions = inscriptions;
         this.autorisations = autorisations;
     }
 
@@ -54,15 +58,7 @@ public class ClasseVirtuelleService implements GererClassesVirtuellesUseCase {
     private Mono<Void> verifierReferencesClasse(UUID institutionId, UUID programmeId, UUID matiereId) {
         Mono<Void> verifProgramme = programmeId == null
                 ? Mono.empty()
-                : programmes.trouver(programmeId, institutionId)
-                        .switchIfEmpty(Mono.error(() -> new Erreurs.RegleMetier(
-                                "PROGRAMME_INTROUVABLE",
-                                "Le programme rattaché n'existe pas dans cette institution.")))
-                        .flatMap(p -> p.etat() == EtatProgramme.PUBLIE
-                                ? Mono.empty()
-                                : Mono.error(new Erreurs.RegleMetier(
-                                        "PROGRAMME_NON_PUBLIE",
-                                        "Une classe virtuelle ne peut être rattachée qu'à un programme publié.")));
+                : verifierProgrammePublie(institutionId, programmeId);
 
         Mono<Void> verifMatiere = matiereId == null
                 ? Mono.empty()
@@ -70,16 +66,32 @@ public class ClasseVirtuelleService implements GererClassesVirtuellesUseCase {
                         .switchIfEmpty(Mono.error(() -> new Erreurs.RegleMetier(
                                 "MATIERE_INTROUVABLE",
                                 "La matière rattachée n'existe pas dans cette institution.")))
-                        .flatMap(mat -> programmeId == null
-                                ? Mono.empty()
-                                : programmes.trouverUe(mat.ueId(), institutionId)
-                                        .flatMap(ue -> programmeId.equals(ue.programmeId())
-                                                ? Mono.empty()
-                                                : Mono.error(new Erreurs.RegleMetier(
-                                                        "MATIERE_HORS_PROGRAMME",
-                                                        "La matière sélectionnée n'appartient pas au programme indiqué."))));
+                        .flatMap(mat -> programmes.trouverUe(mat.ueId(), institutionId)
+                                .switchIfEmpty(Mono.error(() -> new Erreurs.RegleMetier(
+                                        "UE_INTROUVABLE",
+                                        "L'unité d'enseignement de la matière est introuvable.")))
+                                .flatMap(ue -> {
+                                    if (programmeId != null && !programmeId.equals(ue.programmeId())) {
+                                        return Mono.error(new Erreurs.RegleMetier(
+                                                "MATIERE_HORS_PROGRAMME",
+                                                "La matière sélectionnée n'appartient pas au programme indiqué."));
+                                    }
+                                    return verifierProgrammePublie(institutionId, ue.programmeId());
+                                }));
 
         return verifProgramme.then(verifMatiere);
+    }
+
+    private Mono<Void> verifierProgrammePublie(UUID institutionId, UUID programmeId) {
+        return programmes.trouver(programmeId, institutionId)
+                .switchIfEmpty(Mono.error(() -> new Erreurs.RegleMetier(
+                        "PROGRAMME_INTROUVABLE",
+                        "Le programme rattaché n'existe pas dans cette institution.")))
+                .flatMap(p -> p.etat() == EtatProgramme.PUBLIE
+                        ? Mono.empty()
+                        : Mono.error(new Erreurs.RegleMetier(
+                                "PROGRAMME_NON_PUBLIE",
+                                "Une classe virtuelle ne peut être rattachée qu'à un programme publié.")));
     }
 
     @Override
@@ -92,7 +104,6 @@ public class ClasseVirtuelleService implements GererClassesVirtuellesUseCase {
                                 classes.compter(ctx.institutionId()),
                                 page);
                     }
-                    // Formateur et étudiant ne voient que les classes auxquelles ils sont affectés/membres
                     return PageReponse.de(
                             classes.pagePourMembre(ctx.institutionId(), ctx.utilisateurId(), page),
                             classes.compterPourMembre(ctx.institutionId(), ctx.utilisateurId()),
@@ -105,7 +116,7 @@ public class ClasseVirtuelleService implements GererClassesVirtuellesUseCase {
         return contexte.institution()
                 .flatMap(ctx -> classes.trouver(classeId, ctx.institutionId())
                         .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Classe virtuelle introuvable.")))
-                        .flatMap(c -> verifierAccesConsultation(ctx, c.id()).thenReturn(c)));
+                        .flatMap(c -> verifierAccesConsultation(ctx, c).thenReturn(c)));
     }
 
     @Override
@@ -126,10 +137,10 @@ public class ClasseVirtuelleService implements GererClassesVirtuellesUseCase {
                                 return Mono.error(new Erreurs.RegleMetier("CLASSE_ARCHIVEE", "Impossible d'ajouter un membre à une classe archivée."));
                             }
                             return verifierAppartenanceEtRole(ctx.institutionId(), commande.utilisateurId(), commande.role())
-                                    .then(classes.existeMembre(ctx.institutionId(), c.id(), commande.utilisateurId(), commande.role()))
+                                    .then(classes.existeMembre(ctx.institutionId(), c.id(), commande.utilisateurId().trim(), commande.role()))
                                     .flatMap(existe -> existe
                                             ? Mono.error(new Erreurs.Conflit("MEMBRE_EXISTANT", "Cet utilisateur possède déjà ce rôle dans la classe."))
-                                            : classes.enregistrerMembre(ClasseMembre.nouveau(ctx.institutionId(), c.id(), commande.utilisateurId(), commande.role())));
+                                            : classes.enregistrerMembre(ClasseMembre.nouveau(ctx.institutionId(), c.id(), commande.utilisateurId().trim(), commande.role())));
                         }));
     }
 
@@ -138,7 +149,7 @@ public class ClasseVirtuelleService implements GererClassesVirtuellesUseCase {
         return contexte.institution()
                 .flatMapMany(ctx -> classes.trouver(classeId, ctx.institutionId())
                         .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Classe virtuelle introuvable.")))
-                        .flatMapMany(c -> verifierAccesConsultation(ctx, c.id())
+                        .flatMapMany(c -> verifierAccesConsultation(ctx, c)
                                 .thenMany(classes.listerMembres(c.id(), ctx.institutionId()))));
     }
 
@@ -150,14 +161,24 @@ public class ClasseVirtuelleService implements GererClassesVirtuellesUseCase {
                         .flatMap(c -> classes.retirerMembre(membreId, c.id(), ctx.institutionId())));
     }
 
-    private Mono<Void> verifierAccesConsultation(ContexteInstitution ctx, UUID classeId) {
+    private Mono<Void> verifierAccesConsultation(ContexteInstitution ctx, ClasseVirtuelle classe) {
         if (ctx.a(RoleCampus.ADMINISTRATEUR)) {
             return Mono.empty();
         }
-        return classes.estMembre(ctx.institutionId(), classeId, ctx.utilisateurId())
-                .flatMap(estMembre -> estMembre
-                        ? Mono.empty()
-                        : Mono.error(new Erreurs.AccesRefuse("Vous n'êtes pas affecté ou membre de cette classe virtuelle.")));
+        return classes.estMembre(ctx.institutionId(), classe.id(), ctx.utilisateurId())
+                .flatMap(estMembre -> {
+                    if (!estMembre) {
+                        return Mono.error(new Erreurs.AccesRefuse("Vous n'êtes pas affecté ou membre de cette classe virtuelle."));
+                    }
+                    if (!ctx.a(RoleCampus.FORMATEUR) && classe.programmeId() != null) {
+                        // Un étudiant dont l'inscription au programme est suspendue voit son accès temporairement fermé
+                        return inscriptions.existeInscriptionActive(ctx.institutionId(), ctx.utilisateurId(), classe.programmeId())
+                                .flatMap(active -> active
+                                        ? Mono.empty()
+                                        : Mono.error(new Erreurs.AccesRefuse("Votre inscription à ce programme est suspendue ou inactive.")));
+                    }
+                    return Mono.empty();
+                });
     }
 
     private Mono<Void> verifierAppartenanceEtRole(UUID institutionId, String utilisateurId, RoleClasse roleDemande) {
