@@ -20,6 +20,8 @@ public interface GererProgrammesUseCase {
 
     Mono<Programme> publierProgramme(UUID programmeId);
 
+    Mono<Programme> creerNouvelleVersion(UUID programmeId, NouvelleVersionCommande commande);
+
     Mono<UniteEnseignement> ajouterUe(UUID programmeId, CreerUeCommande commande);
 
     Flux<UniteEnseignement> listerUes(UUID programmeId);
@@ -29,6 +31,9 @@ public interface GererProgrammesUseCase {
     Flux<Matiere> listerMatieres(UUID ueId);
 
     record CreerProgrammeCommande(String intitule, String annee) {
+    }
+
+    record NouvelleVersionCommande(String intitule, String annee) {
     }
 
     record CreerUeCommande(String code, String intitule, int credits) {

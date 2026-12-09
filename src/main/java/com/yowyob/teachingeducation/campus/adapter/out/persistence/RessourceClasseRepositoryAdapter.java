@@ -64,6 +64,24 @@ class RessourceClasseRepositoryAdapter implements RessourceClasseRepositoryPort 
     }
 
     @Override
+    public Flux<RessourceClasse> pageParEtat(UUID classeId, UUID institutionId, EtatRessource etat, PageDemandee page) {
+        return template.select(RessourceClasseEntity.class)
+                .matching(query(dans(institutionId).and("classe_id").is(classeId).and("etat").is(etat.name()))
+                        .sort(Sort.by(Sort.Order.desc("cree_le"), Sort.Order.asc("id")))
+                        .limit(page.taille())
+                        .offset(page.decalage()))
+                .all()
+                .map(RessourceClasseRepositoryAdapter::versDomaine);
+    }
+
+    @Override
+    public Mono<Long> compterParEtat(UUID classeId, UUID institutionId, EtatRessource etat) {
+        return template.count(
+                query(dans(institutionId).and("classe_id").is(classeId).and("etat").is(etat.name())),
+                RessourceClasseEntity.class);
+    }
+
+    @Override
     public Mono<Void> supprimer(UUID ressourceId, UUID classeId, UUID institutionId) {
         return template.delete(
                 query(dans(institutionId).and("classe_id").is(classeId).and("id").is(ressourceId)),

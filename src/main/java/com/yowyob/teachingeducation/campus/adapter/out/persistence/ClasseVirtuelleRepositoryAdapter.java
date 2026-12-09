@@ -8,6 +8,7 @@ import com.yowyob.teachingeducation.campus.domain.ClasseMembre;
 import com.yowyob.teachingeducation.campus.domain.ClasseVirtuelle;
 import com.yowyob.teachingeducation.campus.domain.RoleClasse;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.r2dbc.core.R2dbcEntityTemplate;
@@ -62,6 +63,35 @@ class ClasseVirtuelleRepositoryAdapter implements ClasseVirtuelleRepositoryPort 
     }
 
     @Override
+    public Flux<ClasseVirtuelle> pagePourMembre(UUID institutionId, String utilisateurId, PageDemandee page) {
+        return idsClassesDuMembre(institutionId, utilisateurId)
+                .flatMapMany(ids -> ids.isEmpty()
+                        ? Flux.empty()
+                        : template.select(ClasseVirtuelleEntity.class)
+                                .matching(query(dans(institutionId).and("id").in(ids))
+                                        .sort(Sort.by(Sort.Order.desc("cree_le"), Sort.Order.asc("id")))
+                                        .limit(page.taille())
+                                        .offset(page.decalage()))
+                                .all()
+                                .map(ClasseVirtuelleRepositoryAdapter::versDomaine));
+    }
+
+    @Override
+    public Mono<Long> compterPourMembre(UUID institutionId, String utilisateurId) {
+        return idsClassesDuMembre(institutionId, utilisateurId)
+                .map(ids -> (long) ids.size());
+    }
+
+    private Mono<List<UUID>> idsClassesDuMembre(UUID institutionId, String utilisateurId) {
+        return template.select(ClasseMembreEntity.class)
+                .matching(query(dans(institutionId).and("utilisateur_id").is(utilisateurId)))
+                .all()
+                .map(ClasseMembreEntity::classeId)
+                .distinct()
+                .collectList();
+    }
+
+    @Override
     public Mono<ClasseMembre> enregistrerMembre(ClasseMembre membre) {
         return template.insert(versEntiteMembre(membre)).map(ClasseVirtuelleRepositoryAdapter::versDomaineMembre);
     }
@@ -73,6 +103,15 @@ class ClasseVirtuelleRepositoryAdapter implements ClasseVirtuelleRepositoryPort 
                         .and("classe_id").is(classeId)
                         .and("utilisateur_id").is(utilisateurId)
                         .and("role").is(role.name())),
+                ClasseMembreEntity.class);
+    }
+
+    @Override
+    public Mono<Boolean> estMembre(UUID institutionId, UUID classeId, String utilisateurId) {
+        return template.exists(
+                query(dans(institutionId)
+                        .and("classe_id").is(classeId)
+                        .and("utilisateur_id").is(utilisateurId)),
                 ClasseMembreEntity.class);
     }
 
