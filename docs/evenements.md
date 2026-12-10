@@ -108,6 +108,7 @@ Toute modification d'une charge publiée se fait en **ajoutant** des champs, jam
 | `evaluation.resultats.publies` | M5 | M6 (certificat de réussite) | `resultats-publies:<calculId>` | institutionId, etudiantId, programmeVersionId, semestreId, moyenne, creditsAcquis, valide |
 | `catalogue.cours.publie` | M6 | M7 (offre), M8 | `cours-publie:<coursId>:v<version>` | coursId, version, vendeurId, unites[] |
 | `catalogue.cours.retire` | M6 | M7 (retrait de l'offre) | `cours-retire:<coursId>:v<version>` | coursId, version, motif |
+| `comptes.compte.supprime` | M2 | M6, M7, M8 (données conservées sans données personnelles, droits clos), M9 | `compte-supprime:<utilisateurId>` | utilisateurId, supprimeLe |
 | `institutions.institution.verifiee` | M3 | M9 (notification) | `institution-verifiee:<institutionId>` | institutionId |
 | `institutions.institution.suspendue` | M3 | M4, M5, M6, M8 (campus fermé, données gardées), M9 (notification) | `institution-suspendue:<institutionId>:<depuis>` | institutionId, motif, depuis |
 | `institutions.institution.retablie` | M3 | M4, M5, M6, M8 (campus rouvert), M9 (notification) | `institution-retablie:<institutionId>:<depuis>` | institutionId, depuis |
