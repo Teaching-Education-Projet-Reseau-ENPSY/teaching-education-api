@@ -1,0 +1,227 @@
+package com.yowyob.teachingeducation.catalogue.application.service;
+
+import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseCase;
+import com.yowyob.teachingeducation.catalogue.application.port.out.CoursRepositoryPort;
+import com.yowyob.teachingeducation.catalogue.domain.Contenu;
+import com.yowyob.teachingeducation.catalogue.domain.Cours;
+import com.yowyob.teachingeducation.catalogue.domain.ElementIntrouvable;
+import com.yowyob.teachingeducation.catalogue.domain.ModeDiffusion;
+import com.yowyob.teachingeducation.catalogue.domain.Unite;
+import com.yowyob.teachingeducation.catalogue.domain.ViolationRegle;
+import com.yowyob.teachingeducation.catalogue.domain.VersionCours;
+import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
+import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
+import com.yowyob.teachingeducation.shared.web.ErreurApplication;
+import com.yowyob.teachingeducation.shared.web.Erreurs;
+import java.util.UUID;
+import java.util.function.BiFunction;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import reactor.core.publisher.Mono;
+
+/**
+ * Édition d'un cours. Chaque cas d'utilisation : (1) établit QUI agit et s'il en a le droit
+ * ({@link #habilite}), (2) charge la dernière version, (3) applique une règle du domaine, (4)
+ * enregistre. Les règles métier sont dans {@code domain} ; ici, seulement les droits et
+ * l'orchestration.
+ *
+ * <p>{@code @Transactional} : l'enregistrement d'une version remplace plusieurs lignes (sections,
+ * unités) ; tout réussit ou rien n'est écrit.
+ */
+@Service
+@Transactional
+public class CoursService implements GererCoursUseCase {
+
+    private static final String COURS_INTROUVABLE = "Cours introuvable.";
+
+    private final ContexteRequete contexte;
+    private final CoursRepositoryPort depot;
+
+    public CoursService(ContexteRequete contexte, CoursRepositoryPort depot) {
+        this.contexte = contexte;
+        this.depot = depot;
+    }
+
+    // ------------------------------------------------------------------ création et lecture
+
+    @Override
+    public Mono<CoursDetail> creer(CreerCoursCommande commande) {
+        Mono<Auteur> auteur = commande.diffusion() == ModeDiffusion.PRIVE_CAMPUS
+                ? contexte.institution(RoleCampus.FORMATEUR, RoleCampus.ADMINISTRATEUR)
+                        .map(ctx -> new Auteur(ctx.utilisateurId(), ctx.institutionId()))
+                : contexte.utilisateur().map(moi -> new Auteur(moi.id(), null));
+        return traduire(auteur.flatMap(a -> {
+            Cours cours = Cours.nouveau(a.utilisateurId(), a.institutionId(), commande.diffusion());
+            VersionCours version = VersionCours.premiere(cours.id(), commande.titre(), commande.description(),
+                    commande.langue());
+            return depot.enregistrerCours(cours)
+                    .then(depot.insererVersion(version))
+                    .map(enregistree -> new CoursDetail(cours, enregistree));
+        }));
+    }
+
+    @Override
+    public Mono<CoursDetail> consulter(UUID coursId, Integer numeroVersion) {
+        return traduire(habilite(coursId).flatMap(cours -> (numeroVersion == null
+                ? depot.derniereVersion(coursId)
+                : depot.version(coursId, numeroVersion))
+                .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Version introuvable.")))
+                .map(version -> new CoursDetail(cours, version))));
+    }
+
+    // ------------------------------------------------------------------ descriptif et diffusion
+
+    @Override
+    public Mono<CoursDetail> decrire(UUID coursId, DescriptifCommande c) {
+        return modifier(coursId, (cours, v) -> v.decrire(c.titre(), c.description(), c.langue()));
+    }
+
+    @Override
+    public Mono<CoursDetail> changerDiffusion(UUID coursId, ModeDiffusion diffusion) {
+        return traduire(habilite(coursId).flatMap(cours -> derniere(coursId).flatMap(version -> {
+            // Le mode se choisit avant la première publication : ensuite des apprenants peuvent
+            // avoir acheté ou obtenu le cours sous le mode actuel.
+            if (version.numero() != 1 || !version.modifiable()) {
+                return Mono.<CoursDetail>error(new ViolationRegle("DIFFUSION_FIGEE",
+                        "Le mode de diffusion ne change plus une fois le cours soumis à la revue."));
+            }
+            return depot.modifierCours(cours.changerDiffusion(diffusion))
+                    .map(maj -> new CoursDetail(maj, version));
+        })));
+    }
+
+    // ------------------------------------------------------------------ sections
+
+    @Override
+    public Mono<CoursDetail> ajouterSection(UUID coursId, String titre) {
+        return modifier(coursId, (cours, v) -> v.ajouterSection(titre));
+    }
+
+    @Override
+    public Mono<CoursDetail> renommerSection(UUID coursId, UUID sectionId, String titre) {
+        return modifier(coursId, (cours, v) -> v.renommerSection(sectionId, titre));
+    }
+
+    @Override
+    public Mono<CoursDetail> deplacerSection(UUID coursId, UUID sectionId, int position) {
+        return modifier(coursId, (cours, v) -> v.deplacerSection(sectionId, position));
+    }
+
+    @Override
+    public Mono<CoursDetail> supprimerSection(UUID coursId, UUID sectionId) {
+        return modifier(coursId, (cours, v) -> v.supprimerSection(sectionId));
+    }
+
+    // ------------------------------------------------------------------ unités et contenus
+
+    @Override
+    public Mono<CoursDetail> ajouterUnite(UUID coursId, UUID sectionId, UniteCommande c) {
+        return modifier(coursId, (cours, v) -> v.ajouterUnite(sectionId, description(cours, c)));
+    }
+
+    @Override
+    public Mono<CoursDetail> modifierUnite(UUID coursId, UUID uniteId, UniteCommande c) {
+        return modifier(coursId, (cours, v) -> v.modifierUnite(uniteId, description(cours, c)));
+    }
+
+    @Override
+    public Mono<CoursDetail> deplacerUnite(UUID coursId, UUID uniteId, UUID sectionId, int position) {
+        return modifier(coursId, (cours, v) -> v.deplacerUnite(uniteId, sectionId, position));
+    }
+
+    @Override
+    public Mono<CoursDetail> supprimerUnite(UUID coursId, UUID uniteId) {
+        return modifier(coursId, (cours, v) -> v.supprimerUnite(uniteId));
+    }
+
+    @Override
+    public Mono<CoursDetail> definirContenu(UUID coursId, UUID uniteId, ContenuCommande c) {
+        return modifier(coursId, (cours, v) -> v.definirContenu(uniteId, new Contenu(c.fichierId(), c.texte(), c.url())));
+    }
+
+    @Override
+    public Mono<CoursDetail> retirerContenu(UUID coursId, UUID uniteId) {
+        return modifier(coursId, (cours, v) -> v.definirContenu(uniteId, null));
+    }
+
+    // ------------------------------------------------------------------ versions
+
+    @Override
+    public Mono<CoursDetail> creerNouvelleVersion(UUID coursId) {
+        return traduire(habilite(coursId).flatMap(cours -> derniere(coursId)
+                .map(VersionCours::nouvelleVersion)
+                .flatMap(depot::insererVersion)
+                .map(version -> new CoursDetail(cours, version))));
+    }
+
+    // ------------------------------------------------------------------ interne
+
+    /** Charge la dernière version, applique la modification du domaine, l'enregistre. */
+    private Mono<CoursDetail> modifier(UUID coursId, BiFunction<Cours, VersionCours, VersionCours> modification) {
+        return traduire(habilite(coursId).flatMap(cours -> derniere(coursId)
+                .map(version -> modification.apply(cours, version))
+                .flatMap(depot::enregistrerVersion)
+                .map(version -> new CoursDetail(cours, version))));
+    }
+
+    private Mono<VersionCours> derniere(UUID coursId) {
+        return depot.derniereVersion(coursId)
+                .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Version introuvable.")));
+    }
+
+    /** Règle d'aperçu : un cours privé campus n'a pas d'aperçu public. */
+    private static Unite.Description description(Cours cours, UniteCommande c) {
+        if (c.apercu() && !cours.diffusion().estPublic()) {
+            throw new ViolationRegle("APERCU_INTERDIT_CAMPUS", "Un cours privé campus n'a pas d'aperçu public.");
+        }
+        return new Unite.Description(c.titre(), c.type(), c.obligatoire(), c.telechargeable(), c.apercu(),
+                c.nombreElements());
+    }
+
+    /**
+     * Le cours existe ET l'utilisateur courant peut le modifier. Un cours qu'il n'a pas le droit de
+     * voir est « introuvable » (404), jamais « interdit » : on ne révèle pas son existence.
+     */
+    private Mono<Cours> habilite(UUID coursId) {
+        return depot.trouverCours(coursId)
+                .switchIfEmpty(Mono.error(CoursService::introuvable))
+                .flatMap(cours -> cours.estDuCampus() ? habiliteCampus(cours) : habilitePublic(cours));
+    }
+
+    private Mono<Cours> habilitePublic(Cours cours) {
+        return contexte.utilisateur()
+                .flatMap(moi -> cours.estDe(moi.id()) ? Mono.just(cours) : Mono.error(introuvable()));
+    }
+
+    private Mono<Cours> habiliteCampus(Cours cours) {
+        return contexte.institution(RoleCampus.FORMATEUR, RoleCampus.ADMINISTRATEUR)
+                // en-tête absent, non-membre ou rôle insuffisant : le cours reste introuvable
+                .onErrorMap(ErreurApplication.class, e -> introuvable())
+                .flatMap(ctx -> {
+                    if (!ctx.institutionId().equals(cours.institutionId())) {
+                        return Mono.error(introuvable());
+                    }
+                    if (cours.estDe(ctx.utilisateurId()) || ctx.a(RoleCampus.ADMINISTRATEUR)) {
+                        return Mono.just(cours);
+                    }
+                    return Mono.error(new Erreurs.AccesRefuse("Seul l'auteur ou un administrateur peut modifier ce cours."));
+                });
+    }
+
+    private static Erreurs.RessourceIntrouvable introuvable() {
+        return new Erreurs.RessourceIntrouvable(COURS_INTROUVABLE);
+    }
+
+    /** Traduit les erreurs du domaine en erreurs HTTP du format commun. */
+    private static <T> Mono<T> traduire(Mono<T> operation) {
+        return operation
+                .onErrorMap(ViolationRegle.class, e -> new Erreurs.RegleMetier(e.code(), e.getMessage()))
+                .onErrorMap(ElementIntrouvable.class, e -> new Erreurs.RessourceIntrouvable(e.getMessage()))
+                .onErrorMap(DataIntegrityViolationException.class, e -> new Erreurs.Conflit("MODIFICATION_CONCURRENTE",
+                        "Le cours vient d'être modifié par une autre requête : rechargez-le et recommencez."));
+    }
+
+    private record Auteur(String utilisateurId, UUID institutionId) {
+    }
+}
