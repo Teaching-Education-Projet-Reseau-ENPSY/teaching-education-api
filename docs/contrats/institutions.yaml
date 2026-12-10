@@ -1,0 +1,348 @@
+openapi: 3.0.3
+info:
+  title: Module institutions (M3) — Inscription, vérification et cycle de vie
+  version: 1.0.0
+  description: >
+    Contrat OpenAPI du module institutions (CU03, CU04, CU05) : inscription d'une institution,
+    complétion du dossier, file de vérification de l'administrateur de la plateforme,
+    états (EN_ATTENTE, VERIFIEE, REFUSEE, SUSPENDUE, REVOQUEE) et transitions.
+security:
+  - jeton-kernel: []
+paths:
+  /api/institutions:
+    post:
+      summary: Inscrire une institution (CU03)
+      description: >
+        Crée l'institution à l'état EN_ATTENTE (dossier complet soumis, ou incomplet enregistré
+        sans soumission), attribue le rôle ADMINISTRATEUR au demandeur et crée l'organisation
+        côté Kernel si le dossier est complet.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InscrireInstitutionRequete' }
+      responses:
+        '201':
+          description: Institution créée (soumise ou enregistrée comme dossier incomplet)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InstitutionReponse' }
+        '400': { $ref: 'exemple.yaml#/components/responses/RequeteInvalide' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '409':
+          description: E-mail institutionnel ou code déjà rattaché à une institution
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+    get:
+      summary: Lister les institutions (administrateur de la plateforme)
+      parameters:
+        - name: etat
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/EtatInstitution' }
+        - $ref: 'exemple.yaml#/components/parameters/Page'
+        - $ref: 'exemple.yaml#/components/parameters/Taille'
+      responses:
+        '200':
+          description: Page d'institutions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageInstitution' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+
+  /api/institutions/a-verifier:
+    get:
+      summary: Consulter la file de vérification des dossiers en attente (CU04)
+      description: >
+        Retourne les institutions à l'état EN_ATTENTE dont le dossier est complet,
+        ordonnées par date de soumission croissante (FIFO).
+      parameters:
+        - $ref: 'exemple.yaml#/components/parameters/Page'
+        - $ref: 'exemple.yaml#/components/parameters/Taille'
+      responses:
+        '200':
+          description: File des dossiers en attente de vérification
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageInstitution' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+
+  /api/institutions/{institutionId}:
+    parameters:
+      - $ref: '#/components/parameters/InstitutionId'
+    get:
+      summary: Consulter le dossier et l'état d'une institution
+      description: Accessible à un membre de l'institution ou à l'administrateur de la plateforme.
+      responses:
+        '200':
+          description: Détails de l'institution
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InstitutionReponse' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+
+  /api/institutions/{institutionId}/dossier:
+    parameters:
+      - $ref: '#/components/parameters/InstitutionId'
+    put:
+      summary: Compléter ou soumettre le dossier de vérification d'une institution (CU03)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompleterDossierRequete' }
+      responses:
+        '200':
+          description: Dossier mis à jour
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InstitutionReponse' }
+        '400': { $ref: 'exemple.yaml#/components/responses/RequeteInvalide' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+
+  /api/institutions/{institutionId}/verifier:
+    parameters:
+      - $ref: '#/components/parameters/InstitutionId'
+    post:
+      summary: Accepter ou refuser une institution en attente (CU04)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VerifierInstitutionRequete' }
+      responses:
+        '200':
+          description: Décision enregistrée (VERIFIEE ou REFUSEE)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InstitutionReponse' }
+        '400': { $ref: 'exemple.yaml#/components/responses/RequeteInvalide' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+
+  /api/institutions/{institutionId}/suspendre:
+    parameters:
+      - $ref: '#/components/parameters/InstitutionId'
+    post:
+      summary: Suspendre une institution vérifiée avec motif (CU05)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MotifRequete' }
+      responses:
+        '200':
+          description: Institution suspendue
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InstitutionReponse' }
+        '400': { $ref: 'exemple.yaml#/components/responses/RequeteInvalide' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+
+  /api/institutions/{institutionId}/retablir:
+    parameters:
+      - $ref: '#/components/parameters/InstitutionId'
+    post:
+      summary: Rétablir une institution suspendue (CU05)
+      responses:
+        '200':
+          description: Institution rétablie à l'état VERIFIEE
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InstitutionReponse' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+
+  /api/institutions/{institutionId}/revoquer:
+    parameters:
+      - $ref: '#/components/parameters/InstitutionId'
+    post:
+      summary: Demander la révocation définitive d'une institution (CU05, étape 1/2)
+      description: >
+        Enregistre une demande de révocation avec motif. La révocation effective requiert
+        la confirmation d'un second administrateur de la plateforme.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MotifRequete' }
+      responses:
+        '200':
+          description: Demande de révocation enregistrée en attente de seconde confirmation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InstitutionReponse' }
+        '400': { $ref: 'exemple.yaml#/components/responses/RequeteInvalide' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+
+  /api/institutions/{institutionId}/revoquer/confirmer:
+    parameters:
+      - $ref: '#/components/parameters/InstitutionId'
+    post:
+      summary: Confirmer ou rejeter la révocation par un second administrateur (CU05, étape 2/2)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConfirmerRevocationRequete' }
+      responses:
+        '200':
+          description: Révocation confirmée (REVOQUEE) ou demande annulée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InstitutionReponse' }
+        '400': { $ref: 'exemple.yaml#/components/responses/RequeteInvalide' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+
+  /api/institutions/{institutionId}/historique:
+    parameters:
+      - $ref: '#/components/parameters/InstitutionId'
+    get:
+      summary: Consulter le journal des décisions et transitions d'état d'une institution
+      responses:
+        '200':
+          description: Liste chronologique des transitions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/TransitionInstitutionReponse' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+
+components:
+  securitySchemes:
+    jeton-kernel:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    InstitutionId:
+      name: institutionId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  schemas:
+    TypeInstitution:
+      type: string
+      enum: [UNIVERSITE, ECOLE, INSTITUT, CENTRE_FORMATION, AUTRE]
+    EtatInstitution:
+      type: string
+      enum: [EN_ATTENTE, VERIFIEE, REFUSEE, SUSPENDUE, REVOQUEE]
+    DecisionVerification:
+      type: string
+      enum: [ACCEPTER, REFUSER]
+    InscrireInstitutionRequete:
+      type: object
+      required: [nom, pays, code, type, representantLegal, emailInstitutionnel]
+      properties:
+        nom: { type: string, maxLength: 200 }
+        pays: { type: string, maxLength: 100 }
+        code: { type: string, maxLength: 30 }
+        type: { $ref: '#/components/schemas/TypeInstitution' }
+        representantLegal: { type: string, maxLength: 150 }
+        emailInstitutionnel: { type: string, format: email, maxLength: 180 }
+        pieceIdentiteRepresentantRef: { type: string, nullable: true, maxLength: 255 }
+        piecesReferences:
+          type: array
+          items: { type: string, maxLength: 255 }
+        soumettre: { type: boolean, default: true }
+    CompleterDossierRequete:
+      type: object
+      properties:
+        pieceIdentiteRepresentantRef: { type: string, nullable: true, maxLength: 255 }
+        piecesReferences:
+          type: array
+          items: { type: string, maxLength: 255 }
+        soumettre: { type: boolean, default: true }
+    VerifierInstitutionRequete:
+      type: object
+      required: [decision]
+      properties:
+        decision: { $ref: '#/components/schemas/DecisionVerification' }
+        motif: { type: string, nullable: true, maxLength: 1000 }
+    MotifRequete:
+      type: object
+      required: [motif]
+      properties:
+        motif: { type: string, maxLength: 1000 }
+    ConfirmerRevocationRequete:
+      type: object
+      required: [confirme]
+      properties:
+        confirme: { type: boolean }
+    InstitutionReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        nom: { type: string }
+        pays: { type: string }
+        code: { type: string }
+        type: { $ref: '#/components/schemas/TypeInstitution' }
+        representantLegal: { type: string }
+        emailInstitutionnel: { type: string }
+        etat: { $ref: '#/components/schemas/EtatInstitution' }
+        dossierComplet: { type: boolean }
+        pieceIdentiteRepresentantRef: { type: string, nullable: true }
+        piecesReferences:
+          type: array
+          items: { type: string }
+        kycVerifie: { type: boolean }
+        badgeVerifie: { type: boolean }
+        organisationKernelId: { type: string, nullable: true }
+        motifDecision: { type: string, nullable: true }
+        revocationDemandeePar: { type: string, nullable: true }
+        revocationMotif: { type: string, nullable: true }
+        creeLe: { type: string, format: date-time }
+        soumisLe: { type: string, format: date-time, nullable: true }
+        verifieeLe: { type: string, format: date-time, nullable: true }
+        modifieeLe: { type: string, format: date-time }
+    TransitionInstitutionReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        institutionId: { type: string, format: uuid }
+        etatPrecedent: { $ref: '#/components/schemas/EtatInstitution', nullable: true }
+        nouvelEtat: { $ref: '#/components/schemas/EtatInstitution' }
+        action: { type: string }
+        motif: { type: string, nullable: true }
+        auteurId: { type: string }
+        creeLe: { type: string, format: date-time }
+    PageInstitution:
+      type: object
+      properties:
+        elements:
+          type: array
+          items: { $ref: '#/components/schemas/InstitutionReponse' }
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer, format: int64 }
+        pages: { type: integer }
+  responses:
+    RegleMetier:
+      description: Règle métier violée (TRANSITION_ETAT_INVALIDE, MOTIF_OBLIGATOIRE, SECOND_ADMINISTRATEUR_REQUIS…)
+      content:
+        application/json:
+          schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
