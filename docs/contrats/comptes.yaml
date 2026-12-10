@@ -42,7 +42,8 @@ info:
     `POST /api/auth/me/spaces/{tenantId}/deletion-challenge`), supprime un *espace de travail*
     possédé, pas un compte. Question posée à Yowyob (matrice du Kernel). En attendant : la
     suppression est effectuée sur la plateforme (droits clos, données anonymisées), la demande de
-    suppression côté Kernel est consignée, et les sessions de l'utilisateur sont révoquées.
+    suppression côté Kernel est consignée. Le Kernel ne permet pas de révoquer toutes les sessions
+    d'un utilisateur : son jeton d'accès reste valide jusqu'à son expiration.
 
     **Événements publiés** (à inscrire au catalogue `docs/evenements.md`, M1) :
 
