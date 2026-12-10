@@ -237,14 +237,15 @@ class EvaluationNoteRepositoryAdapter implements EvaluationNoteRepositoryPort {
         return new EvaluationEntity(e.id(), e.institutionId(), e.programmeVersionId(), e.semestreId(),
                 e.ueId(), e.matiereId(), e.reglementId(), e.reglementVersion(), e.titre(), e.type().name(),
                 e.bareme(), e.coefficient(), e.dateEvaluation(), e.evaluationOrigineId(), e.statut().name(),
-                e.createurId(), e.creeLe());
+                e.createurId(), e.creeLe(), e.nombreMaximalTentatives(), e.dateOuverture(), e.dateLimite());
     }
 
     private static Evaluation versDomaine(EvaluationEntity e) {
         return new Evaluation(e.id(), e.institutionId(), e.programmeVersionId(), e.semestreId(),
                 e.ueId(), e.matiereId(), e.reglementId(), e.reglementVersion(), e.titre(),
                 Evaluation.TypeEvaluation.valueOf(e.type()), e.bareme(), e.coefficient(), e.dateEvaluation(),
-                e.evaluationOrigineId(), Evaluation.StatutEvaluation.valueOf(e.statut()), e.createurId(), e.creeLe());
+                e.evaluationOrigineId(), Evaluation.StatutEvaluation.valueOf(e.statut()), e.createurId(), e.creeLe(),
+                e.nombreMaximalTentatives(), e.dateOuverture(), e.dateLimite());
     }
 
     private static NoteEntity versEntite(Note n) {

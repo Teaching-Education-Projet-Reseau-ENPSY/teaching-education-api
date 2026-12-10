@@ -24,7 +24,10 @@ public record Evaluation(
         UUID evaluationOrigineId,
         StatutEvaluation statut,
         String createurId,
-        Instant creeLe) {
+        Instant creeLe,
+        int nombreMaximalTentatives,
+        Instant dateOuverture,
+        Instant dateLimite) {
 
     public static final int TITRE_MAX = 150;
 
@@ -68,13 +71,37 @@ public record Evaluation(
                 reglementId, reglementVersion,
                 titre == null ? null : titre.trim(),
                 type, bareme, coefficient, dateEvaluation, evaluationOrigineId,
-                StatutEvaluation.BROUILLON, createurId, Instant.now());
+                StatutEvaluation.BROUILLON, createurId, Instant.now(),
+                1, null, null);
     }
 
     public Evaluation marquerPubliee() {
         return new Evaluation(id, institutionId, programmeVersionId, semestreId, ueId, matiereId,
                 reglementId, reglementVersion, titre, type, bareme, coefficient, dateEvaluation,
-                evaluationOrigineId, StatutEvaluation.PUBLIEE, createurId, creeLe);
+                evaluationOrigineId, StatutEvaluation.PUBLIEE, createurId, creeLe,
+                this.nombreMaximalTentatives, this.dateOuverture, this.dateLimite);
+    }
+
+    /** Vérifie si une nouvelle tentative est autorisée pour un quiz (RATTRAPAGE non concerné) */
+    public boolean nouvelleTentativeAutorisee(Instant maintenant) {
+        if (this.type == TypeEvaluation.QUIZ) {
+            if (this.nombreMaximalTentatives <= 0) {
+                return true;
+            }
+            // Compter le nombre de notes publiées pour cet étudiant et cette évaluation
+            // Cette logique sera implémentée dans le service
+            return true; // simplified for now
+        }
+        // Pour CONTROLE_CONTINU et EXAMEN, ne jamais remplacer une note publiée
+        return false;
+    }
+
+    /** Vérifie si la soumission est dans la fenêtre d'ouverture */
+    public boolean estDansFenetreDeSoumission(Instant maintenant) {
+        if (this.dateOuverture == null || this.dateLimite == null) {
+            return true; // fenêtre non définie = autorisé
+        }
+        return !maintenant.isBefore(this.dateOuverture) && !maintenant.isAfter(this.dateLimite);
     }
 
     public enum TypeEvaluation {

@@ -56,7 +56,7 @@ public class ReferentielAcademiqueService implements GererReferentielAcademiqueU
     @Override
     @Transactional
     public Mono<StructureSemestre> cloturerSemestre(UUID semestreId) {
-        return contexte.institution(RoleCampus.FORMATEUR, RoleCampus.ADMINISTRATEUR)
+        return contexte.institution(RoleCampus.ADMINISTRATEUR)
                 .flatMap(ctx -> structurePort.trouverSemestreParId(semestreId, ctx.institutionId())
                         .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Semestre introuvable.")))
                         .flatMap(s -> {

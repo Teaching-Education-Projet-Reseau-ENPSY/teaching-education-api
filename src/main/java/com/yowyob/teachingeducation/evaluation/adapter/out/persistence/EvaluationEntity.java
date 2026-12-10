@@ -24,5 +24,8 @@ record EvaluationEntity(
         UUID evaluationOrigineId,
         String statut,
         String createurId,
-        Instant creeLe) {
+        Instant creeLe,
+        int nombreMaximalTentatives,
+        Instant dateOuverture,
+        Instant dateLimite) {
 }
