@@ -76,26 +76,6 @@ public class ReglementReferentielController {
         return reglements.consulter(reglementId).map(ReglementNotesReponse::de);
     }
 
-    @PutMapping("/referentiel/programmes/{programmeVersionId}/semestres/{semestreId}")
-    @Operation(summary = "Synchroniser la structure académique d'un semestre (UE, crédits, matières, coefficients)")
-    public Mono<StructureSemestreReponse> synchroniserSemestre(
-            @PathVariable UUID programmeVersionId,
-            @PathVariable UUID semestreId,
-            @Valid @RequestBody StructureSemestreRequete requete) {
-        List<GererReferentielAcademiqueUseCase.UeCommande> ues = requete.ues().stream()
-                .map(u -> new GererReferentielAcademiqueUseCase.UeCommande(
-                        u.ueId(), u.code(), u.libelle(), u.credits(),
-                        u.matieres().stream()
-                                .map(m -> new GererReferentielAcademiqueUseCase.MatiereCommande(
-                                        m.matiereId(), m.code(), m.libelle(), m.coefficient()))
-                                .toList()))
-                .toList();
-        return referentiel.synchroniserSemestre(new GererReferentielAcademiqueUseCase.SynchroniserSemestreCommande(
-                        programmeVersionId, semestreId, requete.libelle(),
-                        requete.cloture() != null && requete.cloture(), ues))
-                .map(StructureSemestreReponse::de);
-    }
-
     @PostMapping("/referentiel/semestres/{semestreId}/cloturer")
     @Operation(summary = "Clôturer un semestre pour permettre l'émission des bulletins")
     public Mono<StructureSemestreReponse> cloturerSemestre(@PathVariable UUID semestreId) {
