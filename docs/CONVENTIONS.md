@@ -175,6 +175,23 @@ Le `code` est stable, en MAJUSCULES_SOULIGNÉES : le frontend le teste. Les erre
 `@Valid` sont traduites automatiquement (400, `details` par champ). Une erreur inattendue renvoie
 500 sans détail ; la trace est dans les journaux, retrouvable par `correlationId`.
 
+**Doublons.** Vérifier qu'un enregistrement n'existe pas puis l'insérer ne suffit pas : deux requêtes
+simultanées passent la vérification, et la seconde insertion viole la contrainte d'unicité. Le socle
+traduit cette violation en **409** (au lieu de 500), avec le code `DEJA_EXISTANT`. Pour un code
+propre, déclarez la contrainte dans la configuration de votre module :
+
+```java
+@Bean
+ContrainteUnicite codeInstitutionUnique() {
+    return new ContrainteUnicite("uk_institutions_institution_code",   // nom exact dans le changelog
+            "CODE_INSTITUTION_DEJA_UTILISE", "Ce code d'institution est déjà utilisé.");
+}
+```
+
+Gardez la vérification préalable (message clair dans le cas courant) : la contrainte et cette
+déclaration couvrent le cas des requêtes simultanées. Nommez toujours vos contraintes d'unicité
+(`constraintName`) : sans nom, impossible de leur associer un code.
+
 ## 7. Pagination
 
 Toute liste est paginée : paramètres `page` (à partir de 0) et `taille` (défaut 20, max 100) ;
