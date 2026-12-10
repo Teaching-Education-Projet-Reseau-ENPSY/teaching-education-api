@@ -8,7 +8,12 @@ info:
 
     **Périmètre.** Comptes publics uniquement (acteur : apprenant, et par héritage formateur
     indépendant). Un compte campus reçoit 403 `COMPTE_CAMPUS` : ses données relèvent de son
-    institution (export du campus, CU11). L'identité, le mot de passe et l'e-mail restent dans le
+    institution (export du campus, CU11).
+
+    **Reconnaître un compte public.** Un utilisateur est un compte public s'il n'a **aucune
+    appartenance campus** : aucune institution où `GererAutorisationsUseCase` lui donne un rôle
+    (ADMINISTRATEUR, FORMATEUR ou ETUDIANT). Sinon c'est un compte campus (403 `COMPTE_CAMPUS`).
+    Le Kernel garde deux comptes distincts pour une même personne (RF-CPT-01). L'identité, le mot de passe et l'e-mail restent dans le
     Kernel (core AUTH) ; ce module ne stocke que ce que le Kernel ne garde pas : consentements
     datés, demandes d'export, demandes de suppression.
 
@@ -29,8 +34,15 @@ info:
       du versement ;
     - sinon → la suppression est **effectuée** : événement `comptes.compte.supprime` (droits
       clos par M8, commandes et factures conservées sans données personnelles par M7, documents
-      conservés sans données personnelles par M6), suppression du compte Kernel, anonymisation
-      des tables du module. Le jeton de l'utilisateur cesse ensuite d'être valide.
+      conservés sans données personnelles par M6), anonymisation des tables du module.
+
+    **Suppression du compte Kernel : question ouverte.** La spécification OpenAPI du Kernel
+    (vérifiée le 10/12/2026) n'expose **aucun endpoint de suppression d'un compte utilisateur**.
+    Le seul candidat, `DELETE /api/auth/me/spaces/{tenantId}` (précédé de
+    `POST /api/auth/me/spaces/{tenantId}/deletion-challenge`), supprime un *espace de travail*
+    possédé, pas un compte. Question posée à Yowyob (matrice du Kernel). En attendant : la
+    suppression est effectuée sur la plateforme (droits clos, données anonymisées), la demande de
+    suppression côté Kernel est consignée, et les sessions de l'utilisateur sont révoquées.
 
     **Événements publiés** (à inscrire au catalogue `docs/evenements.md`, M1) :
 
@@ -41,9 +53,13 @@ info:
     **Dépendances à fournir par les autres modules** (à valider en atelier des contrats) :
     - M8 : port d'entrée « versement en cours pour ce vendeur ? », et événement de clôture d'un
       versement pour reprendre une suppression différée ;
-    - M6, M7, M8 : port d'entrée « données de l'utilisateur pour l'export » ;
     - M9 : un usage de fichier `EXPORT_DONNEES` sans institution, téléversé par le serveur, et un
       modèle de notification `EXPORT_PRET`.
+
+    **Export, version 1.** L'archive ne contient que **les tables du module comptes** et l'identité
+    lue dans le jeton : identifiant, e-mail, consentements datés, demandes d'export et de
+    suppression. Les achats (M7), droits et progression (M8) et documents (M6) viendront dans une
+    version ultérieure, par un port d'entrée de chacun de ces modules.
 
     **Paramètres à valider** : durée de mise à disposition de l'archive (7 jours, comme CU11) ;
     format de l'archive (ZIP : JSON et CSV).
@@ -185,15 +201,21 @@ paths:
       description: |
         La confirmation de l'étape 3a est portée par le champ `confirmation`, qui doit valoir
         exactement `SUPPRIMER`. Sans confirmation (3b), le frontend n'appelle pas cette route.
-        Une seconde demande alors qu'une suppression est déjà différée renvoie la demande existante.
+        Une seconde demande alors qu'une suppression est déjà différée renvoie la demande existante
+        (202). Le statut HTTP suit l'état : 200 pour EFFECTUEE, 202 pour DIFFEREE.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/SupprimerCompteRequete' }
       responses:
+        '200':
+          description: 'Suppression effectuée (etat EFFECTUEE)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuppressionReponse' }
         '202':
-          description: Suppression effectuée (`EFFECTUEE`) ou différée (`DIFFEREE`)
+          description: 'Suppression différée (etat DIFFEREE, motif VERSEMENT_EN_COURS)'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SuppressionReponse' }
