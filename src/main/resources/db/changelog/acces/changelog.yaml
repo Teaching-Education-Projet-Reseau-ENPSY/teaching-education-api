@@ -1,3 +1,52 @@
 # Module acces (M8).
 # Convention : id « acces-<NNN>-<description> », author « M8 ». Ne jamais modifier un changeSet fusionné.
-databaseChangeLog: []
+databaseChangeLog:
+  - changeSet:
+      id: acces-001-droit
+      author: M8
+      changes:
+        - createTable:
+            tableName: acces_droit
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: utilisateur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: cible_type, type: varchar(10), constraints: { nullable: false } }
+              - column: { name: cible_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: institution_id, type: varchar(64) }
+              - column: { name: origine, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: reference_origine, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: etat, type: varchar(10), constraints: { nullable: false } }
+              - column: { name: debut, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: fin, type: timestamp with time zone }
+              - column: { name: motif_revocation, type: text }
+              - column: { name: cree_le, type: timestamp with time zone, defaultValueComputed: now(), constraints: { nullable: false } }
+        # Un seul droit par (utilisateur, cible, origine, référence) : une confirmation rejouée ne crée
+        # jamais un second droit (RNF-03).
+        - addUniqueConstraint:
+            tableName: acces_droit
+            columnNames: utilisateur_id, cible_type, cible_id, origine, reference_origine
+            constraintName: uk_acces_droit_origine
+        - sql:
+            sql: ALTER TABLE acces_droit ADD CONSTRAINT ck_acces_droit_cible_type CHECK (cible_type IN ('COURS', 'UNITE'))
+        - sql:
+            sql: ALTER TABLE acces_droit ADD CONSTRAINT ck_acces_droit_origine CHECK (origine IN ('ACHAT', 'INSCRIPTION', 'CLASSE', 'CO_FORMATEUR'))
+        - sql:
+            sql: ALTER TABLE acces_droit ADD CONSTRAINT ck_acces_droit_etat CHECK (etat IN ('ACTIF', 'REVOQUE'))
+        - sql:
+            sql: ALTER TABLE acces_droit ADD CONSTRAINT ck_acces_droit_periode CHECK (fin IS NULL OR fin >= debut)
+        - sql:
+            sql: ALTER TABLE acces_droit ADD CONSTRAINT ck_acces_droit_motif CHECK (etat <> 'REVOQUE' OR (motif_revocation IS NOT NULL AND motif_revocation <> ''))
+        # Une inscription ou une classe appartient à une institution ; un achat n'en a jamais.
+        - sql:
+            sql: >-
+              ALTER TABLE acces_droit ADD CONSTRAINT ck_acces_droit_institution CHECK (
+              (origine IN ('INSCRIPTION', 'CLASSE') AND institution_id IS NOT NULL)
+              OR (origine = 'ACHAT' AND institution_id IS NULL)
+              OR origine = 'CO_FORMATEUR')
+        - sql:
+            sql: CREATE INDEX ix_acces_droit_lecture ON acces_droit (utilisateur_id, cible_type, cible_id) WHERE etat = 'ACTIF'
+        - sql:
+            sql: CREATE INDEX ix_acces_droit_reference ON acces_droit (origine, reference_origine) WHERE etat = 'ACTIF'
+      rollback:
+        - dropTable:
+            tableName: acces_droit
