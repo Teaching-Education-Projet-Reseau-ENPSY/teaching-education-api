@@ -1,0 +1,383 @@
+openapi: 3.0.3
+info:
+  title: Module plateforme — fichiers, notifications, administration
+  version: 1.0.0
+  description: |
+    M9. Seul module autorisé à appeler FILE et NOTIFICATION.
+    Upload binaire : BFF Kernel (`POST /api/files`), puis rattachement ici via `kernelFileId`.
+    Liens signés : 15 minutes au plus (RNF-07).
+security:
+  - jeton-kernel: []
+paths:
+  /api/plateforme/fichiers:
+    parameters:
+      - $ref: 'exemple.yaml#/components/parameters/Institution'
+    post:
+      summary: Rattacher un fichier Kernel à l'institution (formateur ou administrateur)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RattacherFichierRequete' }
+      responses:
+        '201':
+          description: Fichier rattache
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FichierReponse' }
+        '400': { $ref: 'exemple.yaml#/components/responses/RequeteInvalide' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+    get:
+      summary: Lister les fichiers de l'institution
+      parameters:
+        - $ref: 'exemple.yaml#/components/parameters/Page'
+        - $ref: 'exemple.yaml#/components/parameters/Taille'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageFichier' }
+  /api/plateforme/fichiers/{fichierId}:
+    parameters:
+      - $ref: 'exemple.yaml#/components/parameters/Institution'
+      - { name: fichierId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: Métadonnées d'un fichier (404 si autre institution)
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FichierReponse' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+  /api/plateforme/fichiers/{fichierId}/lien:
+    parameters:
+      - $ref: 'exemple.yaml#/components/parameters/Institution'
+      - { name: fichierId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: dureeSecondes, in: query, schema: { type: integer, maximum: 900 } }
+    get:
+      summary: Lien signé FILE (15 min au plus)
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LienSigneReponse' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+  /api/plateforme/fichiers-publics:
+    post:
+      summary: Rattacher un fichier catalogue (utilisateur connecté, sans institution)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RattacherFichierRequete' }
+      responses:
+        '201':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FichierReponse' }
+    get:
+      summary: Fichiers publics du propriétaire connecté
+      parameters:
+        - $ref: 'exemple.yaml#/components/parameters/Page'
+        - $ref: 'exemple.yaml#/components/parameters/Taille'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageFichier' }
+  /api/plateforme/notifications:
+    post:
+      summary: Envoyer une notification (administrateur plateforme) — les modules appellent NotifierUseCase
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EnvoyerNotificationRequete' }
+      responses:
+        '201':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationReponse' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+    get:
+      summary: Boîte de l'utilisateur connecté
+      parameters:
+        - $ref: 'exemple.yaml#/components/parameters/Page'
+        - $ref: 'exemple.yaml#/components/parameters/Taille'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageNotification' }
+  /api/plateforme/notifications/{notificationId}/lecture:
+    post:
+      summary: Marquer lue
+      parameters:
+        - { name: notificationId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationReponse' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+  /api/plateforme/notifications/ticket-temps-reel:
+    post:
+      summary: Ticket Kernel pour le canal temps réel
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ticket: { type: string }
+  /api/plateforme/admin/suspensions:
+    post:
+      summary: Suspendre un utilisateur
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SuspendreRequete' }
+      responses:
+        '201':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuspensionReponse' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+        '409':
+          description: Déjà suspendu
+    get:
+      summary: Lister les suspensions
+      parameters:
+        - $ref: 'exemple.yaml#/components/parameters/Page'
+        - $ref: 'exemple.yaml#/components/parameters/Taille'
+        - { name: activesSeulement, in: query, schema: { type: boolean, default: true } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageSuspension' }
+  /api/plateforme/admin/suspensions/{suspensionId}/levee:
+    post:
+      summary: Lever une suspension
+      parameters:
+        - { name: suspensionId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuspensionReponse' }
+  /api/plateforme/admin/parametres:
+    get:
+      summary: Lister les paramètres
+      parameters:
+        - $ref: 'exemple.yaml#/components/parameters/Page'
+        - $ref: 'exemple.yaml#/components/parameters/Taille'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageParametre' }
+  /api/plateforme/admin/parametres/{cle}:
+    put:
+      summary: Enregistrer un paramètre
+      parameters:
+        - { name: cle, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                valeur: { type: string }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ParametreReponse' }
+  /api/plateforme/admin/journal:
+    get:
+      summary: Journal d'administration
+      parameters:
+        - $ref: 'exemple.yaml#/components/parameters/Page'
+        - $ref: 'exemple.yaml#/components/parameters/Taille'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageJournal' }
+  /api/plateforme/tableaux-de-bord/campus:
+    parameters:
+      - $ref: 'exemple.yaml#/components/parameters/Institution'
+    get:
+      summary: Indicateurs de l'institution
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IndicateursCampus' }
+  /api/plateforme/tableaux-de-bord/admin:
+    get:
+      summary: Indicateurs globaux
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IndicateursPlateforme' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+components:
+  securitySchemes:
+    jeton-kernel:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    RattacherFichierRequete:
+      type: object
+      required: [kernelFileId, usage, nom, typeMime, tailleOctets]
+      properties:
+        kernelFileId: { type: string, maxLength: 128 }
+        usage: { type: string, enum: [JUSTIFICATIF, RESSOURCE_CAMPUS, CONTENU, AVATAR] }
+        nom: { type: string, maxLength: 255 }
+        typeMime: { type: string }
+        tailleOctets: { type: integer, format: int64, minimum: 1 }
+    FichierReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        kernelFileId: { type: string }
+        institutionId: { type: string, format: uuid, nullable: true }
+        proprietaireId: { type: string }
+        usage: { type: string }
+        nom: { type: string }
+        typeMime: { type: string }
+        tailleOctets: { type: integer, format: int64 }
+        creeLe: { type: string, format: date-time }
+    PageFichier:
+      type: object
+      properties:
+        elements:
+          type: array
+          items: { $ref: '#/components/schemas/FichierReponse' }
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer, format: int64 }
+        pages: { type: integer }
+    LienSigneReponse:
+      type: object
+      properties:
+        fichierId: { type: string, format: uuid }
+        url: { type: string }
+        expireLe: { type: string, format: date-time }
+    EnvoyerNotificationRequete:
+      type: object
+      required: [destinataireId, modele, titre]
+      properties:
+        destinataireId: { type: string }
+        institutionId: { type: string, format: uuid, nullable: true }
+        modele:
+          type: string
+          enum: [INVITATION_MEMBRE, RESSOURCE_DISPONIBLE, PAIEMENT_CONFIRME, NOTE_PUBLIEE,
+                 INSTITUTION_VERIFIEE, FICHIER_REFUSE, SUPPORT_PLATEFORME, ABONNEMENT_ECHEANCE]
+        titre: { type: string, maxLength: 180 }
+        corps: { type: string, maxLength: 4000 }
+        variables:
+          type: object
+          additionalProperties: { type: string }
+    NotificationReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        destinataireId: { type: string }
+        institutionId: { type: string, format: uuid, nullable: true }
+        modele: { type: string }
+        titre: { type: string }
+        corps: { type: string }
+        lue: { type: boolean }
+        creeLe: { type: string, format: date-time }
+    PageNotification:
+      type: object
+      properties:
+        elements:
+          type: array
+          items: { $ref: '#/components/schemas/NotificationReponse' }
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer, format: int64 }
+        pages: { type: integer }
+    SuspendreRequete:
+      type: object
+      required: [utilisateurId, motif]
+      properties:
+        utilisateurId: { type: string, maxLength: 64 }
+        motif: { type: string, maxLength: 500 }
+    SuspensionReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        utilisateurId: { type: string }
+        motif: { type: string }
+        auteurId: { type: string }
+        debut: { type: string, format: date-time }
+        fin: { type: string, format: date-time, nullable: true }
+        active: { type: boolean }
+    PageSuspension:
+      type: object
+      properties:
+        elements:
+          type: array
+          items: { $ref: '#/components/schemas/SuspensionReponse' }
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer, format: int64 }
+        pages: { type: integer }
+    ParametreReponse:
+      type: object
+      properties:
+        cle: { type: string }
+        valeur: { type: string }
+        modifieLe: { type: string, format: date-time }
+    PageParametre:
+      type: object
+      properties:
+        elements:
+          type: array
+          items: { $ref: '#/components/schemas/ParametreReponse' }
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer, format: int64 }
+        pages: { type: integer }
+    JournalReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        acteurId: { type: string }
+        action: { type: string }
+        cibleId: { type: string }
+        detail: { type: string }
+        creeLe: { type: string, format: date-time }
+    PageJournal:
+      type: object
+      properties:
+        elements:
+          type: array
+          items: { $ref: '#/components/schemas/JournalReponse' }
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer, format: int64 }
+        pages: { type: integer }
+    IndicateursCampus:
+      type: object
+      properties:
+        institutionId: { type: string, format: uuid }
+        fichiers: { type: integer, format: int64 }
+        notifications: { type: integer, format: int64 }
+    IndicateursPlateforme:
+      type: object
+      properties:
+        fichiers: { type: integer, format: int64 }
+        notifications: { type: integer, format: int64 }
+        suspensionsActives: { type: integer, format: int64 }
+        actionsJournal: { type: integer, format: int64 }

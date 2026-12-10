@@ -49,7 +49,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "yowyob.kernel.tenant-id=" + SocleIntegrationTest.TENANT,
-    "teaching.securite.verifier-tenant=true"
+    "teaching.securite.verifier-tenant=true",
+    "spring.task.scheduling.enabled=false"
 })
 class SocleIntegrationTest {
 

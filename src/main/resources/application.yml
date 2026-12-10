@@ -1,5 +1,7 @@
 server:
   port: ${APP_PORT:8080}
+  # En production, l'adresse vue par l'API est celle du proxy (RNF-07).
+  forward-headers-strategy: framework
 
 spring:
   application:
@@ -48,6 +50,16 @@ teaching:
     origines-cors: ${CORS_ORIGINES:}
     # Identifiants Kernel des premiers administrateurs de la plateforme, séparés par des virgules.
     administrateurs-initiaux: ${ADMINISTRATEURS_PLATEFORME:}
+  plateforme:
+    # Valeurs par défaut CU52 — à valider avec le métier (conception).
+    commission-pourcent-defaut: 30
+    seuil-versement-xaf-defaut: 10000
+  evenements:
+    # Livraison des événements entre modules (docs/evenements.md).
+    relais-actif: ${EVENEMENTS_RELAIS_ACTIF:true}
+    intervalle: PT2S
+    lot: 50
+    tentatives-max: 10
 
 springdoc:
   swagger-ui:

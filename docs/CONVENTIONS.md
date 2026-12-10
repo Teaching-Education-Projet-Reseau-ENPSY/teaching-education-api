@@ -19,6 +19,7 @@ com.yowyob.teachingeducation
 │   ├── web/                 erreurs, pagination, corrélation
 │   ├── securite/            jetons, utilisateur courant, ContexteRequete
 │   ├── isolation/           institution courante, @PorteeGlobale
+│   ├── evenement/           événements entre modules (boîte d'envoi / de réception)
 │   └── autorisation/        rôles campus et plateforme, GET /api/moi
 ├── comptes/                 M2  comptes publics
 ├── institutions/            M3  institutions et abonnements
@@ -50,6 +51,9 @@ com.yowyob.teachingeducation
   son **port d'entrée** (`application.port.in`). Exemple : le module institutions appelle
   `GererAutorisationsUseCase`, pas `AutorisationRepositoryAdapter`.
 - Les classes d'adaptateurs (entités, dépôts) sont *package-private* quand c'est possible.
+- Quand un fait d'un module doit déclencher un effet dans un autre (paiement confirmé → droits),
+  on publie un **événement** (`PublicationEvenements`) et l'autre module s'y abonne
+  (`AbonneEvenement`). Mode d'emploi et catalogue : [`docs/evenements.md`](evenements.md).
 
 ## 2. Le module `exemple` : un modèle, pas un module à développer
 
@@ -170,6 +174,23 @@ Levez une exception de `shared.web.Erreurs`, jamais `RuntimeException` :
 Le `code` est stable, en MAJUSCULES_SOULIGNÉES : le frontend le teste. Les erreurs de validation
 `@Valid` sont traduites automatiquement (400, `details` par champ). Une erreur inattendue renvoie
 500 sans détail ; la trace est dans les journaux, retrouvable par `correlationId`.
+
+**Doublons.** Vérifier qu'un enregistrement n'existe pas puis l'insérer ne suffit pas : deux requêtes
+simultanées passent la vérification, et la seconde insertion viole la contrainte d'unicité. Le socle
+traduit cette violation en **409** (au lieu de 500), avec le code `DEJA_EXISTANT`. Pour un code
+propre, déclarez la contrainte dans la configuration de votre module :
+
+```java
+@Bean
+ContrainteUnicite codeInstitutionUnique() {
+    return new ContrainteUnicite("uk_institutions_institution_code",   // nom exact dans le changelog
+            "CODE_INSTITUTION_DEJA_UTILISE", "Ce code d'institution est déjà utilisé.");
+}
+```
+
+Gardez la vérification préalable (message clair dans le cas courant) : la contrainte et cette
+déclaration couvrent le cas des requêtes simultanées. Nommez toujours vos contraintes d'unicité
+(`constraintName`) : sans nom, impossible de leur associer un code.
 
 ## 7. Pagination
 

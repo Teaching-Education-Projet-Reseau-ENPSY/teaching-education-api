@@ -36,6 +36,14 @@ public class AutorisationService implements GererAutorisationsUseCase {
     }
 
     @Override
+    public Flux<String> utilisateursAyant(UUID institutionId, RoleCampus role) {
+        if (institutionId == null || role == null) {
+            return Flux.empty();
+        }
+        return repository.utilisateursAyant(institutionId, role);
+    }
+
+    @Override
     public Flux<Appartenance> appartenancesDe(String utilisateurId) {
         return repository.rolesCampusDe(utilisateurId)
                 .collectMultimap(AutorisationRepositoryPort.RoleDansInstitution::institutionId,
