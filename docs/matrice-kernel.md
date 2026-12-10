@@ -30,6 +30,7 @@ responsable.
 | K04 | Vérification de l'e-mail, mot de passe oublié (RF-CPT-01) | M2 | `/api/auth/email-verification/*`, `/forgot-password`, `/reset-password` | Oui | Parcours | — |
 | K05 | Création des comptes campus à l'import CSV (RF-INS-02) | M3 | `POST /api/auth/register` | **Partiel** : création au nom de l'application, en masse, et envoi de l'invitation à confirmer | Parcours | Invitation par ORGANIZATION (`/api/employees/invite`) ; sinon inscription de l'étudiant par lien d'invitation chez nous |
 | K05b | Fermer les sessions d'un utilisateur suspendu (CU51) | M9 | aucun ; seul `POST /api/auth/logout` (session courante) | **Non** | — | **En place** : `SuspensionFilter` refuse toute requête (403 `COMPTE_SUSPENDU`), les jetons expirent d'eux-mêmes |
+| K05c | Supprimer le compte d'un utilisateur (CU02, RGPD ; contrat `comptes.yaml`) | M2 | aucun : la spécification (vérifiée le 10/12/2026) n'expose pas de suppression de compte. `DELETE /api/auth/me/spaces/{tenantId}` (après `POST …/deletion-challenge`) supprime un *espace* possédé, pas un compte | **Non** | — | Suppression chez nous : droits clos, données anonymisées, événement `comptes.compte.supprime` ; demande consignée pour le Kernel ; le jeton reste valide jusqu'à son expiration, l'API doit donc refuser les jetons d'un compte supprimé (même mécanisme que K05b) |
 
 ### ROLES — rôles
 
@@ -127,6 +128,9 @@ responsable.
 5. **Temps réel (K26)** : cloisonnement d'un canal par organisation, et reprise après coupure.
 6. **Fichiers (K17b, K19, K21)** : téléversement avec reprise, nom exact du paramètre de durée du lien
    signé, lecture partielle (`Range`) des vidéos.
+7. **Suppression d'un compte (K05c)** : comment supprimer, ou au moins désactiver, le compte Kernel
+   d'un utilisateur qui exerce son droit à l'effacement (RGPD) ? Faut-il le demander à l'équipe du
+   Kernel au cas par cas ? Et peut-on révoquer toutes ses sessions ?
 
 ## 3. Remplir la colonne « Testé »
 
