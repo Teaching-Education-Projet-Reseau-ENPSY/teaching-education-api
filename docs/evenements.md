@@ -103,12 +103,24 @@ Toute modification d'une charge publiée se fait en **ajoutant** des champs, jam
 | `vente.paiement.converti_en_avoir` | M7 | M8 (avoir) | `paiement-avoir:<paiementId>` | paiementId, commandeId, acheteurId, montantXaf |
 | `campus.inscription.creee` | M4 | M8 (droit campus) | `inscription-creee:<inscriptionId>` | inscriptionId, institutionId, etudiantId, programmeVersionId |
 | `campus.inscription.retiree` | M4 | M8 (révocation du droit) | `inscription-retiree:<inscriptionId>` | inscriptionId, institutionId, etudiantId |
+| `campus.inscription.suspendue` | M4 | M8 (droit campus gelé), M5 (plus de quiz ni de dépôt) | `inscription-suspendue:<inscriptionId>:<depuis>` | inscriptionId, institutionId, etudiantId, depuis |
+| `campus.inscription.reactivee` | M4 | M8 (droit campus rouvert), M5 | `inscription-reactivee:<inscriptionId>:<depuis>` | inscriptionId, institutionId, etudiantId, depuis |
 | `evaluation.resultats.publies` | M5 | M6 (certificat de réussite) | `resultats-publies:<calculId>` | institutionId, etudiantId, programmeVersionId, semestreId, moyenne, creditsAcquis, valide |
 | `catalogue.cours.publie` | M6 | M7 (offre), M8 | `cours-publie:<coursId>:v<version>` | coursId, version, vendeurId, unites[] |
 | `catalogue.cours.retire` | M6 | M7 (retrait de l'offre) | `cours-retire:<coursId>:v<version>` | coursId, version, motif |
 | `institutions.institution.verifiee` | M3 | M9 (notification) | `institution-verifiee:<institutionId>` | institutionId |
+| `institutions.institution.suspendue` | M3 | M4, M5, M6, M8 (campus fermé, données gardées), M9 (notification) | `institution-suspendue:<institutionId>:<depuis>` | institutionId, motif, depuis |
+| `institutions.institution.retablie` | M3 | M4, M5, M6, M8 (campus rouvert), M9 (notification) | `institution-retablie:<institutionId>:<depuis>` | institutionId, depuis |
+| `institutions.institution.revoquee` | M3 | M4, M5, M6, M8 (fermeture définitive), M9 (notification) | `institution-revoquee:<institutionId>` | institutionId, motif, depuis |
 | `institutions.abonnement.etat_change` | M3 | M4, M5, M6, M8 (lecture seule, blocage) | `abonnement-etat:<abonnementId>:<etat>:<depuis>` | institutionId, etat (ACTIF, LECTURE_SEULE, BLOQUE, ANONYMISE), depuis |
 | `acces.droit.revoque` | M8 | M9 (notification) | `droit-revoque:<droitId>` | droitId, apprenantId, motif |
+
+**États qui vont et viennent** (suspendue / réactivée, suspendue / rétablie). Une suspension peut
+être levée puis reprise : la date `depuis` entre dans la clé pour que chaque changement soit un
+événement distinct. Un abonné peut recevoir ces événements dans le désordre (nouvel essai après un
+échec) : il garde la date du dernier changement appliqué et **ignore un événement plus ancien**
+(`depuis` antérieur ou égal). La révocation d'une institution est définitive : après elle, un
+`retablie` est ignoré.
 
 ## 7. Configuration
 
