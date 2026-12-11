@@ -60,6 +60,15 @@ teaching:
     intervalle: PT2S
     lot: 50
     tentatives-max: 10
+  vente:
+    # Module vente (M7). SIMULE : prestataire simulé (développement, démonstration du jalon) ;
+    # KERNEL : core PAYMENT du Kernel (MTN, Orange Money). Ne jamais laisser SIMULE en production.
+    mode-paiement: ${VENTE_MODE_PAIEMENT:SIMULE}
+    prix-garanti: PT15M          # D3 : prix d'un devis garanti 15 minutes
+    expiration-commande: PT24H   # RNF-03 : commande non payée expirée après 24 heures
+    rapprochement: PT15M         # CU10 5b : interrogation des paiements sans nouvelle
+    delai-avant-inconnu: PT2M
+    taches-actives: ${VENTE_TACHES_ACTIVES:true}
 
 springdoc:
   swagger-ui:

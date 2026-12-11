@@ -1,3 +1,195 @@
 # Module vente (M7).
 # Convention : id « vente-<NNN>-<description> », author « M7 ». Ne jamais modifier un changeSet fusionné.
-databaseChangeLog: []
+#
+# Place de marché publique : aucune table n'appartient à une institution. Chaque lecture d'API
+# filtre sur l'acheteur (acheteur_id) ou sur le vendeur. Montants en francs CFA, numeric(14,0).
+databaseChangeLog:
+  - changeSet:
+      id: vente-001-cours-et-offres
+      author: M7
+      comment: Projection des cours publiés du catalogue (événements de M6) et offres versionnées des vendeurs (CU35).
+      changes:
+        - createTable:
+            tableName: vente_cours
+            columns:
+              - column: { name: cours_id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: vendeur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: version, type: int, constraints: { nullable: false } }
+              - column: { name: publie, type: boolean, constraints: { nullable: false } }
+              # Identifiants des unités de la version publiée, séparés par des virgules.
+              - column: { name: unites, type: text, constraints: { nullable: false } }
+              - column: { name: maj_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - createTable:
+            tableName: vente_offre
+            columns:
+              - column: { name: cours_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: version, type: int, constraints: { nullable: false } }
+              - column: { name: vendeur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: prix_complet, type: numeric(14,0), constraints: { nullable: false } }
+              # Prix de base des unités : « uniteId=prix » séparés par des virgules.
+              - column: { name: unites, type: text, constraints: { nullable: false } }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - addPrimaryKey:
+            tableName: vente_offre
+            columnNames: cours_id, version
+            constraintName: pk_vente_offre
+
+  - changeSet:
+      id: vente-002-devis-et-commandes
+      author: M7
+      comment: Devis à prix garanti (CU28 étape 2), commandes (figure 2.11) et réservations des unités pendant le paiement (CU28 3d).
+      changes:
+        - createTable:
+            tableName: vente_devis
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: acheteur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: lignes, type: jsonb, constraints: { nullable: false } }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: expire_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - createIndex:
+            tableName: vente_devis
+            indexName: ix_vente_devis_acheteur
+            columns:
+              - column: { name: acheteur_id }
+        - createTable:
+            tableName: vente_commande
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: acheteur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: devis_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: etat, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: lignes, type: jsonb, constraints: { nullable: false } }
+              - column: { name: montant_total, type: numeric(14,0), constraints: { nullable: false } }
+              - column: { name: avoir_utilise, type: numeric(14,0), constraints: { nullable: false } }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: expire_le, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: regle_le, type: timestamp with time zone }
+        # Un devis ne donne qu'une commande : valider deux fois le même devis renvoie la même commande.
+        - addUniqueConstraint:
+            tableName: vente_commande
+            columnNames: devis_id
+            constraintName: uk_vente_commande_devis
+        - createIndex:
+            tableName: vente_commande
+            indexName: ix_vente_commande_acheteur
+            columns:
+              - column: { name: acheteur_id }
+              - column: { name: cree_le, descending: true }
+        - createIndex:
+            tableName: vente_commande
+            indexName: ix_vente_commande_etat_expiration
+            columns:
+              - column: { name: etat }
+              - column: { name: expire_le }
+        - createTable:
+            tableName: vente_reservation
+            columns:
+              - column: { name: acheteur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: unite_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: commande_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: reserve_le, type: timestamp with time zone, constraints: { nullable: false } }
+        # Une unité n'est réservée que par une seule commande en cours de l'acheteur (déclarée dans VenteConfiguration).
+        - addPrimaryKey:
+            tableName: vente_reservation
+            columnNames: acheteur_id, unite_id
+            constraintName: uk_vente_reservation_unite
+        - createIndex:
+            tableName: vente_reservation
+            indexName: ix_vente_reservation_commande
+            columns:
+              - column: { name: commande_id }
+
+  - changeSet:
+      id: vente-003-paiements
+      author: M7
+      comment: Paiements Mobile Money (figure 2.12, CU10), une clé d'idempotence par commande.
+      changes:
+        - createTable:
+            tableName: vente_paiement
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: commande_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: acheteur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: operateur, type: varchar(10), constraints: { nullable: false } }
+              # Effacé à la suppression du compte (comptes.compte.supprime).
+              - column: { name: numero, type: varchar(12) }
+              - column: { name: montant, type: numeric(14,0), constraints: { nullable: false } }
+              - column: { name: devise, type: varchar(3), constraints: { nullable: false } }
+              - column: { name: etat, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: cle_idempotence, type: varchar(100), constraints: { nullable: false } }
+              - column: { name: session_id, type: varchar(200) }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: confirme_le, type: timestamp with time zone }
+        - addUniqueConstraint:
+            tableName: vente_paiement
+            columnNames: cle_idempotence
+            constraintName: uk_vente_paiement_cle
+        - createIndex:
+            tableName: vente_paiement
+            indexName: ix_vente_paiement_etat
+            columns:
+              - column: { name: etat }
+              - column: { name: cree_le }
+        - createIndex:
+            tableName: vente_paiement
+            indexName: ix_vente_paiement_acheteur
+            columns:
+              - column: { name: acheteur_id }
+
+  - changeSet:
+      id: vente-004-avoirs
+      author: M7
+      comment: Avoir des apprenants en ajout seul (règle 3.3) ; un seul mouvement par paiement (ou commande) et par motif.
+      changes:
+        - createTable:
+            tableName: vente_avoir_mouvement
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: acheteur_id, type: varchar(64), constraints: { nullable: false } }
+              # Signé : positif pour un crédit, négatif pour un débit.
+              - column: { name: montant, type: numeric(14,0), constraints: { nullable: false } }
+              - column: { name: commande_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: paiement_id, type: uuid }
+              - column: { name: motif, type: varchar(30), constraints: { nullable: false } }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - createIndex:
+            tableName: vente_avoir_mouvement
+            indexName: ix_vente_avoir_acheteur
+            columns:
+              - column: { name: acheteur_id }
+        - sql:
+            sql: >-
+              CREATE UNIQUE INDEX uk_vente_avoir_mouvement
+              ON vente_avoir_mouvement (COALESCE(paiement_id, commande_id), motif)
+
+  - changeSet:
+      id: vente-005-factures
+      author: M7
+      comment: Factures des commandes payées (CU28 étape 5), numérotation continue.
+      changes:
+        - createSequence:
+            sequenceName: vente_facture_numero_seq
+            startValue: 1
+            incrementBy: 1
+        - createTable:
+            tableName: vente_facture
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: numero, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: commande_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: acheteur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: lignes, type: jsonb, constraints: { nullable: false } }
+              - column: { name: montant_total, type: numeric(14,0), constraints: { nullable: false } }
+              - column: { name: avoir_utilise, type: numeric(14,0), constraints: { nullable: false } }
+              - column: { name: montant_paye, type: numeric(14,0), constraints: { nullable: false } }
+              - column: { name: operateur, type: varchar(10), constraints: { nullable: false } }
+              - column: { name: emise_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - addUniqueConstraint:
+            tableName: vente_facture
+            columnNames: numero
+            constraintName: uk_vente_facture_numero
+        - addUniqueConstraint:
+            tableName: vente_facture
+            columnNames: commande_id
+            constraintName: uk_vente_facture_commande

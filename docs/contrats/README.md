@@ -31,6 +31,6 @@ partagée entre le backend et le frontend.
 | campus | `campus.yaml` | M4 | à rédiger |
 | evaluation | `evaluation.yaml` | M5 | à rédiger |
 | catalogue | `catalogue.yaml` | M6 | à rédiger |
-| vente | `vente.yaml` | M7 | à rédiger |
+| vente | `vente.yaml` | M7 | rédigé et implémenté, à valider (M1, M2) |
 | acces | `acces.yaml` | M8 | à rédiger |
 | plateforme | `plateforme.yaml` | M9 | rédigé (façades + admin) |

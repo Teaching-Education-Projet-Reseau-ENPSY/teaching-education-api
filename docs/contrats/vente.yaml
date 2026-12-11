@@ -1,0 +1,530 @@
+openapi: 3.0.3
+info:
+  title: Module vente — offres, tarification dégressive, commandes et paiement
+  version: 1.0.0
+  description: |
+    M7. CU35 « Fixer les prix de l'offre » (RF-VTE-01), CU28 « Acheter des unités », CU29
+    « Proposer le cours complet », CU30 « Passer au cours complet » (RF-VTE-02, RF-VTE-03), CU10
+    « Payer par Mobile Money » (RF-VTE-04, RNF-03). Calculs : « Modèle mathématique de la
+    solution », chapitres 2 et 3.
+
+    **Place de marché publique.** Aucune route ne prend d'en-tête `X-Institution-Id`. Toutes les
+    routes `/api/vente/**` exigent un jeton et agissent pour l'utilisateur connecté (`sub`) ;
+    `/api/public/vente/**` est sans jeton. Une commande, un devis ou un paiement d'un autre
+    utilisateur renvoie 404.
+
+    **Montants.** Francs CFA (XAF), entiers. Les calculs sont exacts (aucune virgule flottante) ;
+    l'arrondi porte sur la valeur d'un ensemble d'unités, jamais sur un achat isolé.
+
+    **Parcours d'achat.**
+    1. `POST /api/vente/devis` : le frontend envoie le panier (un article par cours : des unités,
+       ou `coursComplet: true`). La réponse donne le prix dégressif de chaque ligne, garanti
+       jusqu'à `prixGarantiJusqua` (15 minutes), et `proposerCoursComplet` quand le prix atteint
+       90 % du complément (CU29) : le frontend propose alors de remplacer l'article par
+       `coursComplet: true` et redemande un devis.
+    2. `POST /api/vente/commandes` avec le `devisId` : contrôle du prix garanti (409
+       `PRIX_GARANTI_EXPIRE`) et des droits (409 `DROITS_MODIFIES` si un autre achat a eu lieu
+       depuis le devis), réservation des unités (409 `UNITE_DEJA_RESERVEE`), déduction de l'avoir.
+       Une sous-commande par vendeur. Si l'avoir couvre tout, la commande est **payée d'emblée**
+       (`etat: PAYEE`). Rejouer la validation du même devis renvoie la même commande (200).
+    3. `POST /api/vente/commandes/{id}/paiements` (MTN ou ORANGE, numéro) : demande de débit sur le
+       téléphone de l'apprenant. Rejouer renvoie le paiement en cours (200), sans second débit.
+    4. Au retour de l'apprenant : `POST /api/vente/paiements/{id}/verification`. Sans nouvelle, le
+       paiement passe `INCONNU` et le serveur interroge le prestataire toutes les 15 minutes.
+    5. Paiement confirmé : commande `PAYEE`, facture émise, événement `vente.paiement.confirme`
+       (M8 crée les droits). Sans confirmation sous 24 heures, la commande expire.
+
+    **Paiement définitif (règle 3.1).** Aucun remboursement. Un débit confirmé que la commande ne
+    peut plus honorer (expirée et unités acquises entre-temps, cours retiré, débit en double) est
+    porté à l'**avoir** de l'apprenant (`etat: COMPENSEE`), déduit de ses commandes suivantes,
+    jamais versé en argent (règle 3.3).
+
+    **Prestataire simulé** (`teaching.vente.mode-paiement=SIMULE`, développement et jalon) : le
+    numéro choisit le scénario. `600000000` refus ; `600000001` aucune nouvelle (paiement inconnu) ;
+    `600000002` débit incohérent (anomalie, aucun droit) ; tout autre numéro valide : confirmé.
+
+    **Événements publiés** (docs/evenements.md) :
+
+    | Type | Abonnés | Clé d'idempotence | Charge |
+    |---|---|---|---|
+    | `vente.paiement.confirme` | M8 (droits, registre), M9 (notification, facture) | `paiement-confirme:<paiementId>` | paiementId, commandeId, acheteurId, montantXaf, avoirUtiliseXaf, montantTotalXaf, operateur, confirmeLe, sousCommandes[vendeurId, montantXaf, unites[], lignes[coursId, uniteIds[], coursComplet, montantXaf]] |
+    | `vente.paiement.converti_en_avoir` | M8 (écriture AVOIR) | `paiement-avoir:<paiementId>` | paiementId, commandeId, acheteurId, montantXaf, convertiLe |
+
+    **Événements reçus** : `catalogue.cours.publie` (coursId, version, vendeurId, unites[]) et
+    `catalogue.cours.retire` (coursId, version) de M6 ; `comptes.compte.supprime` de M2 (numéros
+    Mobile Money effacés, commandes et factures conservées).
+
+    **Paramètres à valider** (modèle mathématique, § 8.1) : seuil de proposition 90 %, garantie
+    15 minutes, expiration 24 heures, usage de l'avoir sur tout cours.
+security:
+  - jeton-kernel: []
+paths:
+  /api/public/vente/cours/{coursId}/offre:
+    parameters:
+      - $ref: '#/components/parameters/CoursId'
+    get:
+      summary: Offre en vigueur d'un cours (fiche publique)
+      security: []
+      responses:
+        '200':
+          description: Prix du cours ; `enVente` est faux si une unité publiée n'a pas encore de prix
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OffreReponse' }
+        '404': { $ref: '#/components/responses/CoursIntrouvable' }
+
+  /api/vente/cours/{coursId}/offre:
+    parameters:
+      - $ref: '#/components/parameters/CoursId'
+    put:
+      summary: Fixer les prix de son cours (CU35) — vendeur du cours uniquement
+      description: |
+        Chaque appel crée une nouvelle version de l'offre ; les commandes passées gardent leur prix.
+        Contraintes (définition 2.1) : somme des unités S > 0, S/2 ≤ prix complet ≤ S, aucune unité
+        plus chère que le cours complet, un prix pour chaque unité publiée et seulement elles.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FixerOffreRequete' }
+      responses:
+        '200':
+          description: Nouvelle version de l'offre
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OffreReponse' }
+        '400': { $ref: 'exemple.yaml#/components/responses/RequeteInvalide' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403':
+          description: Vous n'êtes pas le vendeur de ce cours (ACCES_REFUSE)
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+        '404': { $ref: '#/components/responses/CoursIntrouvable' }
+        '409':
+          description: OFFRE_MODIFIEE_EN_PARALLELE
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+        '422':
+          description: |
+            Offre refusée : PRIX_COMPLET_TROP_BAS, PRIX_COMPLET_TROP_HAUT,
+            UNITE_PLUS_CHERE_QUE_LE_COURS, OFFRE_GRATUITE, UNITE_EN_DOUBLE, UNITES_DU_COURS
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+
+  /api/vente/devis:
+    post:
+      summary: Prix dégressif d'un panier, garanti 15 minutes (CU28 étape 2, CU29)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DevisRequete' }
+      responses:
+        '201':
+          description: Devis
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DevisReponse' }
+        '400':
+          description: PANIER_INVALIDE (vide, cours en double, aucune unité), REQUETE_INVALIDE
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '404': { $ref: '#/components/responses/CoursIntrouvable' }
+        '422':
+          description: |
+            ARTICLE_DEJA_POSSEDE (CU28 1a), COURS_NON_DISPONIBLE (retiré), OFFRE_INDISPONIBLE (prix
+            non fixés), UNITE_INCONNUE, PROPRE_COURS
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+
+  /api/vente/devis/{devisId}:
+    parameters:
+      - { name: devisId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: Consulter un de mes devis
+      responses:
+        '200':
+          description: Devis
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DevisReponse' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+
+  /api/vente/commandes:
+    post:
+      summary: Valider un devis (CU28 étape 3)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [devisId]
+              properties:
+                devisId: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Commande créée (EN_ATTENTE, ou PAYEE si l'avoir couvre tout)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandeReponse' }
+        '200':
+          description: Ce devis a déjà sa commande ; elle est renvoyée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandeReponse' }
+        '400': { $ref: 'exemple.yaml#/components/responses/RequeteInvalide' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+        '409':
+          description: PRIX_GARANTI_EXPIRE (3b), DROITS_MODIFIES (3c), UNITE_DEJA_RESERVEE (3d)
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+        '422':
+          description: COURS_NON_DISPONIBLE
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+    get:
+      summary: Mes commandes, les plus récentes d'abord
+      parameters:
+        - $ref: 'exemple.yaml#/components/parameters/Page'
+        - $ref: 'exemple.yaml#/components/parameters/Taille'
+      responses:
+        '200':
+          description: Page de commandes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageCommande' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+
+  /api/vente/commandes/{commandeId}:
+    parameters:
+      - $ref: '#/components/parameters/CommandeId'
+    get:
+      summary: Consulter une de mes commandes
+      responses:
+        '200':
+          description: Commande
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandeReponse' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+
+  /api/vente/commandes/{commandeId}/paiements:
+    parameters:
+      - $ref: '#/components/parameters/CommandeId'
+    post:
+      summary: Payer la commande par Mobile Money (CU10 étapes 1 à 3)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PayerRequete' }
+      responses:
+        '201':
+          description: Paiement initié ; l'apprenant valide sur son téléphone
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaiementReponse' }
+        '200':
+          description: Un paiement de cette commande est déjà en cours ; il est renvoyé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaiementReponse' }
+        '400':
+          description: PAIEMENT_INVALIDE (numéro, opérateur), REQUETE_INVALIDE
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+        '409':
+          description: COMMANDE_NON_PAYABLE (expirée, échouée, déjà réglée)
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+        '502':
+          description: Le prestataire de paiement (Kernel) est injoignable ; rejouer la demande
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+
+  /api/vente/paiements/{paiementId}:
+    parameters:
+      - $ref: '#/components/parameters/PaiementId'
+    get:
+      summary: État d'un de mes paiements et de sa commande
+      responses:
+        '200':
+          description: Paiement
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaiementReponse' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+
+  /api/vente/paiements/{paiementId}/verification:
+    parameters:
+      - $ref: '#/components/parameters/PaiementId'
+    post:
+      summary: Au retour de l'apprenant, interroger le prestataire et appliquer le résultat (CU10 étape 6)
+      description: |
+        Idempotent : une confirmation déjà appliquée n'a pas de second effet. Si le prestataire ne
+        répond pas, l'état connu est renvoyé ; le rapprochement réessaiera.
+      responses:
+        '200':
+          description: État après vérification
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaiementReponse' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+
+  /api/vente/commandes/{commandeId}/facture:
+    parameters:
+      - $ref: '#/components/parameters/CommandeId'
+    get:
+      summary: Facture d'une de mes commandes payées
+      responses:
+        '200':
+          description: Facture
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FactureReponse' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+        '422':
+          description: FACTURE_INDISPONIBLE (commande non payée)
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+
+  /api/vente/cours/{coursId}/ma-situation:
+    parameters:
+      - $ref: '#/components/parameters/CoursId'
+    get:
+      summary: Ce que je détiens d'un cours et le prix du passage au cours complet (CU30)
+      responses:
+        '200':
+          description: Situation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SituationReponse' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+
+  /api/vente/avoir:
+    get:
+      summary: Solde de mon avoir (règle 3.3), déduit automatiquement de ma prochaine commande
+      responses:
+        '200':
+          description: Solde
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  solde: { type: integer, format: int64, example: 0 }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+
+components:
+  securitySchemes:
+    jeton-kernel:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    CoursId:
+      { name: coursId, in: path, required: true, schema: { type: string, format: uuid } }
+    CommandeId:
+      { name: commandeId, in: path, required: true, schema: { type: string, format: uuid } }
+    PaiementId:
+      { name: paiementId, in: path, required: true, schema: { type: string, format: uuid } }
+  responses:
+    CoursIntrouvable:
+      description: Cours inconnu du module vente (non publié au catalogue) — RESSOURCE_INTROUVABLE
+      content:
+        application/json:
+          schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+  schemas:
+    Montant:
+      type: integer
+      format: int64
+      minimum: 0
+      description: Francs CFA (XAF), sans subdivision
+    FixerOffreRequete:
+      type: object
+      required: [prixComplet, unites]
+      properties:
+        prixComplet: { $ref: '#/components/schemas/Montant' }
+        unites:
+          type: array
+          maxItems: 500
+          items:
+            type: object
+            required: [uniteId, prixBase]
+            properties:
+              uniteId: { type: string, format: uuid }
+              prixBase: { $ref: '#/components/schemas/Montant' }
+      example:
+        prixComplet: 11000
+        unites:
+          - { uniteId: 3f1c0c3e-0000-4000-8000-00000000000a, prixBase: 8000 }
+          - { uniteId: 3f1c0c3e-0000-4000-8000-00000000000b, prixBase: 8000 }
+          - { uniteId: 3f1c0c3e-0000-4000-8000-00000000000c, prixBase: 1000 }
+    OffreReponse:
+      type: object
+      properties:
+        coursId: { type: string, format: uuid }
+        vendeurId: { type: string }
+        enVente: { type: boolean }
+        version: { type: integer, nullable: true }
+        prixComplet: { type: integer, format: int64, nullable: true }
+        sommePrixBase: { type: integer, format: int64, nullable: true }
+        unites:
+          type: array
+          items:
+            type: object
+            properties:
+              uniteId: { type: string, format: uuid }
+              prixBase: { $ref: '#/components/schemas/Montant' }
+        majLe: { type: string, format: date-time, nullable: true }
+    DevisRequete:
+      type: object
+      required: [articles]
+      properties:
+        articles:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            required: [coursId]
+            properties:
+              coursId: { type: string, format: uuid }
+              uniteIds:
+                type: array
+                description: Unités choisies (une section = ses unités). Ignoré si coursComplet.
+                items: { type: string, format: uuid }
+              coursComplet: { type: boolean, default: false }
+    LigneDevis:
+      type: object
+      properties:
+        coursId: { type: string, format: uuid }
+        vendeurId: { type: string }
+        versionOffre: { type: integer }
+        uniteIds: { type: array, items: { type: string, format: uuid } }
+        coursComplet: { type: boolean }
+        prix: { $ref: '#/components/schemas/Montant' }
+        sommePrixBase:
+          allOf: [{ $ref: '#/components/schemas/Montant' }]
+          description: Prix sans remise des unités de la ligne
+        economie: { $ref: '#/components/schemas/Montant' }
+        complement:
+          allOf: [{ $ref: '#/components/schemas/Montant' }]
+          description: Prix du passage au cours complet (P − A)
+        proposerCoursComplet:
+          type: boolean
+          description: Le prix de la ligne atteint 90 % du complément (CU29)
+    DevisReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        lignes: { type: array, items: { $ref: '#/components/schemas/LigneDevis' } }
+        total: { $ref: '#/components/schemas/Montant' }
+        devise: { type: string, example: XAF }
+        creeLe: { type: string, format: date-time }
+        prixGarantiJusqua: { type: string, format: date-time }
+    LigneCommande:
+      type: object
+      properties:
+        coursId: { type: string, format: uuid }
+        vendeurId: { type: string }
+        uniteIds: { type: array, items: { type: string, format: uuid } }
+        coursComplet: { type: boolean }
+        montant: { $ref: '#/components/schemas/Montant' }
+    CommandeReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        devisId: { type: string, format: uuid }
+        etat: { type: string, enum: [EN_ATTENTE, PAYEE, ECHOUEE, EXPIREE, COMPENSEE] }
+        montantTotal: { $ref: '#/components/schemas/Montant' }
+        avoirUtilise: { $ref: '#/components/schemas/Montant' }
+        montantAPayer: { $ref: '#/components/schemas/Montant' }
+        devise: { type: string, example: XAF }
+        sousCommandes:
+          type: array
+          items:
+            type: object
+            properties:
+              vendeurId: { type: string }
+              montant: { $ref: '#/components/schemas/Montant' }
+              lignes: { type: array, items: { $ref: '#/components/schemas/LigneCommande' } }
+        creeLe: { type: string, format: date-time }
+        expireLe: { type: string, format: date-time }
+        regleLe: { type: string, format: date-time, nullable: true }
+    PageCommande:
+      type: object
+      properties:
+        elements: { type: array, items: { $ref: '#/components/schemas/CommandeReponse' } }
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer, format: int64 }
+        pages: { type: integer }
+    PayerRequete:
+      type: object
+      required: [operateur, numero]
+      properties:
+        operateur: { type: string, enum: [MTN, ORANGE] }
+        numero: { type: string, example: '677123456', description: 9 chiffres commençant par 6 (237 accepté) }
+    PaiementReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        commandeId: { type: string, format: uuid }
+        etat: { type: string, enum: [INITIE, INCONNU, CONFIRME, ECHOUE] }
+        operateur: { type: string, enum: [MTN, ORANGE, AVOIR] }
+        numeroMasque: { type: string, example: '6•••••456', nullable: true }
+        montant: { $ref: '#/components/schemas/Montant' }
+        devise: { type: string, example: XAF }
+        creeLe: { type: string, format: date-time }
+        confirmeLe: { type: string, format: date-time, nullable: true }
+        etatCommande:
+          type: string
+          nullable: true
+          enum: [EN_ATTENTE, PAYEE, ECHOUEE, EXPIREE, COMPENSEE]
+    FactureReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        numero: { type: string, example: FV-2027-000042 }
+        commandeId: { type: string, format: uuid }
+        lignes: { type: array, items: { $ref: '#/components/schemas/LigneCommande' } }
+        montantTotal: { $ref: '#/components/schemas/Montant' }
+        avoirUtilise: { $ref: '#/components/schemas/Montant' }
+        montantPaye: { $ref: '#/components/schemas/Montant' }
+        devise: { type: string, example: XAF }
+        operateur: { type: string, enum: [MTN, ORANGE, AVOIR] }
+        emiseLe: { type: string, format: date-time }
+    SituationReponse:
+      type: object
+      properties:
+        coursId: { type: string, format: uuid }
+        unitesDetenues: { type: array, items: { type: string, format: uuid } }
+        dejaPaye: { $ref: '#/components/schemas/Montant' }
+        complement:
+          type: integer
+          format: int64
+          nullable: true
+          description: Prix du passage au cours complet ; nul si le cours n'a pas d'offre complète
+        coursCompletDetenu: { type: boolean }
