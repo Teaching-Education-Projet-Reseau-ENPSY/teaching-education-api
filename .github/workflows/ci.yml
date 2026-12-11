@@ -4,12 +4,22 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Lancée par pr-automatique.yml à l'ouverture d'une PR.
+  workflow_dispatch:
 
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && '0' || '1' }}
+      - name: Fusion d'essai avec main (comme pour une PR)
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          git config user.name ci
+          git config user.email ci@localhost
+          git merge --no-edit origin/main
       - name: Enforce shared production infrastructure
         run: bash scripts/check-production-compose.sh . docker-compose.prod.yml app teaching-education-api
       - uses: actions/setup-java@v4
