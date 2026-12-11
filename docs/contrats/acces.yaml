@@ -1,0 +1,43 @@
+openapi: 3.0.3
+info:
+  title: Module acces — droits d'accès (M8)
+  version: 1.0.0
+security:
+  - jeton-kernel: []
+paths:
+  /api/acces/unites/{uniteId}/autorisation:
+    get:
+      summary: L'utilisateur connecté peut-il lire cette unité ?
+      parameters:
+        - { name: uniteId, in: path, required: true, schema: { type: string } }
+        - name: X-Institution-Id
+          in: header
+          required: false
+          description: Obligatoire si l'unité appartient à un campus
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Décision (un refus est une réponse 200)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Autorisation' }
+        '400': { $ref: './exemple.yaml#/components/responses/RequeteInvalide' }
+        '401': { $ref: './exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: './exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+components:
+  securitySchemes:
+    jeton-kernel:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Autorisation:
+      type: object
+      required: [autorisee]
+      properties:
+        autorisee: { type: boolean }
+        motifRefus:
+          type: string
+          nullable: true
+          enum: [COMPTE_NON_ACTIF, AUCUN_DROIT_ACTIF, ISOLATION_INSTITUTION, CAMPUS_NON_LISIBLE]

@@ -1,3 +1,23 @@
 # Module comptes (M2).
 # Convention : id « comptes-<NNN>-<description> », author « M2 ». Ne jamais modifier un changeSet fusionné.
-databaseChangeLog: []
+databaseChangeLog:
+  - changeSet:
+      id: comptes-001-consentement
+      author: M2
+      comment: Consentements datés des comptes publics (CU01 étape 5, CU02), en ajout seul.
+      changes:
+        - createTable:
+            tableName: comptes_consentement
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              # Compte public : aucune institution. Identifiant Kernel (sub du jeton).
+              - column: { name: utilisateur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: document, type: varchar(40), constraints: { nullable: false } }
+              - column: { name: version, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: accepte_le, type: timestamp with time zone, constraints: { nullable: false } }
+        # Un seul consentement par utilisateur, document et version (déclarée dans ComptesConfiguration).
+        # Son index sert aussi les lectures, qui filtrent toutes sur utilisateur_id.
+        - addUniqueConstraint:
+            tableName: comptes_consentement
+            columnNames: utilisateur_id, document, version
+            constraintName: uk_comptes_consentement_version
