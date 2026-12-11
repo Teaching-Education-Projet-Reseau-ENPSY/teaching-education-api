@@ -15,6 +15,7 @@ import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
 import com.yowyob.teachingeducation.shared.web.Erreurs;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import com.yowyob.teachingeducation.shared.web.PageReponse;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
@@ -46,40 +47,41 @@ public class ClasseVirtuelleService implements GererClassesVirtuellesUseCase {
     public Mono<ClasseVirtuelle> creerClasse(CreerClasseCommande commande) {
         return contexte.institution(RoleCampus.ADMINISTRATEUR)
                 .flatMap(ctx -> verifierReferencesClasse(ctx.institutionId(), commande.programmeId(), commande.matiereId())
-                        .thenReturn(ClasseVirtuelle.nouvelle(
+                        .map(programmeResolu -> ClasseVirtuelle.nouvelle(
                                 ctx.institutionId(),
                                 commande.nom(),
                                 commande.anneeAcademique(),
-                                commande.programmeId(),
+                                programmeResolu.orElse(null),
                                 commande.matiereId())))
                 .flatMap(classes::enregistrer);
     }
 
-    private Mono<Void> verifierReferencesClasse(UUID institutionId, UUID programmeId, UUID matiereId) {
-        Mono<Void> verifProgramme = programmeId == null
-                ? Mono.empty()
-                : verifierProgrammePublie(institutionId, programmeId);
+    private Mono<Optional<UUID>> verifierReferencesClasse(UUID institutionId, UUID programmeId, UUID matiereId) {
+        Mono<Optional<UUID>> verifProgramme = programmeId == null
+                ? Mono.just(Optional.empty())
+                : verifierProgrammePublie(institutionId, programmeId).thenReturn(Optional.of(programmeId));
 
-        Mono<Void> verifMatiere = matiereId == null
-                ? Mono.empty()
-                : programmes.trouverMatiere(matiereId, institutionId)
+        if (matiereId == null) {
+            return verifProgramme;
+        }
+
+        return verifProgramme.then(programmes.trouverMatiere(matiereId, institutionId)
+                .switchIfEmpty(Mono.error(() -> new Erreurs.RegleMetier(
+                        "MATIERE_INTROUVABLE",
+                        "La matière rattachée n'existe pas dans cette institution.")))
+                .flatMap(mat -> programmes.trouverUe(mat.ueId(), institutionId)
                         .switchIfEmpty(Mono.error(() -> new Erreurs.RegleMetier(
-                                "MATIERE_INTROUVABLE",
-                                "La matière rattachée n'existe pas dans cette institution.")))
-                        .flatMap(mat -> programmes.trouverUe(mat.ueId(), institutionId)
-                                .switchIfEmpty(Mono.error(() -> new Erreurs.RegleMetier(
-                                        "UE_INTROUVABLE",
-                                        "L'unité d'enseignement de la matière est introuvable.")))
-                                .flatMap(ue -> {
-                                    if (programmeId != null && !programmeId.equals(ue.programmeId())) {
-                                        return Mono.error(new Erreurs.RegleMetier(
-                                                "MATIERE_HORS_PROGRAMME",
-                                                "La matière sélectionnée n'appartient pas au programme indiqué."));
-                                    }
-                                    return verifierProgrammePublie(institutionId, ue.programmeId());
-                                }));
-
-        return verifProgramme.then(verifMatiere);
+                                "UE_INTROUVABLE",
+                                "L'unité d'enseignement de la matière est introuvable.")))
+                        .flatMap(ue -> {
+                            if (programmeId != null && !programmeId.equals(ue.programmeId())) {
+                                return Mono.error(new Erreurs.RegleMetier(
+                                        "MATIERE_HORS_PROGRAMME",
+                                        "La matière sélectionnée n'appartient pas au programme indiqué."));
+                            }
+                            return verifierProgrammePublie(institutionId, ue.programmeId())
+                                    .thenReturn(Optional.of(ue.programmeId()));
+                        })));
     }
 
     private Mono<Void> verifierProgrammePublie(UUID institutionId, UUID programmeId) {

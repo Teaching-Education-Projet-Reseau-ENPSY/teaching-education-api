@@ -9,11 +9,16 @@ import com.yowyob.teachingeducation.campus.domain.EtatProgramme;
 import com.yowyob.teachingeducation.campus.domain.Inscription;
 import com.yowyob.teachingeducation.shared.autorisation.application.port.in.GererAutorisationsUseCase;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
+import com.yowyob.teachingeducation.shared.evenement.EvenementAPublier;
+import com.yowyob.teachingeducation.shared.evenement.PublicationEvenements;
 import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
 import com.yowyob.teachingeducation.shared.web.Erreurs;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import com.yowyob.teachingeducation.shared.web.PageReponse;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Mono;
@@ -26,21 +31,39 @@ public class InscriptionService implements GererInscriptionsUseCase {
     private final ProgrammeRepositoryPort programmes;
     private final ClasseVirtuelleRepositoryPort classes;
     private final GererAutorisationsUseCase autorisations;
+    private final PublicationEvenements evenements;
     private final TransactionalOperator transactions;
+    private final Clock horloge;
 
+    @Autowired
     public InscriptionService(
             ContexteRequete contexte,
             InscriptionRepositoryPort inscriptions,
             ProgrammeRepositoryPort programmes,
             ClasseVirtuelleRepositoryPort classes,
             GererAutorisationsUseCase autorisations,
+            PublicationEvenements evenements,
             TransactionalOperator transactions) {
+        this(contexte, inscriptions, programmes, classes, autorisations, evenements, transactions, Clock.systemUTC());
+    }
+
+    InscriptionService(
+            ContexteRequete contexte,
+            InscriptionRepositoryPort inscriptions,
+            ProgrammeRepositoryPort programmes,
+            ClasseVirtuelleRepositoryPort classes,
+            GererAutorisationsUseCase autorisations,
+            PublicationEvenements evenements,
+            TransactionalOperator transactions,
+            Clock horloge) {
         this.contexte = contexte;
         this.inscriptions = inscriptions;
         this.programmes = programmes;
         this.classes = classes;
         this.autorisations = autorisations;
+        this.evenements = evenements;
         this.transactions = transactions;
+        this.horloge = horloge;
     }
 
     @Override
@@ -57,9 +80,26 @@ public class InscriptionService implements GererInscriptionsUseCase {
                             }
                             return verifierEtudiantInstitution(ctx.institutionId(), etudiantIdNormalise)
                                     .then(inscriptions.existeInscription(ctx.institutionId(), etudiantIdNormalise, p.id()))
-                                    .flatMap(existe -> existe
-                                            ? Mono.error(new Erreurs.Conflit("INSCRIPTION_EXISTANTE", "Cet étudiant est déjà inscrit à ce programme."))
-                                            : inscriptions.enregistrer(Inscription.nouvelle(ctx.institutionId(), etudiantIdNormalise, p.id())));
+                                    .flatMap(existe -> {
+                                        if (existe) {
+                                            return Mono.error(new Erreurs.Conflit(
+                                                    "INSCRIPTION_EXISTANTE",
+                                                    "Cet étudiant est déjà inscrit à ce programme."));
+                                        }
+                                        Inscription nouvelle = Inscription.nouvelle(ctx.institutionId(), etudiantIdNormalise, p.id());
+                                        return transactions.transactional(
+                                                inscriptions.enregistrer(nouvelle)
+                                                        .flatMap(saved -> evenements.publier(EvenementAPublier.de(
+                                                                        "campus.inscription.creee",
+                                                                        "inscription-creee:" + saved.id(),
+                                                                        ctx.institutionId(),
+                                                                        new InscriptionCreeeCharge(
+                                                                                saved.id(),
+                                                                                saved.institutionId(),
+                                                                                saved.etudiantId(),
+                                                                                saved.programmeId())))
+                                                                .thenReturn(saved)));
+                                    });
                         }));
     }
 
@@ -101,15 +141,50 @@ public class InscriptionService implements GererInscriptionsUseCase {
                         .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Inscription introuvable.")))
                         .flatMap(ins -> {
                             Inscription miseAJour = ins.changerEtat(nouvelEtat);
+                            if (miseAJour.etat() == ins.etat()) {
+                                return Mono.just(ins);
+                            }
+                            Instant depuis = Instant.now(horloge);
+                            EvenementAPublier evenement = construireEvenementChangementEtat(ctx.institutionId(), miseAJour, depuis);
                             Mono<Inscription> action = inscriptions.mettreAJour(miseAJour);
                             if (nouvelEtat == EtatInscription.ANNULEE) {
-                                // Seule l'annulation retire définitivement l'étudiant des classes du programme
-                                return transactions.transactional(
-                                        action.flatMap(saved -> classes
-                                                .retirerMembreDesClassesDuProgramme(ctx.institutionId(), saved.programmeId(), saved.etudiantId())
-                                                .thenReturn(saved)));
+                                action = action.flatMap(saved -> classes
+                                        .retirerMembreDesClassesDuProgramme(ctx.institutionId(), saved.programmeId(), saved.etudiantId())
+                                        .thenReturn(saved));
                             }
-                            return action;
+                            if (evenement != null) {
+                                action = action.flatMap(saved -> evenements.publier(evenement).thenReturn(saved));
+                            }
+                            return transactions.transactional(action);
                         }));
+    }
+
+    private static EvenementAPublier construireEvenementChangementEtat(UUID institutionId, Inscription ins, Instant depuis) {
+        return switch (ins.etat()) {
+            case SUSPENDUE -> EvenementAPublier.de(
+                    "campus.inscription.suspendue",
+                    "inscription-suspendue:" + ins.id() + ":" + depuis,
+                    institutionId,
+                    new InscriptionSuspendueOuReactiveeCharge(ins.id(), ins.institutionId(), ins.etudiantId(), depuis));
+            case ACTIVE -> EvenementAPublier.de(
+                    "campus.inscription.reactivee",
+                    "inscription-reactivee:" + ins.id() + ":" + depuis,
+                    institutionId,
+                    new InscriptionSuspendueOuReactiveeCharge(ins.id(), ins.institutionId(), ins.etudiantId(), depuis));
+            case ANNULEE -> EvenementAPublier.de(
+                    "campus.inscription.retiree",
+                    "inscription-retiree:" + ins.id(),
+                    institutionId,
+                    new InscriptionRetireeCharge(ins.id(), ins.institutionId(), ins.etudiantId()));
+        };
+    }
+
+    record InscriptionCreeeCharge(UUID inscriptionId, UUID institutionId, String etudiantId, UUID programmeVersionId) {
+    }
+
+    record InscriptionRetireeCharge(UUID inscriptionId, UUID institutionId, String etudiantId) {
+    }
+
+    record InscriptionSuspendueOuReactiveeCharge(UUID inscriptionId, UUID institutionId, String etudiantId, Instant depuis) {
     }
 }

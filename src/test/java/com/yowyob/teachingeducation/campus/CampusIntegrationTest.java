@@ -33,6 +33,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
+import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -98,6 +99,9 @@ class CampusIntegrationTest {
 
     @Autowired
     GererAutorisationsUseCase autorisations;
+
+    @Autowired
+    DatabaseClient baseDeDonnees;
 
     WebTestClient client;
     UUID institutionA;
@@ -171,13 +175,14 @@ class CampusIntegrationTest {
                 .expectStatus().isCreated()
                 .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
 
-        client.post().uri("/api/campus/ues/{ueId}/matieres", ueA)
+        String matiereA = client.post().uri("/api/campus/ues/{ueId}/matieres", ueA)
                 .headers(h -> h.setBearerAuth(jeton("admin-a")))
                 .header("X-Institution-Id", institutionA.toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(Map.of("formateurId", "formateur-a1", "intitule", "Systèmes Réactifs", "coefficient", 2.0))
                 .exchange()
-                .expectStatus().isCreated();
+                .expectStatus().isCreated()
+                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
 
         // 2. Publication du programme via PATCH /publication
         client.patch().uri("/api/campus/programmes/{id}/publication", progA)
@@ -229,6 +234,8 @@ class CampusIntegrationTest {
                 .exchange()
                 .expectStatus().isCreated()
                 .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+
+        assertThat(typesEvenementsPublies(institutionA)).containsExactly("campus.inscription.creee");
 
         // Doublon d'inscription avec espaces autour de etudiantId -> refusé (409)
         client.post().uri("/api/campus/inscriptions")
@@ -291,17 +298,19 @@ class CampusIntegrationTest {
                 .exchange()
                 .expectStatus().is4xxClientError();
 
-        // Création valide d'une classe virtuelle rattachée à progA publié
-        String classeA = client.post().uri("/api/campus/classes")
+        // Création d'une classe avec matiereId SEUL (sans programmeId explicite) -> déduit et enregistre progA
+        Map<?, ?> classeMatiereSeule = client.post().uri("/api/campus/classes")
                 .headers(h -> h.setBearerAuth(jeton("admin-a")))
                 .header("X-Institution-Id", institutionA.toString())
                 .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(Map.of("nom", "M1 GL - Architecture", "anneeAcademique", "2026-2027", "programmeId", progA))
+                .bodyValue(Map.of("nom", "M1 GL - Systèmes Réactifs", "anneeAcademique", "2026-2027", "matiereId", matiereA))
                 .exchange()
                 .expectStatus().isCreated()
-                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+                .expectBody(Map.class).returnResult().getResponseBody();
+        assertThat(classeMatiereSeule.get("programmeId")).isEqualTo(progA);
+        String classeA = classeMatiereSeule.get("id").toString();
 
-        // Ajout d'un étudiant non inscrit au programme -> refusé (422)
+        // Ajout d'un étudiant non inscrit au programme -> refusé (422) même quand la classe a été créée par matière seule
         client.post().uri("/api/campus/classes/{classeId}/membres", classeA)
                 .headers(h -> h.setBearerAuth(jeton("admin-a")))
                 .header("X-Institution-Id", institutionA.toString())
@@ -394,7 +403,7 @@ class CampusIntegrationTest {
                 .expectBody(Map.class).returnResult().getResponseBody();
         assertThat((List<?>) ressourcesApresPub.get("elements")).hasSize(1);
 
-        // 9. Suspension : ferme l'accès aux classes/ressources ET masque la classe dans GET /api/campus/classes
+        // 9. Suspension : ferme l'accès aux classes/ressources, masque la classe ET publie campus.inscription.suspendue
         client.patch().uri("/api/campus/inscriptions/{id}/etat", inscriptionId)
                 .headers(h -> h.setBearerAuth(jeton("admin-a")))
                 .header("X-Institution-Id", institutionA.toString())
@@ -403,7 +412,16 @@ class CampusIntegrationTest {
                 .exchange()
                 .expectStatus().isOk();
 
+        assertThat(typesEvenementsPublies(institutionA))
+                .containsExactly("campus.inscription.creee", "campus.inscription.suspendue");
+
         client.get().uri("/api/campus/classes/{id}", classeA)
+                .headers(h -> h.setBearerAuth(jeton("etudiant-a1")))
+                .header("X-Institution-Id", institutionA.toString())
+                .exchange()
+                .expectStatus().isForbidden();
+
+        client.get().uri("/api/campus/classes/{classeId}/ressources", classeA)
                 .headers(h -> h.setBearerAuth(jeton("etudiant-a1")))
                 .header("X-Institution-Id", institutionA.toString())
                 .exchange()
@@ -435,7 +453,7 @@ class CampusIntegrationTest {
 
         assertThat(DESTINATAIRES_NOTIFIES).hasSize(1);
 
-        // Réactivation : l'accès revient immédiatement et la classe réapparaît dans GET /api/campus/classes
+        // Réactivation : l'accès revient immédiatement, la classe réapparaît ET publie campus.inscription.reactivee
         client.patch().uri("/api/campus/inscriptions/{id}/etat", inscriptionId)
                 .headers(h -> h.setBearerAuth(jeton("admin-a")))
                 .header("X-Institution-Id", institutionA.toString())
@@ -443,6 +461,9 @@ class CampusIntegrationTest {
                 .bodyValue(Map.of("etat", "ACTIVE"))
                 .exchange()
                 .expectStatus().isOk();
+
+        assertThat(typesEvenementsPublies(institutionA))
+                .containsExactly("campus.inscription.creee", "campus.inscription.suspendue", "campus.inscription.reactivee");
 
         client.get().uri("/api/campus/classes/{id}", classeA)
                 .headers(h -> h.setBearerAuth(jeton("etudiant-a1")))
@@ -458,7 +479,7 @@ class CampusIntegrationTest {
                 .expectBody(Map.class).returnResult().getResponseBody();
         assertThat((List<?>) classesEtudiantReactive.get("elements")).hasSize(1);
 
-        // 10. Désinscription (ANNULEE) ferme définitivement l'accès de etudiant-a1 aux classes du programme
+        // 10. Désinscription (ANNULEE) ferme définitivement l'accès ET publie campus.inscription.retiree
         client.patch().uri("/api/campus/inscriptions/{id}/etat", inscriptionId)
                 .headers(h -> h.setBearerAuth(jeton("admin-a")))
                 .header("X-Institution-Id", institutionA.toString())
@@ -466,6 +487,13 @@ class CampusIntegrationTest {
                 .bodyValue(Map.of("etat", "ANNULEE"))
                 .exchange()
                 .expectStatus().isOk();
+
+        assertThat(typesEvenementsPublies(institutionA))
+                .containsExactly(
+                        "campus.inscription.creee",
+                        "campus.inscription.suspendue",
+                        "campus.inscription.reactivee",
+                        "campus.inscription.retiree");
 
         // Transition depuis ANNULEE interdite
         client.patch().uri("/api/campus/inscriptions/{id}/etat", inscriptionId)
@@ -476,12 +504,27 @@ class CampusIntegrationTest {
                 .exchange()
                 .expectStatus().is4xxClientError();
 
-        // etudiant-a1 n'a plus accès à la classe du programme
+        // etudiant-a1 n'a plus accès à la classe ni aux ressources
         client.get().uri("/api/campus/classes/{id}", classeA)
                 .headers(h -> h.setBearerAuth(jeton("etudiant-a1")))
                 .header("X-Institution-Id", institutionA.toString())
                 .exchange()
                 .expectStatus().isForbidden();
+
+        client.get().uri("/api/campus/classes/{classeId}/ressources", classeA)
+                .headers(h -> h.setBearerAuth(jeton("etudiant-a1")))
+                .header("X-Institution-Id", institutionA.toString())
+                .exchange()
+                .expectStatus().isForbidden();
+    }
+
+    private List<String> typesEvenementsPublies(UUID institutionId) {
+        return baseDeDonnees.sql("SELECT type FROM socle_evenement_sortant WHERE institution_id = :inst ORDER BY cree_le ASC")
+                .bind("inst", institutionId)
+                .map((row, meta) -> row.get("type", String.class))
+                .all()
+                .collectList()
+                .block();
     }
 
     private static String jeton(String utilisateur) {
