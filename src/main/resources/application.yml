@@ -15,6 +15,12 @@ spring:
     user: ${DB_USERNAME:teaching-education-api}
     password: ${DB_PASSWORD:}
     change-log: classpath:db/changelog/db.changelog-master.yaml
+  task:
+    scheduling:
+      pool:
+        # Tâches @Scheduled de tous les modules. Par défaut Spring n'a qu'un fil : une tâche qui attend
+        # le Kernel bloquerait le relais des événements.
+        size: 4
 
 logging:
   pattern:
