@@ -248,6 +248,10 @@ module : le service ne doit pas manipuler de JSON brut.
 
 FILE et NOTIFICATION ne sont appelés que par la façade du module plateforme.
 
+**Tâches planifiées (`@Scheduled`).** Tous les modules partagent 4 fils d'exécution
+(`spring.task.scheduling.pool.size`). Une tâche qui appelle le Kernel traite un lot limité et ne
+reprend pas toujours les mêmes lignes en tête : sinon elle occupe un fil et bloque les suivantes.
+
 ## 11. Journaux et corrélation (RNF-14)
 
 Chaque requête reçoit un `X-Correlation-Id` (repris du client s'il est fourni), renvoyé dans la
