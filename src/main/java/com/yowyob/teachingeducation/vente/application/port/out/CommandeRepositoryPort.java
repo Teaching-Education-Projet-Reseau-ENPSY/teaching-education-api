@@ -39,14 +39,13 @@ public interface CommandeRepositoryPort {
     /** Unités et montant payé de l'acheteur sur ce cours, d'après ses commandes payées. */
     Mono<SituationAcheteur> situation(String acheteurId, UUID coursId);
 
-    /** L'acheteur détient-il, par une autre commande payée, l'une de ces unités ? */
-    Mono<Boolean> detientUneDe(String acheteurId, Set<UUID> unites, UUID saufCommande);
-
     /**
-     * Réserve les unités pour la durée du paiement (CU28, 3d). Échoue en 409
-     * {@code UNITE_DEJA_RESERVEE} si une autre commande en cours de l'acheteur les réserve déjà.
+     * Réserve les cours de la commande pour la durée du paiement (CU28, 3d) : un acheteur n'a qu'une
+     * commande en attente par cours. Sans cette règle, plusieurs commandes créées avant d'en payer
+     * une seule seraient toutes calculées sur les mêmes achats passés, et leur total dépasserait le
+     * prix du cours complet. Échoue en 409 {@code COMMANDE_EN_COURS}.
      */
-    Mono<Void> reserver(String acheteurId, Set<UUID> unites, UUID commandeId);
+    Mono<Void> reserver(String acheteurId, Set<UUID> cours, UUID commandeId);
 
     Mono<Void> liberer(UUID commandeId);
 }

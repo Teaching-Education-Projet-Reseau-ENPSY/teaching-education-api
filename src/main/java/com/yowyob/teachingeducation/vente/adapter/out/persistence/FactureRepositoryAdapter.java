@@ -26,7 +26,10 @@ class FactureRepositoryAdapter implements FactureRepositoryPort {
 
     @Override
     public Mono<Long> prochainNumero() {
-        return base.sql("SELECT nextval('vente_facture_numero_seq') AS n").map(l -> l.get("n", Long.class)).one();
+        // Ligne unique verrouillée jusqu'à la fin de la transaction : annulée, elle rend son numéro.
+        return base.sql("UPDATE vente_facture_compteur SET dernier = dernier + 1 WHERE id = 1 RETURNING dernier")
+                .map(l -> l.get("dernier", Long.class))
+                .one();
     }
 
     @Override

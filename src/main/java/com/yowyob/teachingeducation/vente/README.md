@@ -25,9 +25,23 @@ Calculs : « Modèle mathématique de la solution », chapitres 2 (tarification)
   de M8 pour calculer un prix.
 - **Devis** : prix garanti 15 minutes. Il retient une empreinte des droits de l'apprenant ; si elle
   change avant la commande (achat concurrent), on obtient 409 `DROITS_MODIFIES` (CU28 3c).
-- **Réservation** : table `vente_reservation`, une ligne par (acheteur, unité). Deux commandes en
-  cours ne réservent pas la même unité (409 `UNITE_DEJA_RESERVEE`, CU28 3d). La réservation est
-  libérée au règlement, à l'échec ou à l'expiration.
+- **Une commande en attente par cours** : table `vente_reservation`, clé (acheteur, cours), 409
+  `COMMANDE_EN_COURS`. Le devis ne compte que les achats payés : sans cette règle, plusieurs
+  commandes créées avant d'en payer une seule dépasseraient ensemble le prix du cours complet. La
+  réservation est libérée au règlement, à l'échec ou à l'expiration.
+- **Débit tardif** : une commande n'est honorée que si la situation de l'acheteur sur chacun de ses
+  cours n'a pas changé depuis le devis (empreinte gardée dans chaque ligne). Sinon elle est
+  compensée en avoir. C'est plus strict que « aucune unité déjà détenue », et c'est ce qui garde
+  D = V̄(X) ≤ P. Les confirmations d'un même acheteur sont sérialisées par un verrou PostgreSQL.
+- **Demande de débit** :
+  1. réservation en base, par une mise à jour conditionnelle : un double clic ne déclenche qu'une
+     demande ;
+  2. création de la session chez le prestataire et enregistrement de son identifiant ;
+  3. demande du débit.
+
+  Si la réponse du débit se perd, la session est connue et le rapprochement retrouve le débit.
+- **File de rapprochement** : triée par date de dernière vérification (`verifie_le`). Les débits
+  incohérents passent en `ANOMALIE`, sortent de la file et sont listés pour l'administrateur.
 - **Idempotence (T11)** :
   - un devis donne une seule commande (`uk_vente_commande_devis`) ;
   - une commande a un seul paiement (clé `commande-<id>`, transmise au prestataire) ;
@@ -43,10 +57,19 @@ Calculs : « Modèle mathématique de la solution », chapitres 2 (tarification)
   devient un **avoir** (règle 3.3). L'avoir est déduit automatiquement de la commande suivante,
   sur n'importe quel cours. Si l'avoir couvre tout, la commande est payée d'emblée (opérateur
   `AVOIR`).
-- **Prestataire** :
-  - `teaching.vente.mode-paiement=SIMULE` (par défaut) : pour le développement et le jalon ; le
-    numéro choisit le scénario (voir le contrat) ;
+- **Prestataire** : `VENTE_MODE_PAIEMENT` est OBLIGATOIRE, sans valeur par défaut. Sans lui,
+  l'application refuse de démarrer (sinon tous les cours seraient gratuits en production).
+  - `SIMULE` : pour le développement, les tests (`src/test/resources/application.properties`) et
+    le jalon ; le numéro choisit le scénario (voir le contrat) ;
   - `KERNEL` : core PAYMENT (`PaiementKernel`).
+- **Offre** : mode de vente `COMPLET`, `UNITES` ou `MIXTE`, et unités en aperçu public. L'aperçu
+  est servi par M6 (lecture du contenu), à confirmer avec M6 et M8.
+- **Cours complet** (règle 2.6) : un achat du cours complet rend acquises les unités ajoutées plus
+  tard au cours (elles sont « déjà possédées » au devis ; M8 ouvre les droits).
+- **Factures** : numérotation continue, par un compteur verrouillé dans la transaction. La facture
+  PDF par vendeur envoyée par e-mail (RF-VTE-07, Should) reste à faire avec M9.
+- **Compte supprimé** : dès qu'aucun paiement n'est en cours, l'identifiant est remplacé par un
+  alias anonyme ; sinon l'événement est représenté plus tard par le relais.
 
 ## Intégration avec les autres membres
 
@@ -63,14 +86,15 @@ Calculs : « Modèle mathématique de la solution », chapitres 2 (tarification)
 - **M2 (comptes)** : `comptes.compte.supprime` efface les numéros Mobile Money et les devis ;
   commandes et factures sont conservées.
 
-## Points à confirmer avec le Kernel (matrice K27 à K29)
+## À confirmer avec le Kernel AVANT d'activer le mode KERNEL (matrice K27 à K29)
 
 1. Noms exacts des champs de `POST /api/payments/checkout-sessions`, de
    `POST /guest-checkout/{id}/mobile-money` et de la réponse de `GET /checkout-sessions/{id}`.
    Tout est regroupé dans `PaiementKernel` ; les lectures acceptent plusieurs noms usuels.
-2. Prise en charge de MTN et Orange Money, et existence d'un mode test.
-3. Retrouver une session par sa référence, pour le cas d'une réponse perdue à la création. En
-   attendant, un paiement sans session échoue quand sa commande n'est plus payable.
+2. **Renvoi de notre référence** dans la session : sans elle, chaque débit serait classé en
+   anomalie.
+3. **Respect de la clé d'idempotence** à la création de session.
+4. Prise en charge de MTN et Orange Money, et existence d'un mode test.
 
 ## Registre des opérations — domaines 10 et 11 (brouillon pour le jalon)
 
@@ -80,11 +104,12 @@ Calculs : « Modèle mathématique de la solution », chapitres 2 (tarification)
 | 10-C1 | C | Fixer les prix (vendeur) | déf. 2.1 ; 403, 409 `OFFRE_MODIFIEE_EN_PARALLELE`, 422 | `OffreTest`, `OffreVendeurTest`, `VenteServiceTest` |
 | 10-Q2 | Q | Devis d'un panier | règles 2.5 à 2.7 ; 422 `ARTICLE_DEJA_POSSEDE`, `COURS_NON_DISPONIBLE`, `OFFRE_INDISPONIBLE`, `PROPRE_COURS` | `TarificationTest`, `TarificationProprietesTest` |
 | 10-Q3 | Q | Ma situation sur un cours (complément) | règle 2.6 | `VenteServiceTest.quelQueSoitLOrdre…` |
-| 11-C1 | C | Valider un devis (commande) | 409 `PRIX_GARANTI_EXPIRE`, `DROITS_MODIFIES`, `UNITE_DEJA_RESERVEE` ; rejouée : 200 | `VenteServiceTest`, `VenteIntegrationTest` |
-| 11-C2 | C | Payer une commande | clé d'idempotence ; 409 `COMMANDE_NON_PAYABLE` | `payerDeuxFois…`, `unPrestataireInjoignable…` |
-| 11-C3 | C | Vérifier un paiement (retour) | confirmé une seule fois ; anomalie si incohérent | `cinqConfirmations…`, `unDebitIncoherent…` |
+| 11-C1 | C | Valider un devis (commande) | 409 `PRIX_GARANTI_EXPIRE`, `DROITS_MODIFIES`, `COMMANDE_EN_COURS` ; rejouée : 200 | `uneSeuleCommandeEnAttenteParCours` (service et intégration) |
+| 11-C2 | C | Payer une commande | réservation de la demande, session avant débit ; 409 `COMMANDE_NON_PAYABLE`, `PAIEMENT_DEJA_EN_COURS` | `unDoubleClicNeDeclencheQuUneDemandeDeDebit`, `laSessionEstEnregistreeAvantLeDebit…` |
+| 11-C3 | C | Vérifier un paiement (retour) | confirmé une seule fois, verrou par acheteur ; ANOMALIE si incohérent | `cinqConfirmations…`, `deuxConfirmationsSimultanees…`, `unDebitIncoherent…` |
+| 11-Q2 | Q | Paiements en anomalie (administrateur) | 403 sinon | `unDebitIncoherentPasseEnAnomalie…` |
 | 11-E1 | E | `vente.paiement.confirme` | même transaction que PAYEE | `cinqConfirmationsNeCreentQuUnEvenement…` |
 | 11-E2 | E | `vente.paiement.converti_en_avoir` | règle 3.3 | `unDebitTardif…DevientUnAvoir` |
-| 11-J1 | J | Rapprochement toutes les 15 min | INITIE → INCONNU → CONFIRME/ECHOUE | `sansNouvelleLePaiementDevientInconnu…` |
+| 11-J1 | J | Rapprochement toutes les 15 min | INITIE → INCONNU → CONFIRME/ECHOUE ; file triée par dernière vérification | `sansNouvelleLePaiementDevientInconnu…`, `desPaiementsSansReponseNeBloquentPas…` |
 | 11-J2 | J | Expiration à 24 h | libère unités et avoir | `uneCommandeNonPayeeExpire…` |
 | 11-Q1 | Q | Mes commandes, une commande, une facture | 404 pour un autre acheteur | `lesAchatsDUnAutreSontIntrouvables` |

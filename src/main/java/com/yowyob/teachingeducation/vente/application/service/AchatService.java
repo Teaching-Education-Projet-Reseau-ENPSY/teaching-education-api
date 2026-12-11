@@ -127,7 +127,7 @@ public class AchatService implements AcheterUseCase {
                     Set<UUID> panier = new HashSet<>();
                     if (article.coursComplet()) {
                         panier.addAll(cours.unites());
-                        panier.removeAll(situation.detenues());
+                        panier.removeAll(situation.pour(cours).detenues());
                     } else if (article.uniteIds() != null) {
                         panier.addAll(article.uniteIds());
                     }
@@ -206,10 +206,11 @@ public class AchatService implements AcheterUseCase {
                     Paiement parAvoir = Paiement.parAvoir(commande, maintenant);
                     return paiements.inserer(parAvoir)
                             .then(reglement.regler(commande, parAvoir, maintenant))
-                            .then(commandes.trouver(commande.id()));
+                            // Relue APRÈS le règlement : sans defer, la lecture serait préparée avant.
+                            .then(Mono.defer(() -> commandes.trouver(commande.id())));
                 })
                 : Mono.just(commande);
-        return commandes.reserver(commande.acheteurId(), commande.toutesLesUnites(), commande.id())
+        return commandes.reserver(commande.acheteurId(), commande.cours(), commande.id())
                 .then(avoir)
                 .then(reglee);
     }
@@ -249,14 +250,15 @@ public class AchatService implements AcheterUseCase {
                         catalogue.cours(coursId).map(Optional::of).defaultIfEmpty(Optional.empty()),
                         catalogue.offre(coursId).map(Optional::of).defaultIfEmpty(Optional.empty())))
                 .map(t -> {
-                    SituationAcheteur s = t.getT1();
                     Optional<CoursVendable> cours = t.getT2();
+                    SituationAcheteur s = cours.map(t.getT1()::pour).orElse(t.getT1());
                     Long complement = t.getT3()
                             .filter(o -> cours.map(o::couvre).orElse(false))
                             .map(o -> Tarification.complementCoursComplet(o.offre(), s.detenues(), s.dejaPaye()))
                             .orElse(null);
-                    boolean complet = cours.map(c -> !c.unites().isEmpty() && s.detenues().containsAll(c.unites()))
-                            .orElse(false);
+                    boolean complet = s.coursComplet()
+                            || cours.map(c -> !c.unites().isEmpty() && s.detenues().containsAll(c.unites()))
+                                    .orElse(false);
                     return new MaSituation(s, complement, complet);
                 });
     }

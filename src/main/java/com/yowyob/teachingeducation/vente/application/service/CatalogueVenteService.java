@@ -1,9 +1,8 @@
 package com.yowyob.teachingeducation.vente.application.service;
 
 import com.yowyob.teachingeducation.vente.application.port.in.SuivreCatalogueUseCase;
+import com.yowyob.teachingeducation.vente.application.port.out.AnonymisationRepositoryPort;
 import com.yowyob.teachingeducation.vente.application.port.out.CatalogueVenteRepositoryPort;
-import com.yowyob.teachingeducation.vente.application.port.out.DevisRepositoryPort;
-import com.yowyob.teachingeducation.vente.application.port.out.PaiementRepositoryPort;
 import com.yowyob.teachingeducation.vente.domain.CoursVendable;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -13,14 +12,11 @@ import reactor.core.publisher.Mono;
 public class CatalogueVenteService implements SuivreCatalogueUseCase {
 
     private final CatalogueVenteRepositoryPort catalogue;
-    private final PaiementRepositoryPort paiements;
-    private final DevisRepositoryPort devis;
+    private final AnonymisationRepositoryPort anonymisation;
 
-    public CatalogueVenteService(CatalogueVenteRepositoryPort catalogue, PaiementRepositoryPort paiements,
-            DevisRepositoryPort devis) {
+    public CatalogueVenteService(CatalogueVenteRepositoryPort catalogue, AnonymisationRepositoryPort anonymisation) {
         this.catalogue = catalogue;
-        this.paiements = paiements;
-        this.devis = devis;
+        this.anonymisation = anonymisation;
     }
 
     @Override
@@ -28,14 +24,24 @@ public class CatalogueVenteService implements SuivreCatalogueUseCase {
         return catalogue.enregistrerCours(cours);
     }
 
+    /** Enregistré même si le cours est encore inconnu : une publication plus ancienne arrivée ensuite reste retirée. */
     @Override
     public Mono<Void> coursRetire(UUID coursId, int version) {
         return catalogue.retirerCours(coursId, version);
     }
 
-    /** Commandes et factures sont conservées (obligation comptable) ; les numéros de téléphone sont effacés. */
+    /**
+     * Compte supprimé : commandes, factures et avoirs sont conservés (obligation comptable) sous un
+     * alias anonyme ; numéros, devis et réservations sont effacés. Tant qu'une commande attend son
+     * paiement, un débit peut encore arriver : l'anonymisation échoue alors et le relais des
+     * événements la représente plus tard.
+     */
     @Override
     public Mono<Void> anonymiserAcheteur(String acheteurId) {
-        return paiements.effacerNumeros(acheteurId).then(devis.supprimerDe(acheteurId));
+        return anonymisation.reglementEnCours(acheteurId)
+                .flatMap(enCours -> enCours
+                        ? Mono.error(new IllegalStateException(
+                                "Un paiement de l'acheteur est en cours : anonymisation reportée."))
+                        : anonymisation.anonymiser(acheteurId, "anonyme-" + UUID.randomUUID()));
     }
 }

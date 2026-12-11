@@ -15,7 +15,16 @@ import com.yowyob.teachingeducation.shared.securite.SecuriteConfiguration;
 import com.yowyob.teachingeducation.shared.securite.SecuriteProperties;
 import com.yowyob.teachingeducation.vente.application.port.in.SuivreCatalogueUseCase;
 import com.yowyob.teachingeducation.vente.application.port.in.TraiterPaiementsUseCase;
+import com.yowyob.teachingeducation.vente.application.port.out.PrestatairePaiementPort;
 import com.yowyob.teachingeducation.vente.domain.CoursVendable;
+import com.yowyob.teachingeducation.vente.domain.EtatPrestataire;
+import com.yowyob.teachingeducation.vente.domain.Paiement;
+import com.yowyob.teachingeducation.vente.domain.ResultatPrestataire;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.springframework.web.reactive.function.client.WebClient;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
@@ -54,6 +63,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
     "teaching.evenements.relais-actif=false",
     "teaching.vente.mode-paiement=SIMULE",
     "teaching.vente.taches-actives=false",
+    "teaching.securite.administrateurs-initiaux=" + VenteIntegrationTest.ADMIN,
     "spring.task.scheduling.enabled=false"
 })
 class VenteIntegrationTest {
@@ -62,6 +72,8 @@ class VenteIntegrationTest {
     static final RSAKey CLE = genererCle();
     static final String NUMERO_OK = "677123456";
     static final String NUMERO_REFUS = "600000000";
+    static final String NUMERO_INCOHERENT = "600000002";
+    static final String ADMIN = "admin-vente-test";
 
     @Container
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
@@ -77,8 +89,52 @@ class VenteIntegrationTest {
         registre.add("spring.liquibase.password", POSTGRES::getPassword);
     }
 
+    /**
+     * Prestataire de test, prioritaire sur le simulé : il compte ses appels par paiement, ralentit la
+     * création de session (pour provoquer les courses) et laisse « sans nouvelle » les numéros de
+     * {@link #EN_ATTENTE}.
+     */
+    static final class PrestataireDeTest implements PrestatairePaiementPort {
+        static final Set<String> EN_ATTENTE = ConcurrentHashMap.newKeySet();
+        static final Map<String, AtomicInteger> SESSIONS = new ConcurrentHashMap<>();
+        static final Map<String, AtomicInteger> DEBITS = new ConcurrentHashMap<>();
+
+        @Override
+        public Mono<String> creerSession(Paiement paiement, String libelle) {
+            return Mono.delay(Duration.ofMillis(300))
+                    .map(t -> {
+                        SESSIONS.computeIfAbsent(paiement.cleIdempotence(), k -> new AtomicInteger()).incrementAndGet();
+                        return "test-" + paiement.cleIdempotence();
+                    });
+        }
+
+        @Override
+        public Mono<Void> demanderDebit(Paiement paiement) {
+            return Mono.fromRunnable(() ->
+                    DEBITS.computeIfAbsent(paiement.cleIdempotence(), k -> new AtomicInteger()).incrementAndGet());
+        }
+
+        @Override
+        public Mono<ResultatPrestataire> consulter(Paiement paiement) {
+            String numero = paiement.numero() == null ? "" : paiement.numero();
+            if (EN_ATTENTE.contains(numero)) {
+                return Mono.just(ResultatPrestataire.enCours());
+            }
+            EtatPrestataire etat = NUMERO_REFUS.equals(numero) ? EtatPrestataire.ECHOUE : EtatPrestataire.CONFIRME;
+            long ecart = NUMERO_INCOHERENT.equals(numero) ? 1 : 0;
+            return Mono.just(new ResultatPrestataire(etat, paiement.montant() + ecart, paiement.devise(),
+                    paiement.cleIdempotence()));
+        }
+    }
+
     @TestConfiguration
     static class Doubles {
+        @Bean
+        @Primary
+        PrestatairePaiementPort prestataireDeTest() {
+            return new PrestataireDeTest();
+        }
+
         @Bean
         @Primary
         ReactiveJwtDecoder decodeurDeTest(SecuriteProperties proprietes, KernelClientProperties kernel)
@@ -253,13 +309,15 @@ class VenteIntegrationTest {
     }
 
     @Test
-    void deuxCommandesEnCoursNeReserventPasLaMemeUnite() {
+    void uneSeuleCommandeEnAttenteParCours() {
+        // Point 5 de la revue : sans cette règle, des commandes d'une unité créées avant d'en payer
+        // une seule dépassaient ensemble le prix du cours complet.
         String premier = devis(awa, a);
-        String second = devis(awa, a, b);
+        String second = devis(awa, b);
         commander(awa, premier).expectStatus().isCreated();
 
         commander(awa, second).expectStatus().isEqualTo(HttpStatus.CONFLICT)
-                .expectBody().jsonPath("$.code").isEqualTo("UNITE_DEJA_RESERVEE");
+                .expectBody().jsonPath("$.code").isEqualTo("COMMANDE_EN_COURS");
         // La transaction annulée ne laisse ni commande ni réservation pour le second devis.
         assertThat(compter("SELECT count(*) AS n FROM vente_commande WHERE devis_id = :v", UUID.fromString(second)))
                 .isZero();
@@ -335,6 +393,114 @@ class VenteIntegrationTest {
                         Map.of("uniteId", c, "prixBase", 4_000))))
                 .exchange().expectStatus().isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT)
                 .expectBody().jsonPath("$.code").isEqualTo("PRIX_COMPLET_TROP_HAUT");
+    }
+
+    @Test
+    void unDoubleClicNeDeclencheQuUneDemandeDeDebit() {
+        // Point 7 de la revue : huit demandes simultanées pour la même commande.
+        String commandeId = commande(awa, a);
+        WebClient web = WebClient.create("http://localhost:" + port);
+        String j = jeton(awa);
+
+        List<Integer> statuts = Flux.range(0, 8)
+                .flatMap(i -> web.post().uri("/api/vente/commandes/{id}/paiements", commandeId)
+                        .headers(h -> h.setBearerAuth(j))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .bodyValue(Map.of("operateur", "MTN", "numero", NUMERO_OK))
+                        .exchangeToMono(r -> r.releaseBody().thenReturn(r.statusCode().value())), 8)
+                .collectList().block(Duration.ofSeconds(30));
+
+        assertThat(statuts).hasSize(8).allMatch(s -> s == 200 || s == 201);
+        assertThat(statuts).filteredOn(s -> s == 201).hasSize(1);
+        String cle = "commande-" + commandeId;
+        assertThat(PrestataireDeTest.SESSIONS.get(cle).get()).isEqualTo(1);
+        assertThat(PrestataireDeTest.DEBITS.get(cle).get()).isEqualTo(1);
+    }
+
+    @Test
+    void deuxConfirmationsSimultaneesNePaientPasDeuxFoisLeMemeCours() {
+        // Point 6 de la revue : une commande expirée et une nouvelle, confirmées en même temps.
+        for (int essai = 0; essai < 10; essai++) {
+            String acheteur = "concurrent-" + UUID.randomUUID();
+            String numero = String.format("6770%05d", essai);
+            PrestataireDeTest.EN_ATTENTE.add(numero);
+
+            String ancienne = commande(acheteur, a);
+            String paiementAncien = paiement(acheteur, ancienne, numero);
+            base.sql("UPDATE vente_commande SET expire_le = :t WHERE id = :id")
+                    .bind("t", Instant.now().minusSeconds(60)).bind("id", UUID.fromString(ancienne)).then().block();
+            traitements.expirerCommandes().block();
+            String nouvelle = commande(acheteur, a);
+            String paiementNouveau = paiement(acheteur, nouvelle, numero);
+
+            PrestataireDeTest.EN_ATTENTE.remove(numero);
+            WebClient web = WebClient.create("http://localhost:" + port);
+            String j = jeton(acheteur);
+            Flux.just(paiementAncien, paiementNouveau)
+                    .flatMap(p -> web.post().uri("/api/vente/paiements/{id}/verification", p)
+                            .headers(h -> h.setBearerAuth(j))
+                            .exchangeToMono(r -> r.releaseBody().thenReturn(r.statusCode().value())), 2)
+                    .collectList().block(Duration.ofSeconds(30));
+
+            assertThat(compter("SELECT count(*) AS n FROM vente_commande WHERE acheteur_id = :v AND etat = 'PAYEE'",
+                    acheteur)).as("essai %d : commandes payées", essai).isEqualTo(1);
+            assertThat(compter("SELECT count(*) AS n FROM vente_commande WHERE acheteur_id = :v AND etat = 'COMPENSEE'",
+                    acheteur)).as("essai %d : commandes compensées", essai).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void desPaiementsSansReponseNeBloquentPasLeRapprochementDesAutres() {
+        // Point 9 de la revue : 150 paiements anciens sans réponse, puis un paiement confirmé.
+        String bloque = "677999999";
+        PrestataireDeTest.EN_ATTENTE.add(bloque);
+        for (int i = 0; i < 150; i++) {
+            base.sql("""
+                            INSERT INTO vente_paiement (id, commande_id, acheteur_id, operateur, numero, montant, devise,
+                                etat, cle_idempotence, session_id, debit_demande_le, cree_le)
+                            VALUES (:id, :c, 'bloque', 'MTN', :n, 1000, 'XAF', 'INCONNU', :cle, :s, now(),
+                                now() - interval '2 hours')
+                            """)
+                    .bind("id", UUID.randomUUID()).bind("c", UUID.randomUUID()).bind("n", bloque)
+                    .bind("cle", "bloque-" + UUID.randomUUID()).bind("s", "bloque-" + i).then().block();
+        }
+        PrestataireDeTest.EN_ATTENTE.add(NUMERO_OK);
+        String commandeId = commande(awa, a);
+        String paiementId = paiement(awa, commandeId, NUMERO_OK);
+        base.sql("UPDATE vente_paiement SET cree_le = now() - interval '30 minutes' WHERE id = :id")
+                .bind("id", UUID.fromString(paiementId)).then().block();
+        PrestataireDeTest.EN_ATTENTE.remove(NUMERO_OK);
+
+        try {
+            traitements.rapprocher().block();
+            traitements.rapprocher().block();
+
+            client.get().uri("/api/vente/commandes/{id}", commandeId)
+                    .headers(h -> h.setBearerAuth(jeton(awa)))
+                    .exchange().expectStatus().isOk()
+                    .expectBody().jsonPath("$.etat").isEqualTo("PAYEE");
+        } finally {
+            base.sql("DELETE FROM vente_paiement WHERE acheteur_id = 'bloque'").then().block();
+        }
+    }
+
+    @Test
+    void unDebitIncoherentPasseEnAnomalieVisibleDeLAdministrateur() {
+        String commandeId = commande(awa, a);
+        String paiementId = paiement(awa, commandeId, NUMERO_INCOHERENT);
+
+        verifier(awa, paiementId).jsonPath("$.etat").isEqualTo("ANOMALIE").jsonPath("$.etatCommande")
+                .isEqualTo("EN_ATTENTE");
+        assertThat(compter("SELECT count(*) AS n FROM socle_evenement_sortant WHERE cle_idempotence = :v",
+                "paiement-confirme:" + paiementId)).isZero();
+
+        client.get().uri("/api/vente/admin/paiements-en-anomalie?taille=100")
+                .headers(h -> h.setBearerAuth(jeton(ADMIN)))
+                .exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$.elements[?(@.id == '" + paiementId + "')]").exists();
+        client.get().uri("/api/vente/admin/paiements-en-anomalie")
+                .headers(h -> h.setBearerAuth(jeton(awa)))
+                .exchange().expectStatus().isForbidden();
     }
 
     // ------------------------------------------------------------------ jetons

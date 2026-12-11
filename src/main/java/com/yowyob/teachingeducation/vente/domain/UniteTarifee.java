@@ -10,6 +10,9 @@ import java.util.UUID;
  */
 public record UniteTarifee(UUID uniteId, long prixBase) {
 
+    /** Prix maximal d'une unité ou d'un cours : 1 milliard de francs CFA. */
+    public static final long PRIX_MAX = 1_000_000_000L;
+
     public UniteTarifee {
         if (uniteId == null) {
             throw new IllegalArgumentException("L'identifiant de l'unité est obligatoire.");
@@ -17,6 +20,10 @@ public record UniteTarifee(UUID uniteId, long prixBase) {
         if (prixBase < 0) {
             throw new OffreInvalideException(OffreInvalideException.PRIX_UNITE_NEGATIF,
                     "Le prix d'une unité ne peut pas être négatif.");
+        }
+        if (prixBase > PRIX_MAX) {
+            throw new OffreInvalideException(OffreInvalideException.PRIX_TROP_ELEVE,
+                    "Un prix ne dépasse pas " + PRIX_MAX + " FCFA.");
         }
     }
 }

@@ -11,8 +11,12 @@ import java.util.stream.Collectors;
 /**
  * Ce qu'un apprenant détient déjà d'un cours par ses achats : l'ensemble X des unités et le
  * montant D déjà payé (modèle mathématique, chapitre 2). Calculé à partir de ses commandes payées.
+ *
+ * @param coursComplet l'apprenant a acheté le cours complet : les unités ajoutées plus tard au cours
+ *                     lui sont acquises sans frais (règle 2.6)
  */
-public record SituationAcheteur(String acheteurId, UUID coursId, Set<UUID> detenues, long dejaPaye) {
+public record SituationAcheteur(String acheteurId, UUID coursId, Set<UUID> detenues, long dejaPaye,
+        boolean coursComplet) {
 
     public SituationAcheteur {
         if (acheteurId == null || coursId == null) {
@@ -25,7 +29,20 @@ public record SituationAcheteur(String acheteurId, UUID coursId, Set<UUID> deten
     }
 
     public static SituationAcheteur vierge(String acheteurId, UUID coursId) {
-        return new SituationAcheteur(acheteurId, coursId, Set.of(), 0);
+        return new SituationAcheteur(acheteurId, coursId, Set.of(), 0, false);
+    }
+
+    /**
+     * Situation à utiliser pour le prix : après un achat du cours complet, toutes les unités
+     * actuelles du cours sont détenues, y compris celles ajoutées depuis.
+     */
+    public SituationAcheteur pour(CoursVendable cours) {
+        if (!coursComplet) {
+            return this;
+        }
+        Set<UUID> toutes = new java.util.HashSet<>(detenues);
+        toutes.addAll(cours.unites());
+        return new SituationAcheteur(acheteurId, coursId, toutes, dejaPaye, true);
     }
 
     /**
@@ -33,7 +50,7 @@ public record SituationAcheteur(String acheteurId, UUID coursId, Set<UUID> deten
      * et la commande (achat concurrent), le prix doit être recalculé (exception 3c).
      */
     public String empreinte() {
-        String texte = dejaPaye + "|" + detenues.stream().map(UUID::toString).sorted()
+        String texte = dejaPaye + "|" + coursComplet + "|" + detenues.stream().map(UUID::toString).sorted()
                 .collect(Collectors.joining(","));
         try {
             byte[] h = MessageDigest.getInstance("SHA-256").digest(texte.getBytes(StandardCharsets.UTF_8));

@@ -7,8 +7,9 @@ import reactor.core.publisher.Mono;
 public interface AvoirRepositoryPort {
 
     /**
-     * Sérialise, jusqu'à la fin de la transaction en cours, les opérations sur l'avoir de cet
-     * acheteur : deux commandes simultanées ne peuvent pas utiliser le même avoir.
+     * Sérialise, jusqu'à la fin de la transaction en cours, les opérations d'argent de cet acheteur :
+     * deux commandes simultanées n'utilisent pas le même avoir, et deux confirmations simultanées
+     * (par exemple une commande expirée et une nouvelle) ne sont pas réglées sur la même situation.
      */
     Mono<Void> verrouiller(String acheteurId);
 

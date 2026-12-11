@@ -1,6 +1,7 @@
 package com.yowyob.teachingeducation.vente.application.port.in;
 
 import com.yowyob.teachingeducation.vente.domain.CoursVendable;
+import com.yowyob.teachingeducation.vente.domain.ModeVente;
 import com.yowyob.teachingeducation.vente.domain.OffreVendeur;
 import com.yowyob.teachingeducation.vente.domain.UniteTarifee;
 import java.util.List;
@@ -16,7 +17,8 @@ public interface GererOffreUseCase {
     /** Lecture publique (fiche du cours) : prix en vigueur et disponibilité à la vente. */
     Mono<OffrePublique> consulter(UUID coursId);
 
-    record FixerOffreCommande(long prixComplet, List<UniteTarifee> unites) {
+    record FixerOffreCommande(long prixComplet, List<UniteTarifee> unites, ModeVente modeVente,
+            java.util.Set<UUID> apercus) {
     }
 
     /**

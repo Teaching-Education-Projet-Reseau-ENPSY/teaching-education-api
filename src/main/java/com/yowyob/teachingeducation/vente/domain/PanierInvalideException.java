@@ -11,6 +11,8 @@ public class PanierInvalideException extends IllegalArgumentException {
 
     public static final String UNITE_INCONNUE = "UNITE_INCONNUE";
     public static final String UNITE_DEJA_DETENUE = "UNITE_DEJA_DETENUE";
+    public static final String MODE_VENTE_COMPLET = "MODE_VENTE_COMPLET";
+    public static final String MODE_VENTE_UNITES = "MODE_VENTE_UNITES";
 
     private final String code;
 

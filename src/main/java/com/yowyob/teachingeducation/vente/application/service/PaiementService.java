@@ -2,6 +2,8 @@ package com.yowyob.teachingeducation.vente.application.service;
 
 import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
 import com.yowyob.teachingeducation.shared.web.Erreurs;
+import com.yowyob.teachingeducation.shared.web.PageDemandee;
+import com.yowyob.teachingeducation.shared.web.PageReponse;
 import com.yowyob.teachingeducation.vente.VenteProperties;
 import com.yowyob.teachingeducation.vente.application.port.in.PayerUseCase;
 import com.yowyob.teachingeducation.vente.application.port.in.TraiterPaiementsUseCase;
@@ -10,6 +12,7 @@ import com.yowyob.teachingeducation.vente.application.port.out.PaiementRepositor
 import com.yowyob.teachingeducation.vente.application.port.out.PrestatairePaiementPort;
 import com.yowyob.teachingeducation.vente.domain.Commande;
 import com.yowyob.teachingeducation.vente.domain.EtatCommande;
+import com.yowyob.teachingeducation.vente.domain.EtatPaiement;
 import com.yowyob.teachingeducation.vente.domain.Operateur;
 import com.yowyob.teachingeducation.vente.domain.Paiement;
 import java.time.Duration;
@@ -24,8 +27,16 @@ import reactor.core.publisher.Mono;
  * CU10 : paiement Mobile Money d'une commande, confirmation au retour de l'apprenant, rapprochement
  * des paiements sans nouvelle et expiration des commandes.
  *
- * <p>Les appels au prestataire sont faits HORS transaction ; seul l'effet de leur résultat est
- * appliqué en transaction ({@link ReglementCommandes}).
+ * <p>Demande de débit, en trois temps, pour ne jamais perdre ni doubler un débit :
+ * <ol>
+ *   <li>la demande est RÉSERVÉE en base par une mise à jour conditionnelle : un double clic ne
+ *       déclenche qu'une demande ;</li>
+ *   <li>la session est créée chez le prestataire et son identifiant ENREGISTRÉ ;</li>
+ *   <li>le débit est demandé. Si cette réponse se perd, la session est connue : le rapprochement
+ *       retrouvera le débit.</li>
+ * </ol>
+ * Les appels au prestataire sont faits HORS transaction ; seul l'effet de leur résultat est appliqué
+ * en transaction ({@link ReglementCommandes}).
  */
 @Service
 public class PaiementService implements PayerUseCase, TraiterPaiementsUseCase {
@@ -34,6 +45,8 @@ public class PaiementService implements PayerUseCase, TraiterPaiementsUseCase {
 
     /** Laisse à l'apprenant le temps de valider sur son téléphone avant le premier rapprochement. */
     static final Duration AGE_MIN_RAPPROCHEMENT = Duration.ofMinutes(1);
+    /** Au-delà, une demande de débit réservée mais jamais aboutie peut être reprise. */
+    static final Duration DUREE_RESERVATION_DEMANDE = Duration.ofMinutes(2);
     static final int LOT = 100;
 
     private final ContexteRequete contexte;
@@ -69,20 +82,32 @@ public class PaiementService implements PayerUseCase, TraiterPaiementsUseCase {
                                 "Cette commande n'est plus en attente de paiement (" + commande.etat() + ")."));
                     }
                     return paiements.parCle(Paiement.cle(commande.id()))
-                            .flatMap(existant -> reprendre(commande, existant))
+                            .flatMap(existant -> reprendre(commande, existant, demande))
                             .switchIfEmpty(Mono.defer(() -> nouveau(commande, demande)));
                 })
                 .onErrorMap(ErreursVente::traduire);
     }
 
-    /** Un paiement existe déjà pour la commande : on le renvoie, en relançant la demande de débit si elle n'a pas abouti. */
-    private Mono<PaiementDemande> reprendre(Commande commande, Paiement existant) {
+    /**
+     * Un paiement existe déjà pour la commande. Il est renvoyé tel quel ; si sa demande de débit n'a
+     * pas abouti, elle est relancée (une seule à la fois). Un autre numéro ou un autre opérateur est
+     * refusé clairement plutôt qu'ignoré.
+     */
+    private Mono<PaiementDemande> reprendre(Commande commande, Paiement existant, PayerCommande demande) {
         if (!existant.etat().estEnCours()) {
             return Mono.error(new Erreurs.Conflit("COMMANDE_NON_PAYABLE",
                     "Le paiement de cette commande est déjà " + existant.etat() + "."));
         }
-        Mono<Paiement> pret = existant.sessionId() == null ? demanderDebit(commande, existant) : Mono.just(existant);
-        return pret.map(p -> new PaiementDemande(p, false));
+        if (!existant.memeMoyen(demande.operateur(), demande.numero())) {
+            return Mono.error(new Erreurs.Conflit("PAIEMENT_DEJA_EN_COURS",
+                    "Un paiement de cette commande est déjà en cours avec " + existant.operateur() + " au "
+                            + masquer(existant.numero()) + ". Validez-le sur ce téléphone, ou attendez son "
+                            + "expiration pour payer avec un autre numéro."));
+        }
+        if (existant.debitDemandeLe() != null) {
+            return Mono.just(new PaiementDemande(existant, false));
+        }
+        return demanderDebit(commande, existant).map(p -> new PaiementDemande(p, false));
     }
 
     private Mono<PaiementDemande> nouveau(Commande commande, PayerCommande demande) {
@@ -96,19 +121,36 @@ public class PaiementService implements PayerUseCase, TraiterPaiementsUseCase {
                 .flatMap(insere -> insere
                         ? demanderDebit(commande, paiement).map(p -> new PaiementDemande(p, true))
                         // Deux demandes simultanées : la seconde reprend le paiement créé par la première.
-                        : paiements.parCle(paiement.cleIdempotence()).flatMap(p -> reprendre(commande, p)));
+                        : paiements.parCle(paiement.cleIdempotence()).flatMap(p -> reprendre(commande, p, demande)));
     }
 
     /**
-     * Demande le débit au prestataire, avec la clé d'idempotence du paiement. En cas d'échec de
-     * l'appel, le paiement reste initié sans session : rejouer {@link #payer} relance la demande avec la
-     * même clé, sans risque de double débit.
+     * Réserve la demande, crée et enregistre la session si besoin, puis demande le débit. Si un autre
+     * appel détient déjà la réservation (double clic), le paiement est renvoyé sans nouvel appel au
+     * prestataire. En cas d'échec, la réservation est rendue : rejouer {@link #payer} relance la
+     * demande avec la même clé d'idempotence et la même session.
      */
     private Mono<Paiement> demanderDebit(Commande commande, Paiement paiement) {
-        String libelle = "Teaching/Education - commande " + commande.id();
-        return prestataire.demanderDebit(paiement, libelle)
-                .flatMap(session -> paiements.enregistrerSession(paiement.id(), session)
-                        .thenReturn(paiement.avecSession(session)));
+        Instant maintenant = horloge.maintenant();
+        return paiements.reserverDemande(paiement.id(), maintenant, maintenant.minus(DUREE_RESERVATION_DEMANDE))
+                .flatMap(obtenue -> {
+                    if (!obtenue) {
+                        return paiements.trouver(paiement.id());
+                    }
+                    Mono<Paiement> avecSession = paiement.sessionId() != null
+                            ? Mono.just(paiement)
+                            : prestataire.creerSession(paiement, "Teaching/Education - commande " + commande.id())
+                                    .flatMap(session -> paiements.enregistrerSession(paiement.id(), session)
+                                            .thenReturn(paiement.avecSession(session)));
+                    return avecSession
+                            .flatMap(p -> prestataire.demanderDebit(p)
+                                    .then(Mono.defer(() -> {
+                                        Instant le = horloge.maintenant();
+                                        return paiements.marquerDebitDemande(p.id(), le)
+                                                .thenReturn(p.avecDebitDemande(le));
+                                    })))
+                            .onErrorResume(e -> paiements.libererDemande(paiement.id()).then(Mono.error(e)));
+                });
     }
 
     // ------------------------------------------------------------------ CU10 étapes 5 et 6
@@ -124,12 +166,19 @@ public class PaiementService implements PayerUseCase, TraiterPaiementsUseCase {
                                     JOURNAL.warn("Vérification du paiement {} impossible : {}", p.id(), e.toString());
                                     return Mono.empty();
                                 })
-                                .then(suivi(paiementId, moi.id()))));
+                                .then(Mono.defer(() -> suivi(paiementId, moi.id())))));
     }
 
     @Override
     public Mono<SuiviPaiement> consulter(UUID paiementId) {
         return contexte.utilisateur().flatMap(moi -> suivi(paiementId, moi.id()));
+    }
+
+    @Override
+    public Mono<PageReponse<Paiement>> paiementsEnAnomalie(PageDemandee page) {
+        return contexte.administrateurPlateforme()
+                .flatMap(admin -> PageReponse.de(paiements.parEtat(EtatPaiement.ANOMALIE, page),
+                        paiements.compterParEtat(EtatPaiement.ANOMALIE), page));
     }
 
     private Mono<SuiviPaiement> suivi(UUID paiementId, String acheteurId) {
@@ -145,11 +194,13 @@ public class PaiementService implements PayerUseCase, TraiterPaiementsUseCase {
         Instant avant = horloge.maintenant().minus(AGE_MIN_RAPPROCHEMENT);
         return paiements.aRapprocher(avant, LOT)
                 .concatMap(p -> rapprocher(p)
-                        .thenReturn(1)
                         .onErrorResume(e -> {
                             JOURNAL.warn("Rapprochement du paiement {} en échec : {}", p.id(), e.toString());
                             return Mono.empty();
-                        }))
+                        })
+                        // Toujours daté, même en échec : il passe en fin de file au prochain tour.
+                        .then(Mono.defer(() -> paiements.marquerVerifie(p.id(), horloge.maintenant())))
+                        .thenReturn(1))
                 .count();
     }
 
@@ -171,15 +222,22 @@ public class PaiementService implements PayerUseCase, TraiterPaiementsUseCase {
             return Mono.empty();
         }
         if (paiement.sessionId() == null) {
-            // La demande de débit n'a jamais été acceptée par le prestataire (pas d'identifiant de
-            // session) : on ne peut pas l'interroger. Le paiement échoue quand sa commande n'est plus
-            // payable. Point à confirmer avec le Kernel : retrouver une session par sa référence, pour
-            // couvrir une réponse perdue (matrice des capacités, K29).
+            // Aucune session n'a été créée chez le prestataire : aucun débit n'a pu y avoir lieu (la
+            // session est enregistrée AVANT toute demande de débit). Le paiement échoue quand sa
+            // commande n'est plus payable.
             return commandes.trouver(paiement.commandeId())
                     .filter(c -> c.etat() != EtatCommande.EN_ATTENTE || c.estPerimee(horloge.maintenant()))
                     .flatMap(c -> reglement.echouer(paiement));
         }
         return prestataire.consulter(paiement)
                 .flatMap(resultat -> reglement.appliquer(paiement, resultat, proprietes.delaiAvantInconnu()));
+    }
+
+    /** 677123456 → 6•••••456 : le numéro n'apparaît jamais en clair dans un message. */
+    static String masquer(String numero) {
+        if (numero == null || numero.length() < 4) {
+            return "un autre numéro";
+        }
+        return numero.charAt(0) + "•".repeat(numero.length() - 4) + numero.substring(numero.length() - 3);
     }
 }

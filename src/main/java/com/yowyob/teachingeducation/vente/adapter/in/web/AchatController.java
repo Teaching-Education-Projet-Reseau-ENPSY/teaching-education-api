@@ -99,15 +99,17 @@ public class AchatController {
 
     // ------------------------------------------------------------------ requêtes
 
+    /** @param coursComplet facultatif : absent ou faux pour acheter les unités choisies */
     public record ArticleRequete(@NotNull(message = "Le cours est obligatoire.") UUID coursId,
-            @Size(max = 500) Set<UUID> uniteIds, boolean coursComplet) {
+            @Size(max = 500) Set<UUID> uniteIds, Boolean coursComplet) {
     }
 
     public record DevisRequete(@NotEmpty(message = "Le panier est vide.") @Size(max = 20) List<@Valid ArticleRequete> articles) {
 
         EtablirDevisCommande commande() {
             return new EtablirDevisCommande(articles.stream()
-                    .map(a -> new Article(a.coursId(), a.uniteIds() == null ? Set.of() : a.uniteIds(), a.coursComplet()))
+                    .map(a -> new Article(a.coursId(), a.uniteIds() == null ? Set.of() : a.uniteIds(),
+                            Boolean.TRUE.equals(a.coursComplet())))
                     .toList());
         }
     }

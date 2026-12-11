@@ -131,59 +131,50 @@ class CommandeRepositoryAdapter implements CommandeRepositoryPort {
 
     @Override
     public Mono<SituationAcheteur> situation(String acheteurId, UUID coursId) {
-        return payees(acheteurId, null)
+        return payees(acheteurId)
                 .flatMapIterable(Commande::lignes)
                 .filter(l -> l.coursId().equals(coursId))
                 .collectList()
                 .map(lignes -> {
                     Set<UUID> detenues = new HashSet<>();
                     long paye = 0;
+                    boolean complet = false;
                     for (LigneCommande l : lignes) {
                         detenues.addAll(l.uniteIds());
                         paye += l.montant();
+                        complet |= l.coursComplet();
                     }
-                    return new SituationAcheteur(acheteurId, coursId, detenues, paye);
+                    return new SituationAcheteur(acheteurId, coursId, detenues, paye, complet);
                 });
     }
 
-    @Override
-    public Mono<Boolean> detientUneDe(String acheteurId, Set<UUID> unites, UUID saufCommande) {
-        return payees(acheteurId, saufCommande)
-                .flatMapIterable(Commande::lignes)
-                .any(l -> l.uniteIds().stream().anyMatch(unites::contains));
-    }
-
-    private Flux<Commande> payees(String acheteurId, UUID saufCommande) {
-        String sauf = saufCommande == null ? "" : " AND id <> :sauf";
-        DatabaseClient.GenericExecuteSpec requete = base.sql("SELECT " + COLONNES + " FROM vente_commande "
-                        + "WHERE acheteur_id = :acheteur AND etat = 'PAYEE'" + sauf)
-                .bind("acheteur", acheteurId);
-        if (saufCommande != null) {
-            requete = requete.bind("sauf", saufCommande);
-        }
-        return requete.map(this::lire).all();
+    private Flux<Commande> payees(String acheteurId) {
+        return base.sql("SELECT " + COLONNES + " FROM vente_commande WHERE acheteur_id = :acheteur AND etat = 'PAYEE'")
+                .bind("acheteur", acheteurId)
+                .map(this::lire)
+                .all();
     }
 
     @Override
-    public Mono<Void> reserver(String acheteurId, Set<UUID> unites, UUID commandeId) {
+    public Mono<Void> reserver(String acheteurId, Set<UUID> cours, UUID commandeId) {
         Instant maintenant = Instant.now();
-        return Flux.fromIterable(unites)
-                .concatMap(unite -> base.sql("""
-                                INSERT INTO vente_reservation (acheteur_id, unite_id, commande_id, reserve_le)
-                                VALUES (:acheteur, :unite, :commande, :le)
+        return Flux.fromIterable(cours)
+                .concatMap(c -> base.sql("""
+                                INSERT INTO vente_reservation (acheteur_id, cours_id, commande_id, reserve_le)
+                                VALUES (:acheteur, :cours, :commande, :le)
                                 ON CONFLICT DO NOTHING
                                 """)
                         .bind("acheteur", acheteurId)
-                        .bind("unite", unite)
+                        .bind("cours", c)
                         .bind("commande", commandeId)
                         .bind("le", maintenant)
                         .fetch().rowsUpdated())
                 .reduce(0L, Long::sum)
-                .flatMap(reservees -> reservees == unites.size()
+                .flatMap(reservees -> reservees == cours.size()
                         ? Mono.<Void>empty()
-                        : Mono.error(new Erreurs.Conflit("UNITE_DEJA_RESERVEE",
-                                "Une unité de votre panier est déjà réservée par une autre commande en cours : "
-                                        + "attendez son issue.")));
+                        : Mono.error(new Erreurs.Conflit("COMMANDE_EN_COURS",
+                                "Vous avez déjà une commande en attente de paiement sur un cours de ce panier : "
+                                        + "payez-la ou attendez son expiration.")));
     }
 
     @Override

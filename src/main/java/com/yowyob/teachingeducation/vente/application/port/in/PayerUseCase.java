@@ -20,6 +20,10 @@ public interface PayerUseCase {
 
     Mono<SuiviPaiement> consulter(UUID paiementId);
 
+    /** Administration de la plateforme : paiements en anomalie, à examiner (débit incohérent). */
+    Mono<com.yowyob.teachingeducation.shared.web.PageReponse<Paiement>> paiementsEnAnomalie(
+            com.yowyob.teachingeducation.shared.web.PageDemandee page);
+
     record PayerCommande(Operateur operateur, String numero) {
     }
 

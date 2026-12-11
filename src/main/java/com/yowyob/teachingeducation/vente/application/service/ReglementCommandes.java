@@ -85,12 +85,17 @@ class ReglementCommandes {
         };
     }
 
-    /** Débit vérifié : le paiement devient confirmé, une seule fois, et la commande est réglée. */
+    /**
+     * Débit vérifié : le paiement devient confirmé, une seule fois, et la commande est réglée. Le
+     * verrou de l'acheteur, pris en premier, sérialise ses confirmations simultanées : la seconde voit
+     * l'achat payé par la première et la compense au lieu de la payer une seconde fois.
+     */
     Mono<Void> confirmer(Paiement paiement) {
         Mono<Void> effet = Mono.defer(() -> {
             Instant maintenant = horloge.maintenant();
             Paiement confirme = paiement.confirme(maintenant);
-            return paiements.changerEtat(confirme, EtatPaiement.EN_COURS)
+            return avoirs.verrouiller(paiement.acheteurId())
+                    .then(paiements.changerEtat(confirme, EtatPaiement.EN_COURS))
                     .flatMap(applique -> applique
                             ? commandes.trouver(paiement.commandeId()).flatMap(c -> regler(c, confirme, maintenant))
                             : Mono.<Void>empty());
@@ -127,14 +132,16 @@ class ReglementCommandes {
         return Mono.defer(() -> paiements.changerEtat(paiement.inconnu(), Set.of(EtatPaiement.INITIE)).then());
     }
 
+    /**
+     * CU10, exception 5d : montant, devise ou référence incohérents. Rien n'est accordé ; le paiement
+     * passe en ANOMALIE, sort du rapprochement automatique et apparaît à l'administrateur.
+     */
     private Mono<Void> anomalie(Paiement paiement, ResultatPrestataire resultat) {
-        // CU10, exception 5d : montant, devise ou référence incohérents. Rien n'est accordé ; le
-        // paiement reste en cours et l'anomalie est journalisée à chaque rapprochement.
         JOURNAL.warn("ANOMALIE paiement {} (commande {}) : le prestataire rapporte un débit de {} {} réf. {}, "
                         + "attendu {} {} réf. {}. Aucun droit accordé.", paiement.id(), paiement.commandeId(),
                 resultat.montant(), resultat.devise(), resultat.reference(), paiement.montant(), paiement.devise(),
                 paiement.cleIdempotence());
-        return Mono.empty();
+        return Mono.defer(() -> paiements.changerEtat(paiement.anomalie(), EtatPaiement.EN_COURS).then());
     }
 
     // ------------------------------------------------------------------ règlement d'une commande
@@ -143,19 +150,20 @@ class ReglementCommandes {
      * Règle une commande dont le paiement vient d'être confirmé. À appeler DANS une transaction.
      *
      * <ul>
-     *   <li>commande en attente : honorée (sauf si l'apprenant détient déjà une de ses unités) ;</li>
+     *   <li>commande en attente : honorée, sauf si un autre achat a été payé entre-temps sur un de ses
+     *       cours (son prix figé n'est plus juste) ;</li>
      *   <li>commande expirée (débit tardif) : règle 3.3, honorée ou compensée ;</li>
      *   <li>commande déjà réglée ou échouée (débit en double) : montant porté à l'avoir.</li>
      * </ul>
      */
     Mono<Void> regler(Commande commande, Paiement confirme, Instant maintenant) {
         return Mono.defer(() -> switch (commande.etat()) {
-            case EN_ATTENTE -> commandes.detientUneDe(commande.acheteurId(), commande.toutesLesUnites(), commande.id())
-                    .flatMap(detient -> detient
+            case EN_ATTENTE -> droitsModifies(commande)
+                    .flatMap(modifies -> modifies
                             ? compenser(commande, confirme, maintenant)
                             : honorer(commande, confirme, maintenant));
             case EXPIREE -> Mono.zip(
-                            commandes.detientUneDe(commande.acheteurId(), commande.toutesLesUnites(), commande.id()),
+                            droitsModifies(commande),
                             toutesPubliees(commande),
                             avoirReconstituable(commande))
                     .flatMap(t -> RegleDebitTardif.decider(t.getT1(), t.getT2(), t.getT3())
@@ -241,6 +249,15 @@ class ReglementCommandes {
         return avoirs.verrouiller(commande.acheteurId())
                 .then(avoirs.solde(commande.acheteurId()))
                 .map(solde -> solde >= commande.avoirUtilise());
+    }
+
+    /** Un autre achat a-t-il été payé, depuis le devis, sur un cours de la commande ? */
+    private Mono<Boolean> droitsModifies(Commande commande) {
+        return Flux.fromIterable(commande.lignes())
+                .filter(l -> l.empreinteDroits() != null)
+                .concatMap(l -> commandes.situation(commande.acheteurId(), l.coursId())
+                        .map(s -> !s.empreinte().equals(l.empreinteDroits())))
+                .any(Boolean::booleanValue);
     }
 
     private Mono<Boolean> toutesPubliees(Commande commande) {

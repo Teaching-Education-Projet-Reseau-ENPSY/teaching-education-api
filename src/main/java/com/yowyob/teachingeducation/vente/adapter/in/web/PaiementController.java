@@ -1,5 +1,7 @@
 package com.yowyob.teachingeducation.vente.adapter.in.web;
 
+import com.yowyob.teachingeducation.shared.web.PageDemandee;
+import com.yowyob.teachingeducation.shared.web.PageReponse;
 import com.yowyob.teachingeducation.vente.application.port.in.PayerUseCase;
 import com.yowyob.teachingeducation.vente.application.port.in.PayerUseCase.PayerCommande;
 import com.yowyob.teachingeducation.vente.application.port.in.PayerUseCase.SuiviPaiement;
@@ -20,6 +22,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
 
@@ -54,6 +57,14 @@ public class PaiementController {
     @Operation(summary = "Au retour de l'apprenant : interroger le prestataire et appliquer le résultat")
     public Mono<PaiementReponse> verifier(@PathVariable UUID paiementId) {
         return paiements.verifier(paiementId).map(PaiementReponse::de);
+    }
+
+    @GetMapping("/admin/paiements-en-anomalie")
+    @Operation(summary = "Paiements en anomalie, à examiner (administrateur de la plateforme)")
+    public Mono<PageReponse<PaiementReponse>> anomalies(@RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer taille) {
+        return paiements.paiementsEnAnomalie(PageDemandee.de(page, taille))
+                .map(p -> p.map(x -> PaiementReponse.de(x, null)));
     }
 
     public record PayerRequete(@NotNull(message = "Choisissez MTN ou ORANGE.") Operateur operateur,

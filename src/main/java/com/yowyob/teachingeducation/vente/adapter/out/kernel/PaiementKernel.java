@@ -20,16 +20,18 @@ import reactor.core.publisher.Mono;
  *
  * <ol>
  *   <li>{@code POST /api/payments/checkout-sessions} : session de paiement du montant, avec notre clé
- *       d'idempotence comme référence (K27) ;</li>
+ *       d'idempotence comme référence (K27). Son identifiant est enregistré par l'appelant AVANT
+ *       l'étape suivante ;</li>
  *   <li>{@code POST /api/payments/guest-checkout/{sessionId}/mobile-money} : demande de débit sur le
  *       téléphone de l'apprenant (K28) ;</li>
  *   <li>{@code GET /api/payments/checkout-sessions/{id}} : état, montant, devise et référence, au retour
  *       de l'apprenant puis toutes les 15 minutes (K29).</li>
  * </ol>
  *
- * <p><b>À confirmer avec la sonde du Kernel et le tenant de test</b> (docs/matrice-kernel.md) : les
- * noms exacts des champs. Les lectures acceptent donc plusieurs noms usuels ; les corps envoyés sont
- * regroupés ici, seul endroit à ajuster.
+ * <p><b>À confirmer avec le Kernel avant d'activer ce mode</b> (docs/matrice-kernel.md) : les noms
+ * exacts des champs, le renvoi de notre référence dans la session (sans elle, chaque débit serait
+ * classé en anomalie) et le respect de la clé d'idempotence. Les lectures acceptent plusieurs noms
+ * usuels ; les corps envoyés sont regroupés ici, seul endroit à ajuster.
  */
 @Component
 @ConditionalOnProperty(prefix = "teaching.vente", name = "mode-paiement", havingValue = "KERNEL")
@@ -47,7 +49,7 @@ class PaiementKernel implements PrestatairePaiementPort {
     }
 
     @Override
-    public Mono<String> demanderDebit(Paiement paiement, String libelle) {
+    public Mono<String> creerSession(Paiement paiement, String libelle) {
         Map<String, Object> session = new LinkedHashMap<>();
         session.put("amount", paiement.montant());
         session.put("currency", paiement.devise());
@@ -57,18 +59,20 @@ class PaiementKernel implements PrestatairePaiementPort {
         session.put("metadata", Map.of("commandeId", paiement.commandeId().toString(),
                 "paiementId", paiement.id().toString()));
         return paiements.post("/checkout-sessions", session, Map.class, KernelAppel.application())
-                .map(reponse -> texte(reponse, "id", "sessionId", "checkoutSessionId"))
-                .flatMap(sessionId -> {
-                    if (sessionId == null) {
-                        return Mono.error(new IllegalStateException("Le core PAYMENT n'a pas renvoyé d'identifiant de session."));
-                    }
-                    Map<String, Object> debit = new LinkedHashMap<>();
-                    debit.put("provider", operateur(paiement.operateur()));
-                    debit.put("phoneNumber", "237" + paiement.numero());
-                    return paiements.post("/guest-checkout/" + sessionId + "/mobile-money", debit, Map.class,
-                                    KernelAppel.application())
-                            .thenReturn(sessionId);
-                });
+                .flatMap(reponse -> Mono.justOrEmpty(texte(reponse, "id", "sessionId", "checkoutSessionId")))
+                .switchIfEmpty(Mono.error(() -> new IllegalStateException(
+                        "Le core PAYMENT n'a pas renvoyé d'identifiant de session.")));
+    }
+
+    /** Appelé seulement après l'enregistrement de la session (voir PaiementService). */
+    @Override
+    public Mono<Void> demanderDebit(Paiement paiement) {
+        Map<String, Object> debit = new LinkedHashMap<>();
+        debit.put("provider", operateur(paiement.operateur()));
+        debit.put("phoneNumber", "237" + paiement.numero());
+        return paiements.post("/guest-checkout/" + paiement.sessionId() + "/mobile-money", debit, Map.class,
+                        KernelAppel.application())
+                .then();
     }
 
     @Override

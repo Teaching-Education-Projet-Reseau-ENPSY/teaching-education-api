@@ -2,6 +2,7 @@ package com.yowyob.teachingeducation.vente.adapter.out.persistence;
 
 import com.yowyob.teachingeducation.vente.application.port.out.CatalogueVenteRepositoryPort;
 import com.yowyob.teachingeducation.vente.domain.CoursVendable;
+import com.yowyob.teachingeducation.vente.domain.ModeVente;
 import com.yowyob.teachingeducation.vente.domain.OffreVendeur;
 import com.yowyob.teachingeducation.vente.domain.UniteTarifee;
 import io.r2dbc.spi.Readable;
@@ -31,15 +32,21 @@ class CatalogueVenteRepositoryAdapter implements CatalogueVenteRepositoryPort {
     public Mono<CoursVendable> cours(UUID coursId) {
         return base.sql("SELECT cours_id, vendeur_id, version, publie, unites FROM vente_cours WHERE cours_id = :c")
                 .bind("c", coursId)
-                .map(CatalogueVenteRepositoryAdapter::cours)
+                .map(CatalogueVenteRepositoryAdapter::lireCours)
                 .one();
     }
 
+    /**
+     * Un retrait enregistré pour une version au moins aussi récente l'emporte : un événement de
+     * retrait reçu AVANT la publication n'est pas perdu.
+     */
     @Override
     public Mono<Void> enregistrerCours(CoursVendable cours) {
         return base.sql("""
                         INSERT INTO vente_cours (cours_id, vendeur_id, version, publie, unites, maj_le)
-                        VALUES (:c, :vendeur, :version, :publie, :unites, :maintenant)
+                        VALUES (:c, :vendeur, :version, :publie AND NOT EXISTS (
+                                    SELECT 1 FROM vente_cours_retrait r WHERE r.cours_id = :c AND r.version >= :version),
+                                :unites, :maintenant)
                         ON CONFLICT (cours_id) DO UPDATE
                         SET vendeur_id = EXCLUDED.vendeur_id, version = EXCLUDED.version, publie = EXCLUDED.publie,
                             unites = EXCLUDED.unites, maj_le = EXCLUDED.maj_le
@@ -56,20 +63,31 @@ class CatalogueVenteRepositoryAdapter implements CatalogueVenteRepositoryPort {
 
     @Override
     public Mono<Void> retirerCours(UUID coursId, int version) {
-        return base.sql("UPDATE vente_cours SET publie = false, maj_le = :maintenant "
+        Instant maintenant = Instant.now();
+        Mono<Void> retrait = base.sql("""
+                        INSERT INTO vente_cours_retrait (cours_id, version, retire_le) VALUES (:c, :version, :maintenant)
+                        ON CONFLICT (cours_id) DO UPDATE
+                        SET version = GREATEST(vente_cours_retrait.version, EXCLUDED.version), retire_le = EXCLUDED.retire_le
+                        """)
+                .bind("c", coursId)
+                .bind("version", version)
+                .bind("maintenant", maintenant)
+                .then();
+        Mono<Void> projection = base.sql("UPDATE vente_cours SET publie = false, maj_le = :maintenant "
                         + "WHERE cours_id = :c AND version <= :version")
                 .bind("c", coursId)
                 .bind("version", version)
-                .bind("maintenant", Instant.now())
+                .bind("maintenant", maintenant)
                 .then();
+        return retrait.then(projection);
     }
 
     @Override
     public Mono<OffreVendeur> offre(UUID coursId) {
-        return base.sql("SELECT cours_id, version, vendeur_id, prix_complet, unites, cree_le FROM vente_offre "
-                        + "WHERE cours_id = :c ORDER BY version DESC LIMIT 1")
+        return base.sql("SELECT cours_id, version, vendeur_id, prix_complet, unites, mode_vente, apercus, cree_le "
+                        + "FROM vente_offre WHERE cours_id = :c ORDER BY version DESC LIMIT 1")
                 .bind("c", coursId)
-                .map(CatalogueVenteRepositoryAdapter::offre)
+                .map(CatalogueVenteRepositoryAdapter::lireOffre)
                 .one();
     }
 
@@ -78,8 +96,9 @@ class CatalogueVenteRepositoryAdapter implements CatalogueVenteRepositoryPort {
         String unites = offre.unites().stream().map(u -> u.uniteId() + "=" + u.prixBase())
                 .collect(Collectors.joining(","));
         return base.sql("""
-                        INSERT INTO vente_offre (cours_id, version, vendeur_id, prix_complet, unites, cree_le)
-                        VALUES (:c, :version, :vendeur, :prix, :unites, :le)
+                        INSERT INTO vente_offre (cours_id, version, vendeur_id, prix_complet, unites, mode_vente,
+                            apercus, cree_le)
+                        VALUES (:c, :version, :vendeur, :prix, :unites, :mode, :apercus, :le)
                         ON CONFLICT DO NOTHING
                         """)
                 .bind("c", offre.coursId())
@@ -87,12 +106,14 @@ class CatalogueVenteRepositoryAdapter implements CatalogueVenteRepositoryPort {
                 .bind("vendeur", offre.vendeurId())
                 .bind("prix", Colonnes.montant(offre.prixComplet()))
                 .bind("unites", unites)
+                .bind("mode", offre.modeVente().name())
+                .bind("apercus", Colonnes.joindre(offre.apercus()))
                 .bind("le", offre.majLe())
                 .fetch().rowsUpdated()
                 .map(n -> n > 0);
     }
 
-    private static CoursVendable cours(Readable l) {
+    private static CoursVendable lireCours(Readable l) {
         Integer version = l.get("version", Integer.class);
         Boolean publie = l.get("publie", Boolean.class);
         return new CoursVendable(l.get("cours_id", UUID.class), l.get("vendeur_id", String.class),
@@ -100,7 +121,7 @@ class CatalogueVenteRepositoryAdapter implements CatalogueVenteRepositoryPort {
                 Colonnes.separer(l.get("unites", String.class)));
     }
 
-    private static OffreVendeur offre(Readable l) {
+    private static OffreVendeur lireOffre(Readable l) {
         List<UniteTarifee> unites = new ArrayList<>();
         String texte = l.get("unites", String.class);
         if (texte != null && !texte.isBlank()) {
@@ -112,6 +133,7 @@ class CatalogueVenteRepositoryAdapter implements CatalogueVenteRepositoryPort {
         Integer version = l.get("version", Integer.class);
         return new OffreVendeur(l.get("cours_id", UUID.class), l.get("vendeur_id", String.class),
                 version == null ? 1 : version, Colonnes.montant(l, "prix_complet"), unites,
+                ModeVente.valueOf(l.get("mode_vente", String.class)), Colonnes.separer(l.get("apercus", String.class)),
                 Colonnes.instant(l, "cree_le"));
     }
 }

@@ -10,6 +10,4 @@ public interface DevisRepositoryPort {
     Mono<DevisAchat> enregistrer(DevisAchat devis);
 
     Mono<DevisAchat> trouver(UUID devisId, String acheteurId);
-
-    Mono<Void> supprimerDe(String acheteurId);
 }

@@ -12,7 +12,7 @@ import org.springframework.context.annotation.Configuration;
 class VenteConfiguration {
 
     /** Noms des contraintes dans db/changelog/vente/changelog.yaml. */
-    static final String RESERVATION_UNIQUE = "uk_vente_reservation_unite";
+    static final String RESERVATION_UNIQUE = "uk_vente_reservation_cours";
     static final String OFFRE_VERSION_UNIQUE = "pk_vente_offre";
 
     @Bean
@@ -20,11 +20,11 @@ class VenteConfiguration {
         return new HorlogeVente(Clock.systemUTC());
     }
 
-    /** Une unité n'est réservée que par une commande en cours de l'acheteur (CU28, 3d). */
+    /** Une seule commande en attente par acheteur et par cours (CU28, 3d). */
     @Bean
     ContrainteUnicite reservationUnique() {
-        return new ContrainteUnicite(RESERVATION_UNIQUE, "UNITE_DEJA_RESERVEE",
-                "Une unité de votre panier est déjà réservée par une autre commande en cours.");
+        return new ContrainteUnicite(RESERVATION_UNIQUE, "COMMANDE_EN_COURS",
+                "Vous avez déjà une commande en attente de paiement sur un cours de ce panier.");
     }
 
     @Bean

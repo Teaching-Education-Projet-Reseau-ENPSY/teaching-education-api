@@ -23,11 +23,34 @@ public interface PaiementRepositoryPort {
 
     Mono<Void> enregistrerSession(UUID paiementId, String sessionId);
 
+    /**
+     * Réserve la demande de débit (mise à jour conditionnelle) : {@code true} pour un seul appelant à
+     * la fois. Un double clic ne déclenche donc qu'une demande. Une réservation plus ancienne que
+     * {@code limite} est reprise : l'appelant précédent a échoué sans la rendre.
+     */
+    Mono<Boolean> reserverDemande(UUID paiementId, Instant maintenant, Instant limite);
+
+    /** Rend la réservation après un échec de l'appel au prestataire, pour permettre un nouvel essai. */
+    Mono<Void> libererDemande(UUID paiementId);
+
+    /** La demande de débit a été acceptée par le prestataire. */
+    Mono<Void> marquerDebitDemande(UUID paiementId, Instant le);
+
+    /** Date de la dernière interrogation du prestataire (ordre de la file de rapprochement). */
+    Mono<Void> marquerVerifie(UUID paiementId, Instant le);
+
     /** Transition conditionnelle : {@code true} seulement si le paiement était dans l'un des états attendus. */
     Mono<Boolean> changerEtat(Paiement nouveau, Set<EtatPaiement> attendus);
 
-    /** Paiements en cours créés avant {@code avant}, à rapprocher. */
+    /**
+     * Paiements en cours créés avant {@code avant}, à rapprocher : ceux qui n'ont jamais été
+     * vérifiés, puis les moins récemment vérifiés. Un paiement sans réponse ne bloque donc pas les
+     * autres.
+     */
     Flux<Paiement> aRapprocher(Instant avant, int lot);
 
-    Mono<Void> effacerNumeros(String acheteurId);
+    /** Paiements dans un état donné (administration : paiements en anomalie). */
+    Flux<Paiement> parEtat(EtatPaiement etat, com.yowyob.teachingeducation.shared.web.PageDemandee page);
+
+    Mono<Long> compterParEtat(EtatPaiement etat);
 }

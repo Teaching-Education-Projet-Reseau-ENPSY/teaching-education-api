@@ -19,6 +19,8 @@ public class OffreInvalideException extends IllegalArgumentException {
     public static final String PRIX_COMPLET_TROP_HAUT = "PRIX_COMPLET_TROP_HAUT";
     public static final String UNITE_PLUS_CHERE_QUE_LE_COURS = "UNITE_PLUS_CHERE_QUE_LE_COURS";
     public static final String UNITES_DU_COURS = "UNITES_DU_COURS";
+    public static final String PRIX_TROP_ELEVE = "PRIX_TROP_ELEVE";
+    public static final String APERCU_HORS_COURS = "APERCU_HORS_COURS";
 
     private final List<String> codes;
 

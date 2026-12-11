@@ -28,10 +28,17 @@ public record LigneDevis(UUID coursId, String vendeurId, int versionOffre, Set<U
         }
     }
 
+    /**
+     * @param situation situation enregistrée de l'acheteur ; le prix utilise {@link SituationAcheteur#pour},
+     *                  l'empreinte retient la situation enregistrée
+     */
     public static LigneDevis depuis(CoursVendable cours, OffreVendeur offre, SituationAcheteur situation,
             Set<UUID> panier, boolean coursComplet) {
-        Devis d = Tarification.devis(offre.offre(), situation.detenues(), situation.dejaPaye(), panier);
+        SituationAcheteur effective = situation.pour(cours);
+        offre.verifierArticle(panier, coursComplet, effective.detenues());
+        Devis d = Tarification.devis(offre.offre(), effective.detenues(), effective.dejaPaye(), panier);
+        boolean proposer = d.proposerCoursComplet() && offre.modeVente() == ModeVente.MIXTE;
         return new LigneDevis(cours.coursId(), cours.vendeurId(), offre.version(), panier, coursComplet, d.prix(),
-                d.sommePrixBase(), d.complement(), d.proposerCoursComplet(), situation.empreinte());
+                d.sommePrixBase(), d.complement(), proposer, situation.empreinte());
     }
 }

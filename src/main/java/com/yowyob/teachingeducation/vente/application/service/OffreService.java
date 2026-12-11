@@ -35,7 +35,8 @@ public class OffreService implements GererOffreUseCase {
                             }
                             return catalogue.offre(coursId).map(Optional::of).defaultIfEmpty(Optional.empty())
                                     .map(precedente -> OffreVendeur.fixer(cours, precedente.orElse(null),
-                                            commande.unites(), commande.prixComplet(), horloge.maintenant()))
+                                            commande.unites(), commande.prixComplet(), commande.modeVente(),
+                                            commande.apercus(), horloge.maintenant()))
                                     .flatMap(offre -> catalogue.ajouterOffre(offre)
                                             .flatMap(ajoutee -> ajoutee ? Mono.just(offre)
                                                     : Mono.error(new Erreurs.Conflit("OFFRE_MODIFIEE_EN_PARALLELE",

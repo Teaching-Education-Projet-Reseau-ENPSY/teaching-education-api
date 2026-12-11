@@ -1,5 +1,6 @@
 package com.yowyob.teachingeducation.vente.adapter.out.persistence;
 
+import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import com.yowyob.teachingeducation.vente.application.port.out.PaiementRepositoryPort;
 import com.yowyob.teachingeducation.vente.domain.EtatPaiement;
 import com.yowyob.teachingeducation.vente.domain.Operateur;
@@ -23,7 +24,7 @@ import reactor.core.publisher.Mono;
 class PaiementRepositoryAdapter implements PaiementRepositoryPort {
 
     private static final String COLONNES = "id, commande_id, acheteur_id, operateur, numero, montant, devise, etat, "
-            + "cle_idempotence, session_id, cree_le, confirme_le";
+            + "cle_idempotence, session_id, debit_demande_le, cree_le, confirme_le";
 
     private final DatabaseClient base;
 
@@ -35,9 +36,9 @@ class PaiementRepositoryAdapter implements PaiementRepositoryPort {
     public Mono<Boolean> inserer(Paiement p) {
         DatabaseClient.GenericExecuteSpec requete = base.sql("""
                         INSERT INTO vente_paiement (id, commande_id, acheteur_id, operateur, numero, montant, devise, etat,
-                            cle_idempotence, session_id, cree_le, confirme_le)
+                            cle_idempotence, session_id, debit_demande_le, cree_le, confirme_le)
                         VALUES (:id, :commande, :acheteur, :operateur, :numero, :montant, :devise, :etat, :cle, :session,
-                            :cree, :confirme)
+                            :debit, :cree, :confirme)
                         ON CONFLICT (cle_idempotence) DO NOTHING
                         """)
                 .bind("id", p.id())
@@ -52,6 +53,7 @@ class PaiementRepositoryAdapter implements PaiementRepositoryPort {
         requete = Colonnes.lier(requete, "numero", p.numero(), String.class);
         requete = Colonnes.lier(requete, "session", p.sessionId(), String.class);
         requete = Colonnes.lier(requete, "confirme", p.confirmeLe(), Instant.class);
+        requete = Colonnes.lier(requete, "debit", p.debitDemandeLe(), Instant.class);
         return requete.fetch().rowsUpdated().map(n -> n > 0);
     }
 
@@ -89,6 +91,43 @@ class PaiementRepositoryAdapter implements PaiementRepositoryPort {
     }
 
     @Override
+    public Mono<Boolean> reserverDemande(UUID paiementId, Instant maintenant, Instant limite) {
+        return base.sql("""
+                        UPDATE vente_paiement SET demande_le = :maintenant
+                        WHERE id = :id AND debit_demande_le IS NULL AND etat IN ('INITIE', 'INCONNU')
+                          AND (demande_le IS NULL OR demande_le < :limite)
+                        """)
+                .bind("maintenant", maintenant)
+                .bind("id", paiementId)
+                .bind("limite", limite)
+                .fetch().rowsUpdated()
+                .map(n -> n > 0);
+    }
+
+    @Override
+    public Mono<Void> libererDemande(UUID paiementId) {
+        return base.sql("UPDATE vente_paiement SET demande_le = NULL WHERE id = :id AND debit_demande_le IS NULL")
+                .bind("id", paiementId)
+                .then();
+    }
+
+    @Override
+    public Mono<Void> marquerDebitDemande(UUID paiementId, Instant le) {
+        return base.sql("UPDATE vente_paiement SET debit_demande_le = :le WHERE id = :id")
+                .bind("le", le)
+                .bind("id", paiementId)
+                .then();
+    }
+
+    @Override
+    public Mono<Void> marquerVerifie(UUID paiementId, Instant le) {
+        return base.sql("UPDATE vente_paiement SET verifie_le = :le WHERE id = :id")
+                .bind("le", le)
+                .bind("id", paiementId)
+                .then();
+    }
+
+    @Override
     public Mono<Boolean> changerEtat(Paiement nouveau, Set<EtatPaiement> attendus) {
         List<String> etats = attendus.stream().map(Enum::name).toList();
         DatabaseClient.GenericExecuteSpec requete = base.sql(
@@ -104,8 +143,9 @@ class PaiementRepositoryAdapter implements PaiementRepositoryPort {
 
     @Override
     public Flux<Paiement> aRapprocher(Instant avant, int lot) {
+        // Jamais vérifiés d'abord (verifie_le nul), puis les moins récemment vérifiés.
         return base.sql("SELECT " + COLONNES + " FROM vente_paiement WHERE etat IN ('INITIE', 'INCONNU') "
-                        + "AND cree_le <= :avant ORDER BY cree_le LIMIT :lot")
+                        + "AND cree_le <= :avant ORDER BY verifie_le ASC NULLS FIRST, cree_le LIMIT :lot")
                 .bind("avant", avant)
                 .bind("lot", lot)
                 .map(PaiementRepositoryAdapter::lire)
@@ -113,10 +153,22 @@ class PaiementRepositoryAdapter implements PaiementRepositoryPort {
     }
 
     @Override
-    public Mono<Void> effacerNumeros(String acheteurId) {
-        return base.sql("UPDATE vente_paiement SET numero = NULL WHERE acheteur_id = :acheteur")
-                .bind("acheteur", acheteurId)
-                .then();
+    public Flux<Paiement> parEtat(EtatPaiement etat, PageDemandee page) {
+        return base.sql("SELECT " + COLONNES + " FROM vente_paiement WHERE etat = :etat "
+                        + "ORDER BY cree_le DESC, id LIMIT :taille OFFSET :decalage")
+                .bind("etat", etat.name())
+                .bind("taille", page.taille())
+                .bind("decalage", page.decalage())
+                .map(PaiementRepositoryAdapter::lire)
+                .all();
+    }
+
+    @Override
+    public Mono<Long> compterParEtat(EtatPaiement etat) {
+        return base.sql("SELECT count(*) AS n FROM vente_paiement WHERE etat = :etat")
+                .bind("etat", etat.name())
+                .map(l -> l.get("n", Long.class))
+                .one();
     }
 
     private static Paiement lire(Readable l) {
@@ -124,6 +176,7 @@ class PaiementRepositoryAdapter implements PaiementRepositoryPort {
                 Operateur.valueOf(l.get("operateur", String.class)), l.get("numero", String.class),
                 Colonnes.montant(l, "montant"), l.get("devise", String.class),
                 EtatPaiement.valueOf(l.get("etat", String.class)), l.get("cle_idempotence", String.class),
-                l.get("session_id", String.class), Colonnes.instant(l, "cree_le"), Colonnes.instant(l, "confirme_le"));
+                l.get("session_id", String.class), Colonnes.instant(l, "debit_demande_le"), Colonnes.instant(l, "cree_le"),
+                Colonnes.instant(l, "confirme_le"));
     }
 }

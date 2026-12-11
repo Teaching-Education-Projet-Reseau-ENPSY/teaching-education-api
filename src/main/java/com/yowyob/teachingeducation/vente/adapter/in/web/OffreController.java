@@ -3,17 +3,20 @@ package com.yowyob.teachingeducation.vente.adapter.in.web;
 import com.yowyob.teachingeducation.vente.application.port.in.GererOffreUseCase;
 import com.yowyob.teachingeducation.vente.application.port.in.GererOffreUseCase.FixerOffreCommande;
 import com.yowyob.teachingeducation.vente.application.port.in.GererOffreUseCase.OffrePublique;
+import com.yowyob.teachingeducation.vente.domain.ModeVente;
 import com.yowyob.teachingeducation.vente.domain.OffreVendeur;
 import com.yowyob.teachingeducation.vente.domain.UniteTarifee;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -48,17 +51,26 @@ public class OffreController {
     }
 
     public record PrixUniteRequete(@NotNull(message = "L'unité est obligatoire.") UUID uniteId,
-            @NotNull(message = "Le prix est obligatoire.") @PositiveOrZero(message = "Un prix est positif ou nul.") Long prixBase) {
+            @NotNull(message = "Le prix est obligatoire.") @PositiveOrZero(message = "Un prix est positif ou nul.")
+            @Max(value = UniteTarifee.PRIX_MAX, message = "Un prix ne dépasse pas 1 000 000 000 FCFA.") Long prixBase) {
     }
 
+    /**
+     * @param modeVente facultatif : MIXTE par défaut
+     * @param apercus   unités consultables gratuitement en aperçu public, facultatif
+     */
     public record FixerOffreRequete(
             @NotNull(message = "Le prix du cours complet est obligatoire.")
-            @PositiveOrZero(message = "Un prix est positif ou nul.") Long prixComplet,
-            @NotEmpty(message = "Fixez le prix de chaque unité.") @Size(max = 500) List<@Valid PrixUniteRequete> unites) {
+            @PositiveOrZero(message = "Un prix est positif ou nul.")
+            @Max(value = UniteTarifee.PRIX_MAX, message = "Un prix ne dépasse pas 1 000 000 000 FCFA.") Long prixComplet,
+            @NotEmpty(message = "Fixez le prix de chaque unité.") @Size(max = 500) List<@Valid PrixUniteRequete> unites,
+            ModeVente modeVente,
+            @Size(max = 500) Set<UUID> apercus) {
 
         FixerOffreCommande commande() {
             return new FixerOffreCommande(prixComplet,
-                    unites.stream().map(u -> new UniteTarifee(u.uniteId(), u.prixBase())).toList());
+                    unites.stream().map(u -> new UniteTarifee(u.uniteId(), u.prixBase())).toList(),
+                    modeVente == null ? ModeVente.MIXTE : modeVente, apercus == null ? Set.of() : apercus);
         }
     }
 
@@ -70,18 +82,18 @@ public class OffreController {
      * @param version version de l'offre, nulle si aucun prix n'est fixé
      */
     public record OffreReponse(UUID coursId, String vendeurId, boolean enVente, Integer version, Long prixComplet,
-            Long sommePrixBase, List<PrixUniteReponse> unites, Instant majLe) {
+            Long sommePrixBase, List<PrixUniteReponse> unites, String modeVente, Set<UUID> apercus, Instant majLe) {
 
         static OffreReponse de(OffrePublique o) {
             OffreVendeur offre = o.offre();
             if (offre == null) {
                 return new OffreReponse(o.cours().coursId(), o.cours().vendeurId(), false, null, null, null, List.of(),
-                        null);
+                        null, Set.of(), null);
             }
             return new OffreReponse(o.cours().coursId(), o.cours().vendeurId(), o.enVente(), offre.version(),
                     offre.prixComplet(), offre.offre().sommePrixBase(),
                     offre.unites().stream().map(u -> new PrixUniteReponse(u.uniteId(), u.prixBase())).toList(),
-                    offre.majLe());
+                    offre.modeVente().name(), offre.apercus(), offre.majLe());
         }
     }
 }

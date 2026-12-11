@@ -9,10 +9,14 @@ import java.util.Set;
  *   INITIE ──notification vérifiée──▶ CONFIRME
  *   INITIE ──refus ou annulation──▶ ECHOUE
  *   INITIE ──aucune nouvelle──▶ INCONNU ──rapprochement toutes les 15 min──▶ CONFIRME | ECHOUE
+ *   INITIE | INCONNU ──débit incohérent (montant, devise, référence)──▶ ANOMALIE
  * </pre>
+ *
+ * <p>ANOMALIE sort le paiement du rapprochement automatique : aucun droit n'est accordé, et un
+ * administrateur de la plateforme doit examiner le débit (CU10, exception 5d).
  */
 public enum EtatPaiement {
-    INITIE, INCONNU, CONFIRME, ECHOUE;
+    INITIE, INCONNU, CONFIRME, ECHOUE, ANOMALIE;
 
     /** États dont on attend encore l'issue auprès du prestataire. */
     public static final Set<EtatPaiement> EN_COURS = Set.of(INITIE, INCONNU);

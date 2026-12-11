@@ -49,11 +49,6 @@ class DevisRepositoryAdapter implements DevisRepositoryPort {
                 .one();
     }
 
-    @Override
-    public Mono<Void> supprimerDe(String acheteurId) {
-        return base.sql("DELETE FROM vente_devis WHERE acheteur_id = :acheteur").bind("acheteur", acheteurId).then();
-    }
-
     private DevisAchat lire(Readable l) {
         LigneDevis[] lignes = json.readValue(l.get("lignes", String.class), LigneDevis[].class);
         return new DevisAchat(l.get("id", UUID.class), l.get("acheteur_id", String.class), List.of(lignes),

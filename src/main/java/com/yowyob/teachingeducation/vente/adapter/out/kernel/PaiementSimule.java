@@ -12,7 +12,7 @@ import reactor.core.publisher.Mono;
 
 /**
  * Prestataire SIMULÉ, pour le développement, les tests et le « paiement de test » du jalon
- * ({@code teaching.vente.mode-paiement=SIMULE}, valeur par défaut). Aucun argent ne circule.
+ * ({@code teaching.vente.mode-paiement=SIMULE}). Aucun argent ne circule. Jamais en production.
  *
  * <p>Le numéro saisi choisit le scénario :
  * <ul>
@@ -23,7 +23,7 @@ import reactor.core.publisher.Mono;
  * </ul>
  */
 @Component
-@ConditionalOnProperty(prefix = "teaching.vente", name = "mode-paiement", havingValue = "SIMULE", matchIfMissing = true)
+@ConditionalOnProperty(prefix = "teaching.vente", name = "mode-paiement", havingValue = "SIMULE")
 class PaiementSimule implements PrestatairePaiementPort {
 
     static final String REFUS = "600000000";
@@ -38,8 +38,13 @@ class PaiementSimule implements PrestatairePaiementPort {
     }
 
     @Override
-    public Mono<String> demanderDebit(Paiement paiement, String libelle) {
+    public Mono<String> creerSession(Paiement paiement, String libelle) {
         return Mono.just("simulation-" + paiement.cleIdempotence());
+    }
+
+    @Override
+    public Mono<Void> demanderDebit(Paiement paiement) {
+        return Mono.empty();
     }
 
     @Override

@@ -50,6 +50,10 @@ public record Offre(UUID coursId, List<UniteTarifee> unites, long prixComplet) {
         long s = unites.stream().mapToLong(UniteTarifee::prixBase).sum();
         List<String> codes = new ArrayList<>();
         List<String> messages = new ArrayList<>();
+        if (prixComplet > UniteTarifee.PRIX_MAX) {
+            throw new OffreInvalideException(OffreInvalideException.PRIX_TROP_ELEVE,
+                    "Un prix ne dépasse pas " + UniteTarifee.PRIX_MAX + " FCFA.");
+        }
         if (s <= 0 || prixComplet <= 0) {
             codes.add(OffreInvalideException.OFFRE_GRATUITE);
             messages.add("Fixez au moins un prix d'unité et le prix du cours complet, ou rendez le cours gratuit.");

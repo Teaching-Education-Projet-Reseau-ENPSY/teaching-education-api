@@ -24,13 +24,19 @@ info:
        `coursComplet: true` et redemande un devis.
     2. `POST /api/vente/commandes` avec le `devisId` : contrôle du prix garanti (409
        `PRIX_GARANTI_EXPIRE`) et des droits (409 `DROITS_MODIFIES` si un autre achat a eu lieu
-       depuis le devis), réservation des unités (409 `UNITE_DEJA_RESERVEE`), déduction de l'avoir.
+       depuis le devis), **une seule commande en attente par cours** (409 `COMMANDE_EN_COURS` :
+       sinon plusieurs commandes calculées sur les mêmes achats passés dépasseraient ensemble le
+       prix du cours complet), déduction de l'avoir.
        Une sous-commande par vendeur. Si l'avoir couvre tout, la commande est **payée d'emblée**
        (`etat: PAYEE`). Rejouer la validation du même devis renvoie la même commande (200).
     3. `POST /api/vente/commandes/{id}/paiements` (MTN ou ORANGE, numéro) : demande de débit sur le
-       téléphone de l'apprenant. Rejouer renvoie le paiement en cours (200), sans second débit.
+       téléphone de l'apprenant. Rejouer avec le même numéro renvoie le paiement en cours (200), sans
+       second débit, même en double clic. Un autre numéro ou opérateur pendant un paiement en cours :
+       409 `PAIEMENT_DEJA_EN_COURS` (attendre son issue ou l'expiration de la commande).
     4. Au retour de l'apprenant : `POST /api/vente/paiements/{id}/verification`. Sans nouvelle, le
-       paiement passe `INCONNU` et le serveur interroge le prestataire toutes les 15 minutes.
+       paiement passe `INCONNU` et le serveur interroge le prestataire toutes les 15 minutes. Un débit
+       incohérent (montant, devise ou référence) passe `ANOMALIE` : aucun droit, sorti du
+       rapprochement, listé pour l'administrateur (`GET /api/vente/admin/paiements-en-anomalie`).
     5. Paiement confirmé : commande `PAYEE`, facture émise, événement `vente.paiement.confirme`
        (M8 crée les droits). Sans confirmation sous 24 heures, la commande expire.
 
@@ -39,7 +45,10 @@ info:
     porté à l'**avoir** de l'apprenant (`etat: COMPENSEE`), déduit de ses commandes suivantes,
     jamais versé en argent (règle 3.3).
 
-    **Prestataire simulé** (`teaching.vente.mode-paiement=SIMULE`, développement et jalon) : le
+    **Mode de paiement obligatoire** : `VENTE_MODE_PAIEMENT` (SIMULE ou KERNEL) n'a pas de valeur par
+    défaut ; s'il manque, l'application refuse de démarrer.
+
+    **Prestataire simulé** (`VENTE_MODE_PAIEMENT=SIMULE`, développement et jalon) : le
     numéro choisit le scénario. `600000000` refus ; `600000001` aucune nouvelle (paiement inconnu) ;
     `600000002` débit incohérent (anomalie, aucun droit) ; tout autre numéro valide : confirmé.
 
@@ -51,8 +60,16 @@ info:
     | `vente.paiement.converti_en_avoir` | M8 (écriture AVOIR) | `paiement-avoir:<paiementId>` | paiementId, commandeId, acheteurId, montantXaf, convertiLe |
 
     **Événements reçus** : `catalogue.cours.publie` (coursId, version, vendeurId, unites[]) et
-    `catalogue.cours.retire` (coursId, version) de M6 ; `comptes.compte.supprime` de M2 (numéros
-    Mobile Money effacés, commandes et factures conservées).
+    `catalogue.cours.retire` (coursId, version) de M6 — un retrait reçu avant la publication de la
+    même version l'emporte ; `comptes.compte.supprime` de M2 : dès qu'aucun paiement n'est en
+    cours, l'identifiant de l'acheteur est remplacé par un alias anonyme dans les commandes,
+    paiements, factures et avoirs (conservés : obligation comptable) ; numéros, devis et
+    réservations sont effacés. Tant qu'un paiement est en cours, l'événement est représenté plus
+    tard.
+
+    **Factures** : une par commande payée, numérotation continue (compteur verrouillé dans la
+    transaction du règlement). Facture PDF par vendeur envoyée par e-mail (RF-VTE-07, Should) : à
+    prévoir avec M9.
 
     **Paramètres à valider** (modèle mathématique, § 8.1) : seuil de proposition 90 %, garantie
     15 minutes, expiration 24 heures, usage de l'avoir sur tout cours.
@@ -109,7 +126,8 @@ paths:
         '422':
           description: |
             Offre refusée : PRIX_COMPLET_TROP_BAS, PRIX_COMPLET_TROP_HAUT,
-            UNITE_PLUS_CHERE_QUE_LE_COURS, OFFRE_GRATUITE, UNITE_EN_DOUBLE, UNITES_DU_COURS
+            UNITE_PLUS_CHERE_QUE_LE_COURS, OFFRE_GRATUITE, UNITE_EN_DOUBLE, UNITES_DU_COURS,
+            PRIX_TROP_ELEVE, APERCU_HORS_COURS
           content:
             application/json:
               schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
@@ -137,8 +155,9 @@ paths:
         '404': { $ref: '#/components/responses/CoursIntrouvable' }
         '422':
           description: |
-            ARTICLE_DEJA_POSSEDE (CU28 1a), COURS_NON_DISPONIBLE (retiré), OFFRE_INDISPONIBLE (prix
-            non fixés), UNITE_INCONNUE, PROPRE_COURS
+            ARTICLE_DEJA_POSSEDE (CU28 1a ; y compris une unité ajoutée après l'achat du cours complet,
+            acquise sans frais, règle 2.6), COURS_NON_DISPONIBLE (retiré), OFFRE_INDISPONIBLE (prix
+            non fixés), UNITE_INCONNUE, PROPRE_COURS, MODE_VENTE_COMPLET, MODE_VENTE_UNITES
           content:
             application/json:
               schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
@@ -184,7 +203,7 @@ paths:
         '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
         '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
         '409':
-          description: PRIX_GARANTI_EXPIRE (3b), DROITS_MODIFIES (3c), UNITE_DEJA_RESERVEE (3d)
+          description: PRIX_GARANTI_EXPIRE (3b), DROITS_MODIFIES (3c), COMMANDE_EN_COURS (3d, une commande en attente par cours)
           content:
             application/json:
               schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
@@ -249,7 +268,9 @@ paths:
         '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
         '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
         '409':
-          description: COMMANDE_NON_PAYABLE (expirée, échouée, déjà réglée)
+          description: |
+            COMMANDE_NON_PAYABLE (expirée, échouée, déjà réglée) ; PAIEMENT_DEJA_EN_COURS (un paiement
+            de la commande est en cours avec un autre numéro ou opérateur)
           content:
             application/json:
               schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
@@ -289,6 +310,32 @@ paths:
               schema: { $ref: '#/components/schemas/PaiementReponse' }
         '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
         '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+
+  /api/vente/admin/paiements-en-anomalie:
+    get:
+      summary: Paiements en anomalie, à examiner — administrateur de la plateforme
+      description: |
+        Débit rapporté par le prestataire dont le montant, la devise ou la référence ne concordent
+        pas (CU10, 5d). Aucun droit n'a été accordé ; le paiement n'est plus rapproché
+        automatiquement.
+      parameters:
+        - $ref: 'exemple.yaml#/components/parameters/Page'
+        - $ref: 'exemple.yaml#/components/parameters/Taille'
+      responses:
+        '200':
+          description: Page de paiements
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  elements: { type: array, items: { $ref: '#/components/schemas/PaiementReponse' } }
+                  page: { type: integer }
+                  taille: { type: integer }
+                  total: { type: integer, format: int64 }
+                  pages: { type: integer }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
 
   /api/vente/commandes/{commandeId}/facture:
     parameters:
@@ -360,6 +407,7 @@ components:
       type: integer
       format: int64
       minimum: 0
+      maximum: 1000000000
       description: Francs CFA (XAF), sans subdivision
     FixerOffreRequete:
       type: object
@@ -375,6 +423,18 @@ components:
             properties:
               uniteId: { type: string, format: uuid }
               prixBase: { $ref: '#/components/schemas/Montant' }
+        modeVente:
+          type: string
+          enum: [COMPLET, UNITES, MIXTE]
+          default: MIXTE
+          description: |
+            COMPLET : vendu en entier seulement ; UNITES : à l'unité seulement (pas d'article
+            « cours complet », pas de proposition) ; MIXTE : tout, avec proposition à 90 %.
+        apercus:
+          type: array
+          maxItems: 500
+          description: Unités consultables gratuitement en aperçu public (servi par le catalogue, M6)
+          items: { type: string, format: uuid }
       example:
         prixComplet: 11000
         unites:
@@ -390,6 +450,8 @@ components:
         version: { type: integer, nullable: true }
         prixComplet: { type: integer, format: int64, nullable: true }
         sommePrixBase: { type: integer, format: int64, nullable: true }
+        modeVente: { type: string, enum: [COMPLET, UNITES, MIXTE], nullable: true }
+        apercus: { type: array, items: { type: string, format: uuid } }
         unites:
           type: array
           items:
@@ -415,7 +477,7 @@ components:
                 type: array
                 description: Unités choisies (une section = ses unités). Ignoré si coursComplet.
                 items: { type: string, format: uuid }
-              coursComplet: { type: boolean, default: false }
+              coursComplet: { type: boolean, default: false, description: Facultatif }
     LigneDevis:
       type: object
       properties:
@@ -492,7 +554,7 @@ components:
       properties:
         id: { type: string, format: uuid }
         commandeId: { type: string, format: uuid }
-        etat: { type: string, enum: [INITIE, INCONNU, CONFIRME, ECHOUE] }
+        etat: { type: string, enum: [INITIE, INCONNU, CONFIRME, ECHOUE, ANOMALIE] }
         operateur: { type: string, enum: [MTN, ORANGE, AVOIR] }
         numeroMasque: { type: string, example: '6•••••456', nullable: true }
         montant: { $ref: '#/components/schemas/Montant' }
