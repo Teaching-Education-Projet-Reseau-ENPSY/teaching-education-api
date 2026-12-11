@@ -99,8 +99,8 @@ Toute modification d'une charge publiée se fait en **ajoutant** des champs, jam
 
 | Type | Émetteur | Abonnés | Clé d'idempotence | Charge (champs minimaux) |
 |---|---|---|---|---|
-| `vente.paiement.confirme` | M7 | M8 (droits, registre), M9 (notification) | `paiement-confirme:<paiementId>` | paiementId, commandeId, acheteurId, montantXaf, sousCommandes[vendeurId, montantXaf, unites[]] |
-| `vente.paiement.converti_en_avoir` | M7 | M8 (avoir) | `paiement-avoir:<paiementId>` | paiementId, commandeId, acheteurId, montantXaf |
+| `vente.paiement.confirme` | M7 | M8 (droits, registre), M9 (notification) | `paiement-confirme:<paiementId>` | paiementId, commandeId, acheteurId, montantXaf, sousCommandes[vendeurId, montantXaf, unites[]] ; ajoutés par M7 : avoirUtiliseXaf, montantTotalXaf, operateur, confirmeLe, sousCommandes[].lignes[coursId, uniteIds[], coursComplet, montantXaf] |
+| `vente.paiement.converti_en_avoir` | M7 | M8 (avoir) | `paiement-avoir:<paiementId>` | paiementId, commandeId, acheteurId, montantXaf, convertiLe |
 | `campus.inscription.creee` | M4 | M8 (droit campus) | `inscription-creee:<inscriptionId>` | inscriptionId, institutionId, etudiantId, programmeVersionId |
 | `campus.inscription.retiree` | M4 | M8 (révocation du droit) | `inscription-retiree:<inscriptionId>` | inscriptionId, institutionId, etudiantId |
 | `campus.inscription.suspendue` | M4 | M8 (droit campus gelé), M5 (plus de quiz ni de dépôt) | `inscription-suspendue:<inscriptionId>:<depuis>` | inscriptionId, institutionId, etudiantId, depuis |
