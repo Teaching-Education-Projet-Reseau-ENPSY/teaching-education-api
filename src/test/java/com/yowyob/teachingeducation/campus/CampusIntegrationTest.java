@@ -10,8 +10,6 @@ import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
-import com.yowyob.teachingeducation.campus.application.port.out.NotificationClassePort;
-import com.yowyob.teachingeducation.campus.domain.RessourceClasse;
 import com.yowyob.teachingeducation.kernel.KernelClientProperties;
 import com.yowyob.teachingeducation.shared.autorisation.application.port.in.GererAutorisationsUseCase;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
@@ -23,7 +21,6 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -42,7 +39,6 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
-import reactor.core.publisher.Mono;
 
 @Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
@@ -53,7 +49,6 @@ class CampusIntegrationTest {
 
     static final String TENANT = "tenant-campus-test";
     static final RSAKey CLE = genererCle();
-    static final List<List<String>> DESTINATAIRES_NOTIFIES = new CopyOnWriteArrayList<>();
 
     @Container
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
@@ -79,19 +74,6 @@ class CampusIntegrationTest {
             decodeur.setJwtValidator(SecuriteConfiguration.validateurs(proprietes, kernel.tenantId()));
             return decodeur;
         }
-
-        @Bean
-        @Primary
-        NotificationClassePort notificationClasseDeTest() {
-            return new NotificationClassePort() {
-                @Override
-                public Mono<Void> notifierPublicationRessource(
-                        UUID institutionId, UUID classeId, RessourceClasse ressource, List<String> destinatairesIds) {
-                    DESTINATAIRES_NOTIFIES.add(List.copyOf(destinatairesIds));
-                    return Mono.empty();
-                }
-            };
-        }
     }
 
     @Value("${local.server.port}")
@@ -109,7 +91,6 @@ class CampusIntegrationTest {
 
     @BeforeEach
     void preparer() {
-        DESTINATAIRES_NOTIFIES.clear();
         client = WebTestClient.bindToServer().baseUrl("http://localhost:" + port)
                 .responseTimeout(Duration.ofSeconds(20)).build();
         institutionA = UUID.randomUUID();
@@ -216,6 +197,13 @@ class CampusIntegrationTest {
                 .expectBody(Map.class).returnResult().getResponseBody();
         assertThat(progV2.get("version")).isEqualTo(2);
         assertThat(progV2.get("etat")).isEqualTo("BROUILLON");
+
+        // Point 6 : un second appel à nouvelle-version sur le même programme est refusé (409 Conflit)
+        client.post().uri("/api/campus/programmes/{id}/nouvelle-version", progA)
+                .headers(h -> h.setBearerAuth(jeton("admin-a")))
+                .header("X-Institution-Id", institutionA.toString())
+                .exchange()
+                .expectStatus().isEqualTo(409);
 
         // 3. Inscription valide d'un étudiant de l'institution à un programme publié
         client.post().uri("/api/campus/inscriptions")
@@ -365,12 +353,31 @@ class CampusIntegrationTest {
                 .exchange()
                 .expectStatus().isForbidden();
 
-        // 7. formateur-a1 dépose une ressource (BROUILLON) avec type FICHE_DE_COURS
+        // Point 4 : validation du fichierId via M9 (GererFichiersUseCase)
+        client.post().uri("/api/campus/classes/{classeId}/ressources", classeA)
+                .headers(h -> h.setBearerAuth(jeton("formateur-a1")))
+                .header("X-Institution-Id", institutionA.toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("titre", "Fichier mal formé", "type", "FICHE_DE_COURS", "fichierId", "pas-un-uuid"))
+                .exchange()
+                .expectStatus().isBadRequest();
+
+        client.post().uri("/api/campus/classes/{classeId}/ressources", classeA)
+                .headers(h -> h.setBearerAuth(jeton("formateur-a1")))
+                .header("X-Institution-Id", institutionA.toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("titre", "Fichier inconnu", "type", "FICHE_DE_COURS", "fichierId", UUID.randomUUID().toString()))
+                .exchange()
+                .expectStatus().isNotFound();
+
+        UUID fichierValideId = insererFichierPlateforme(institutionA, "formateur-a1");
+
+        // 7. formateur-a1 dépose une ressource (BROUILLON) avec type FICHE_DE_COURS et un fichierId validé par M9
         String ressourceId = client.post().uri("/api/campus/classes/{classeId}/ressources", classeA)
                 .headers(h -> h.setBearerAuth(jeton("formateur-a1")))
                 .header("X-Institution-Id", institutionA.toString())
                 .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(Map.of("titre", "Support Cours 1", "type", "FICHE_DE_COURS"))
+                .bodyValue(Map.of("titre", "Support Cours 1", "type", "FICHE_DE_COURS", "fichierId", fichierValideId.toString()))
                 .exchange()
                 .expectStatus().isCreated()
                 .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
@@ -385,15 +392,14 @@ class CampusIntegrationTest {
                 .expectBody(Map.class).returnResult().getResponseBody();
         assertThat((List<?>) ressourcesAvantPub.get("elements")).isEmpty();
 
-        // Publication via PATCH …/publication -> seul etudiant-a1 (étudiant actif) est notifié, pas formateur-a1
+        // Point 3 : publication via PATCH …/publication -> notification réelle M9 pour etudiant-a1 uniquement
         client.patch().uri("/api/campus/classes/{classeId}/ressources/{ressourceId}/publication", classeA, ressourceId)
                 .headers(h -> h.setBearerAuth(jeton("formateur-a1")))
                 .header("X-Institution-Id", institutionA.toString())
                 .exchange()
                 .expectStatus().isOk();
 
-        assertThat(DESTINATAIRES_NOTIFIES).hasSize(1);
-        assertThat(DESTINATAIRES_NOTIFIES.getFirst()).containsExactly("etudiant-a1");
+        assertThat(destinatairesNotifiesM9(institutionA)).containsExactly("etudiant-a1");
 
         Map<?, ?> ressourcesApresPub = client.get().uri("/api/campus/classes/{classeId}/ressources", classeA)
                 .headers(h -> h.setBearerAuth(jeton("etudiant-a1")))
@@ -451,7 +457,7 @@ class CampusIntegrationTest {
                 .exchange()
                 .expectStatus().isOk();
 
-        assertThat(DESTINATAIRES_NOTIFIES).hasSize(1);
+        assertThat(destinatairesNotifiesM9(institutionA)).hasSize(1);
 
         // Réactivation : l'accès revient immédiatement, la classe réapparaît ET publie campus.inscription.reactivee
         client.patch().uri("/api/campus/inscriptions/{id}/etat", inscriptionId)
@@ -516,6 +522,57 @@ class CampusIntegrationTest {
                 .header("X-Institution-Id", institutionA.toString())
                 .exchange()
                 .expectStatus().isForbidden();
+
+        // Point 5 : réinscription possible après annulation (réactive l'inscription)
+        Map<?, ?> reinscription = client.post().uri("/api/campus/inscriptions")
+                .headers(h -> h.setBearerAuth(jeton("admin-a")))
+                .header("X-Institution-Id", institutionA.toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("etudiantId", "etudiant-a1", "programmeId", progA))
+                .exchange()
+                .expectStatus().isCreated()
+                .expectBody(Map.class).returnResult().getResponseBody();
+        assertThat(reinscription.get("id")).isEqualTo(inscriptionId);
+        assertThat(reinscription.get("etat")).isEqualTo("ACTIVE");
+
+        assertThat(typesEvenementsPublies(institutionA))
+                .containsExactly(
+                        "campus.inscription.creee",
+                        "campus.inscription.suspendue",
+                        "campus.inscription.reactivee",
+                        "campus.inscription.retiree",
+                        "campus.inscription.reactivee");
+    }
+
+    private UUID insererFichierPlateforme(UUID institutionId, String proprietaireId) {
+        UUID id = UUID.randomUUID();
+        baseDeDonnees.sql("""
+                INSERT INTO plateforme_fichier
+                (id, kernel_file_id, institution_id, proprietaire_id, usage, nom, type_mime, taille_octets, cree_le)
+                VALUES (:id, :kfid, :inst, :prop, 'SUPPORT_COURS', 'cours1.pdf', 'application/pdf', 1024, :creeLe)
+                """)
+                .bind("id", id)
+                .bind("kfid", "kernel-" + id)
+                .bind("inst", institutionId)
+                .bind("prop", proprietaireId)
+                .bind("creeLe", Instant.now())
+                .fetch()
+                .rowsUpdated()
+                .block();
+        return id;
+    }
+
+    private List<String> destinatairesNotifiesM9(UUID institutionId) {
+        return baseDeDonnees.sql("""
+                SELECT destinataire_id FROM plateforme_notification
+                WHERE institution_id = :inst AND modele = 'RESSOURCE_DISPONIBLE'
+                ORDER BY cree_le ASC
+                """)
+                .bind("inst", institutionId)
+                .map((row, meta) -> row.get("destinataire_id", String.class))
+                .all()
+                .collectList()
+                .block();
     }
 
     private List<String> typesEvenementsPublies(UUID institutionId) {

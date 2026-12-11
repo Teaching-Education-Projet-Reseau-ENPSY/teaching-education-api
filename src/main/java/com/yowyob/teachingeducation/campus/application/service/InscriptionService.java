@@ -79,13 +79,29 @@ public class InscriptionService implements GererInscriptionsUseCase {
                                         "Impossible d'inscrire un étudiant à un programme non publié."));
                             }
                             return verifierEtudiantInstitution(ctx.institutionId(), etudiantIdNormalise)
-                                    .then(inscriptions.existeInscription(ctx.institutionId(), etudiantIdNormalise, p.id()))
-                                    .flatMap(existe -> {
-                                        if (existe) {
+                                    .then(inscriptions.trouverParEtudiantEtProgramme(ctx.institutionId(), etudiantIdNormalise, p.id()))
+                                    .flatMap(existante -> {
+                                        if (existante.etat() != EtatInscription.ANNULEE) {
                                             return Mono.error(new Erreurs.Conflit(
                                                     "INSCRIPTION_EXISTANTE",
                                                     "Cet étudiant est déjà inscrit à ce programme."));
                                         }
+                                        Inscription reactivee = existante.reinscrire();
+                                        Instant depuis = Instant.now(horloge);
+                                        return transactions.transactional(
+                                                inscriptions.mettreAJour(reactivee)
+                                                        .flatMap(saved -> evenements.publier(EvenementAPublier.de(
+                                                                        "campus.inscription.reactivee",
+                                                                        "inscription-reactivee:" + saved.id() + ":" + depuis,
+                                                                        ctx.institutionId(),
+                                                                        new InscriptionSuspendueOuReactiveeCharge(
+                                                                                saved.id(),
+                                                                                saved.institutionId(),
+                                                                                saved.etudiantId(),
+                                                                                depuis)))
+                                                                .thenReturn(saved)));
+                                    })
+                                    .switchIfEmpty(Mono.defer(() -> {
                                         Inscription nouvelle = Inscription.nouvelle(ctx.institutionId(), etudiantIdNormalise, p.id());
                                         return transactions.transactional(
                                                 inscriptions.enregistrer(nouvelle)
@@ -99,7 +115,7 @@ public class InscriptionService implements GererInscriptionsUseCase {
                                                                                 saved.etudiantId(),
                                                                                 saved.programmeId())))
                                                                 .thenReturn(saved)));
-                                    });
+                                    }));
                         }));
     }
 

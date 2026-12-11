@@ -1,4 +1,4 @@
-  openapi: 3.0.3
+openapi: 3.0.3
 info:
   title: Module campus (M4) — Programmes, Classes Virtuelles, Inscriptions & Ressources
   version: 1.0.0

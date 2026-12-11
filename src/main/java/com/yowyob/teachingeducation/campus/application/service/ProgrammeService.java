@@ -14,6 +14,7 @@ import com.yowyob.teachingeducation.shared.web.Erreurs;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import com.yowyob.teachingeducation.shared.web.PageReponse;
 import java.util.UUID;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Flux;
@@ -98,9 +99,22 @@ public class ProgrammeService implements GererProgrammesUseCase {
                             Programme copie = source.nouvelleVersion(
                                     commande == null ? null : commande.intitule(),
                                     commande == null ? null : commande.annee());
-                            return transactions.transactional(
-                                    programmes.enregistrer(copie)
-                                            .flatMap(nouveauProg -> copierStructure(source, nouveauProg).thenReturn(nouveauProg)));
+                            return programmes.existeVersion(ctx.institutionId(), copie.programmeOrigineId(), copie.version())
+                                    .flatMap(existe -> {
+                                        if (existe) {
+                                            return Mono.error(new Erreurs.Conflit(
+                                                    "VERSION_PROGRAMME_EXISTANTE",
+                                                    "La version " + copie.version() + " de ce programme existe déjà."));
+                                        }
+                                        return transactions.transactional(
+                                                programmes.enregistrer(copie)
+                                                        .flatMap(nouveauProg -> copierStructure(source, nouveauProg).thenReturn(nouveauProg)))
+                                                .onErrorMap(
+                                                        DataIntegrityViolationException.class,
+                                                        e -> new Erreurs.Conflit(
+                                                                "VERSION_PROGRAMME_EXISTANTE",
+                                                                "La version " + copie.version() + " de ce programme existe déjà."));
+                                    });
                         }));
     }
 

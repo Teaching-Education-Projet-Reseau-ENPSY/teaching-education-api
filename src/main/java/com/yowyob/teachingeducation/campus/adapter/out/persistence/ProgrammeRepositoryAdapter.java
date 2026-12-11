@@ -47,6 +47,15 @@ class ProgrammeRepositoryAdapter implements ProgrammeRepositoryPort {
     }
 
     @Override
+    public Mono<Boolean> existeVersion(UUID institutionId, UUID programmeOrigineId, int version) {
+        return template.exists(
+                query(dans(institutionId)
+                        .and("programme_origine_id").is(programmeOrigineId)
+                        .and("version").is(version)),
+                ProgrammeEntity.class);
+    }
+
+    @Override
     public Flux<Programme> page(UUID institutionId, PageDemandee page) {
         return template.select(ProgrammeEntity.class)
                 .matching(query(dans(institutionId))
@@ -119,11 +128,13 @@ class ProgrammeRepositoryAdapter implements ProgrammeRepositoryPort {
     }
 
     private static ProgrammeEntity versEntite(Programme p) {
-        return new ProgrammeEntity(p.id(), p.institutionId(), p.intitule(), p.annee(), p.version(), p.etat().name(), p.creeLe());
+        return new ProgrammeEntity(
+                p.id(), p.institutionId(), p.programmeOrigineId(), p.intitule(), p.annee(), p.version(), p.etat().name(), p.creeLe());
     }
 
     private static Programme versDomaine(ProgrammeEntity e) {
-        return new Programme(e.id(), e.institutionId(), e.intitule(), e.annee(), e.version(), EtatProgramme.valueOf(e.etat()), e.creeLe());
+        return new Programme(
+                e.id(), e.institutionId(), e.programmeOrigineId(), e.intitule(), e.annee(), e.version(), EtatProgramme.valueOf(e.etat()), e.creeLe());
     }
 
     private static UniteEnseignementEntity versEntite(UniteEnseignement ue) {

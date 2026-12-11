@@ -45,6 +45,17 @@ class InscriptionRepositoryAdapter implements InscriptionRepositoryPort {
     }
 
     @Override
+    public Mono<Inscription> trouverParEtudiantEtProgramme(UUID institutionId, String etudiantId, UUID programmeId) {
+        String idNormalise = etudiantId == null ? "" : etudiantId.trim();
+        return template.selectOne(
+                query(dans(institutionId)
+                        .and("etudiant_id").is(idNormalise)
+                        .and("programme_id").is(programmeId)),
+                InscriptionEntity.class)
+                .map(InscriptionRepositoryAdapter::versDomaine);
+    }
+
+    @Override
     public Mono<Boolean> existeInscription(UUID institutionId, String etudiantId, UUID programmeId) {
         String idNormalise = etudiantId == null ? "" : etudiantId.trim();
         return template.exists(

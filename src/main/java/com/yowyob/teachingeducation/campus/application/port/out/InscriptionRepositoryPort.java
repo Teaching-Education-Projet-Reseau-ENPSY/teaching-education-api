@@ -14,6 +14,8 @@ public interface InscriptionRepositoryPort {
 
     Mono<Inscription> trouver(UUID inscriptionId, UUID institutionId);
 
+    Mono<Inscription> trouverParEtudiantEtProgramme(UUID institutionId, String etudiantId, UUID programmeId);
+
     Mono<Boolean> existeInscription(UUID institutionId, String etudiantId, UUID programmeId);
 
     Mono<Boolean> existeInscriptionActive(UUID institutionId, String etudiantId, UUID programmeId);

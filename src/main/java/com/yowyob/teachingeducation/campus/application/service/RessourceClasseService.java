@@ -10,6 +10,7 @@ import com.yowyob.teachingeducation.campus.domain.ClasseVirtuelle;
 import com.yowyob.teachingeducation.campus.domain.EtatRessource;
 import com.yowyob.teachingeducation.campus.domain.RessourceClasse;
 import com.yowyob.teachingeducation.campus.domain.RoleClasse;
+import com.yowyob.teachingeducation.plateforme.application.port.in.GererFichiersUseCase;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
 import com.yowyob.teachingeducation.shared.securite.ContexteInstitution;
 import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
@@ -28,26 +29,52 @@ public class RessourceClasseService implements GererRessourcesClasseUseCase {
     private final RessourceClasseRepositoryPort ressources;
     private final InscriptionRepositoryPort inscriptions;
     private final NotificationClassePort notifications;
+    private final GererFichiersUseCase fichiers;
 
     public RessourceClasseService(
             ContexteRequete contexte,
             ClasseVirtuelleRepositoryPort classes,
             RessourceClasseRepositoryPort ressources,
             InscriptionRepositoryPort inscriptions,
-            NotificationClassePort notifications) {
+            NotificationClassePort notifications,
+            GererFichiersUseCase fichiers) {
         this.contexte = contexte;
         this.classes = classes;
         this.ressources = ressources;
         this.inscriptions = inscriptions;
         this.notifications = notifications;
+        this.fichiers = fichiers;
     }
 
     @Override
     public Mono<RessourceClasse> ajouterRessource(UUID classeId, CreerRessourceCommande commande) {
         return contexte.institution(RoleCampus.ADMINISTRATEUR, RoleCampus.FORMATEUR)
                 .flatMap(ctx -> verifierEditionClasse(ctx, classeId)
-                        .then(ressources.enregistrer(RessourceClasse.nouvelle(
-                                ctx.institutionId(), classeId, commande.titre(), commande.type(), commande.echeance(), commande.fichierId()))));
+                        .then(verifierFichier(commande.fichierId()))
+                        .flatMap(fichierValide -> ressources.enregistrer(RessourceClasse.nouvelle(
+                                ctx.institutionId(),
+                                classeId,
+                                commande.titre(),
+                                commande.type(),
+                                commande.echeance(),
+                                fichierValide.isEmpty() ? null : fichierValide))));
+    }
+
+    private Mono<String> verifierFichier(String fichierId) {
+        if (fichierId == null || fichierId.isBlank()) {
+            return Mono.just("");
+        }
+        String normalise = fichierId.trim();
+        UUID uuid;
+        try {
+            uuid = UUID.fromString(normalise);
+        } catch (IllegalArgumentException e) {
+            return Mono.error(new Erreurs.RequeteInvalide(
+                    "FICHIER_INVALIDE",
+                    "L'identifiant du fichier joint doit être un UUID valide."));
+        }
+        return fichiers.consulter(uuid)
+                .map(f -> f.id().toString());
     }
 
     @Override

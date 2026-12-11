@@ -386,3 +386,24 @@ databaseChangeLog:
             referencedTableName: campus_classe_virtuelle
             referencedColumnNames: id
             onDelete: CASCADE
+
+  - changeSet:
+      id: campus-002-unicite-version-programme
+      author: M4
+      changes:
+        - addColumn:
+            tableName: campus_programme
+            columns:
+              - column:
+                  name: programme_origine_id
+                  type: uuid
+        - addForeignKeyConstraint:
+            baseTableName: campus_programme
+            baseColumnNames: programme_origine_id
+            constraintName: fk_campus_programme_origine
+            referencedTableName: campus_programme
+            referencedColumnNames: id
+        - addUniqueConstraint:
+            tableName: campus_programme
+            columnNames: institution_id, programme_origine_id, version
+            constraintName: uq_campus_programme_origine_version
