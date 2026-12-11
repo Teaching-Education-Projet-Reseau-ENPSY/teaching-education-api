@@ -71,10 +71,10 @@ public class RessourceClasseService implements GererRessourcesClasseUseCase {
     public Mono<RessourceClasse> publierRessource(UUID classeId, UUID ressourceId) {
         return contexte.institution(RoleCampus.ADMINISTRATEUR, RoleCampus.FORMATEUR)
                 .flatMap(ctx -> verifierEditionClasse(ctx, classeId)
-                        .then(ressources.trouver(ressourceId, classeId, ctx.institutionId()))
-                        .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Ressource pédagogique introuvable.")))
-                        .flatMap(r -> ressources.mettreAJour(r.publier()))
-                        .flatMap(publiee -> notifierMembres(ctx.institutionId(), classeId, publiee).thenReturn(publiee)));
+                        .flatMap(classe -> ressources.trouver(ressourceId, classeId, ctx.institutionId())
+                                .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Ressource pédagogique introuvable.")))
+                                .flatMap(r -> ressources.mettreAJour(r.publier()))
+                                .flatMap(publiee -> notifierEtudiantsActifs(ctx.institutionId(), classe, publiee).thenReturn(publiee))));
     }
 
     @Override
@@ -86,16 +86,16 @@ public class RessourceClasseService implements GererRessourcesClasseUseCase {
                         .flatMap(r -> ressources.supprimer(r.id(), classeId, ctx.institutionId())));
     }
 
-    private Mono<Void> verifierEditionClasse(ContexteInstitution ctx, UUID classeId) {
+    private Mono<ClasseVirtuelle> verifierEditionClasse(ContexteInstitution ctx, UUID classeId) {
         return classes.trouver(classeId, ctx.institutionId())
                 .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Classe virtuelle introuvable.")))
                 .flatMap(c -> {
                     if (ctx.a(RoleCampus.ADMINISTRATEUR)) {
-                        return Mono.empty();
+                        return Mono.just(c);
                     }
                     return classes.existeMembre(ctx.institutionId(), c.id(), ctx.utilisateurId(), RoleClasse.FORMATEUR)
                             .flatMap(affecte -> affecte
-                                    ? Mono.empty()
+                                    ? Mono.just(c)
                                     : Mono.error(new Erreurs.AccesRefuse("Vous n'êtes pas affecté comme formateur sur cette classe.")));
                 });
     }
@@ -125,13 +125,17 @@ public class RessourceClasseService implements GererRessourcesClasseUseCase {
                 });
     }
 
-    private Mono<Void> notifierMembres(UUID institutionId, UUID classeId, RessourceClasse ressource) {
-        return classes.listerMembres(classeId, institutionId)
+    private Mono<Void> notifierEtudiantsActifs(UUID institutionId, ClasseVirtuelle classe, RessourceClasse ressource) {
+        return classes.listerMembres(classe.id(), institutionId)
+                .filter(membre -> membre.role() == RoleClasse.ETUDIANT)
                 .map(ClasseMembre::utilisateurId)
                 .distinct()
+                .filterWhen(etudiantId -> classe.programmeId() == null
+                        ? Mono.just(true)
+                        : inscriptions.existeInscriptionActive(institutionId, etudiantId, classe.programmeId()))
                 .collectList()
                 .flatMap(destinataires -> destinataires.isEmpty()
                         ? Mono.empty()
-                        : notifications.notifierPublicationRessource(institutionId, classeId, ressource, destinataires));
+                        : notifications.notifierPublicationRessource(institutionId, classe.id(), ressource, destinataires));
     }
 }

@@ -24,6 +24,10 @@ public interface ClasseVirtuelleRepositoryPort {
 
     Mono<Long> compterPourMembre(UUID institutionId, String utilisateurId);
 
+    Flux<ClasseVirtuelle> pagePourEtudiantActif(UUID institutionId, String etudiantId, PageDemandee page);
+
+    Mono<Long> compterPourEtudiantActif(UUID institutionId, String etudiantId);
+
     Mono<ClasseMembre> enregistrerMembre(ClasseMembre membre);
 
     Mono<Boolean> existeMembre(UUID institutionId, UUID classeId, String utilisateurId, RoleClasse role);

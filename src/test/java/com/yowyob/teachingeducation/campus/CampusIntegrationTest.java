@@ -10,6 +10,8 @@ import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
+import com.yowyob.teachingeducation.campus.application.port.out.NotificationClassePort;
+import com.yowyob.teachingeducation.campus.domain.RessourceClasse;
 import com.yowyob.teachingeducation.kernel.KernelClientProperties;
 import com.yowyob.teachingeducation.shared.autorisation.application.port.in.GererAutorisationsUseCase;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
@@ -21,6 +23,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,6 +41,7 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import reactor.core.publisher.Mono;
 
 @Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
@@ -48,6 +52,7 @@ class CampusIntegrationTest {
 
     static final String TENANT = "tenant-campus-test";
     static final RSAKey CLE = genererCle();
+    static final List<List<String>> DESTINATAIRES_NOTIFIES = new CopyOnWriteArrayList<>();
 
     @Container
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
@@ -73,6 +78,19 @@ class CampusIntegrationTest {
             decodeur.setJwtValidator(SecuriteConfiguration.validateurs(proprietes, kernel.tenantId()));
             return decodeur;
         }
+
+        @Bean
+        @Primary
+        NotificationClassePort notificationClasseDeTest() {
+            return new NotificationClassePort() {
+                @Override
+                public Mono<Void> notifierPublicationRessource(
+                        UUID institutionId, UUID classeId, RessourceClasse ressource, List<String> destinatairesIds) {
+                    DESTINATAIRES_NOTIFIES.add(List.copyOf(destinatairesIds));
+                    return Mono.empty();
+                }
+            };
+        }
     }
 
     @Value("${local.server.port}")
@@ -87,6 +105,7 @@ class CampusIntegrationTest {
 
     @BeforeEach
     void preparer() {
+        DESTINATAIRES_NOTIFIES.clear();
         client = WebTestClient.bindToServer().baseUrl("http://localhost:" + port)
                 .responseTimeout(Duration.ofSeconds(20)).build();
         institutionA = UUID.randomUUID();
@@ -282,7 +301,16 @@ class CampusIntegrationTest {
                 .expectStatus().isCreated()
                 .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
 
-        // Ajout valide de formateur-a1 et etudiant-a1
+        // Ajout d'un étudiant non inscrit au programme -> refusé (422)
+        client.post().uri("/api/campus/classes/{classeId}/membres", classeA)
+                .headers(h -> h.setBearerAuth(jeton("admin-a")))
+                .header("X-Institution-Id", institutionA.toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("utilisateurId", "etudiant-a2", "role", "ETUDIANT"))
+                .exchange()
+                .expectStatus().is4xxClientError();
+
+        // Ajout valide de formateur-a1 et etudiant-a1 (qui est inscrit activement à progA)
         client.post().uri("/api/campus/classes/{classeId}/membres", classeA)
                 .headers(h -> h.setBearerAuth(jeton("admin-a")))
                 .header("X-Institution-Id", institutionA.toString())
@@ -348,12 +376,15 @@ class CampusIntegrationTest {
                 .expectBody(Map.class).returnResult().getResponseBody();
         assertThat((List<?>) ressourcesAvantPub.get("elements")).isEmpty();
 
-        // Publication via PATCH …/publication
+        // Publication via PATCH …/publication -> seul etudiant-a1 (étudiant actif) est notifié, pas formateur-a1
         client.patch().uri("/api/campus/classes/{classeId}/ressources/{ressourceId}/publication", classeA, ressourceId)
                 .headers(h -> h.setBearerAuth(jeton("formateur-a1")))
                 .header("X-Institution-Id", institutionA.toString())
                 .exchange()
                 .expectStatus().isOk();
+
+        assertThat(DESTINATAIRES_NOTIFIES).hasSize(1);
+        assertThat(DESTINATAIRES_NOTIFIES.getFirst()).containsExactly("etudiant-a1");
 
         Map<?, ?> ressourcesApresPub = client.get().uri("/api/campus/classes/{classeId}/ressources", classeA)
                 .headers(h -> h.setBearerAuth(jeton("etudiant-a1")))
@@ -363,7 +394,7 @@ class CampusIntegrationTest {
                 .expectBody(Map.class).returnResult().getResponseBody();
         assertThat((List<?>) ressourcesApresPub.get("elements")).hasSize(1);
 
-        // 9. Suspension : ferme l'accès aux classes/ressources sans supprimer l'appartenance à la classe
+        // 9. Suspension : ferme l'accès aux classes/ressources ET masque la classe dans GET /api/campus/classes
         client.patch().uri("/api/campus/inscriptions/{id}/etat", inscriptionId)
                 .headers(h -> h.setBearerAuth(jeton("admin-a")))
                 .header("X-Institution-Id", institutionA.toString())
@@ -378,7 +409,33 @@ class CampusIntegrationTest {
                 .exchange()
                 .expectStatus().isForbidden();
 
-        // Réactivation : l'accès revient immédiatement sans avoir à ré-ajouter l'étudiant dans la classe
+        Map<?, ?> classesEtudiantSuspendu = client.get().uri("/api/campus/classes")
+                .headers(h -> h.setBearerAuth(jeton("etudiant-a1")))
+                .header("X-Institution-Id", institutionA.toString())
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(Map.class).returnResult().getResponseBody();
+        assertThat((List<?>) classesEtudiantSuspendu.get("elements")).isEmpty();
+
+        // Publication d'une 2e ressource pendant la suspension -> etudiant-a1 suspendu n'est pas notifié
+        String ressourceId2 = client.post().uri("/api/campus/classes/{classeId}/ressources", classeA)
+                .headers(h -> h.setBearerAuth(jeton("formateur-a1")))
+                .header("X-Institution-Id", institutionA.toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("titre", "Support Cours 2", "type", "FICHE_DE_COURS"))
+                .exchange()
+                .expectStatus().isCreated()
+                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+
+        client.patch().uri("/api/campus/classes/{classeId}/ressources/{ressourceId}/publication", classeA, ressourceId2)
+                .headers(h -> h.setBearerAuth(jeton("formateur-a1")))
+                .header("X-Institution-Id", institutionA.toString())
+                .exchange()
+                .expectStatus().isOk();
+
+        assertThat(DESTINATAIRES_NOTIFIES).hasSize(1);
+
+        // Réactivation : l'accès revient immédiatement et la classe réapparaît dans GET /api/campus/classes
         client.patch().uri("/api/campus/inscriptions/{id}/etat", inscriptionId)
                 .headers(h -> h.setBearerAuth(jeton("admin-a")))
                 .header("X-Institution-Id", institutionA.toString())
@@ -392,6 +449,14 @@ class CampusIntegrationTest {
                 .header("X-Institution-Id", institutionA.toString())
                 .exchange()
                 .expectStatus().isOk();
+
+        Map<?, ?> classesEtudiantReactive = client.get().uri("/api/campus/classes")
+                .headers(h -> h.setBearerAuth(jeton("etudiant-a1")))
+                .header("X-Institution-Id", institutionA.toString())
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(Map.class).returnResult().getResponseBody();
+        assertThat((List<?>) classesEtudiantReactive.get("elements")).hasSize(1);
 
         // 10. Désinscription (ANNULEE) ferme définitivement l'accès de etudiant-a1 aux classes du programme
         client.patch().uri("/api/campus/inscriptions/{id}/etat", inscriptionId)

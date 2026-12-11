@@ -6,6 +6,7 @@ import static org.springframework.data.relational.core.query.Query.query;
 import com.yowyob.teachingeducation.campus.application.port.out.ClasseVirtuelleRepositoryPort;
 import com.yowyob.teachingeducation.campus.domain.ClasseMembre;
 import com.yowyob.teachingeducation.campus.domain.ClasseVirtuelle;
+import com.yowyob.teachingeducation.campus.domain.EtatInscription;
 import com.yowyob.teachingeducation.campus.domain.RoleClasse;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import java.util.List;
@@ -80,6 +81,50 @@ class ClasseVirtuelleRepositoryAdapter implements ClasseVirtuelleRepositoryPort 
     public Mono<Long> compterPourMembre(UUID institutionId, String utilisateurId) {
         return idsClassesDuMembre(institutionId, utilisateurId)
                 .map(ids -> (long) ids.size());
+    }
+
+    @Override
+    public Flux<ClasseVirtuelle> pagePourEtudiantActif(UUID institutionId, String etudiantId, PageDemandee page) {
+        return critereClassesEtudiantActif(institutionId, etudiantId)
+                .flatMapMany(critere -> template.select(ClasseVirtuelleEntity.class)
+                        .matching(query(critere)
+                                .sort(Sort.by(Sort.Order.desc("cree_le"), Sort.Order.asc("id")))
+                                .limit(page.taille())
+                                .offset(page.decalage()))
+                        .all()
+                        .map(ClasseVirtuelleRepositoryAdapter::versDomaine));
+    }
+
+    @Override
+    public Mono<Long> compterPourEtudiantActif(UUID institutionId, String etudiantId) {
+        return critereClassesEtudiantActif(institutionId, etudiantId)
+                .flatMap(critere -> template.count(query(critere), ClasseVirtuelleEntity.class))
+                .defaultIfEmpty(0L);
+    }
+
+    private Mono<Criteria> critereClassesEtudiantActif(UUID institutionId, String etudiantId) {
+        return idsClassesDuMembre(institutionId, etudiantId)
+                .flatMap(classeIds -> {
+                    if (classeIds.isEmpty()) {
+                        return Mono.empty();
+                    }
+                    return template.select(InscriptionEntity.class)
+                            .matching(query(dans(institutionId)
+                                    .and("etudiant_id").is(etudiantId)
+                                    .and("etat").is(EtatInscription.ACTIVE.name())))
+                            .all()
+                            .map(InscriptionEntity::programmeId)
+                            .distinct()
+                            .collectList()
+                            .map(programmesActifs -> {
+                                Criteria filtreProgramme = programmesActifs.isEmpty()
+                                        ? where("programme_id").isNull()
+                                        : where("programme_id").isNull().or("programme_id").in(programmesActifs);
+                                return dans(institutionId)
+                                        .and("id").in(classeIds)
+                                        .and(filtreProgramme);
+                            });
+                });
     }
 
     private Mono<List<UUID>> idsClassesDuMembre(UUID institutionId, String utilisateurId) {

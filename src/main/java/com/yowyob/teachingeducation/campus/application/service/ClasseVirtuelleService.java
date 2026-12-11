@@ -104,9 +104,15 @@ public class ClasseVirtuelleService implements GererClassesVirtuellesUseCase {
                                 classes.compter(ctx.institutionId()),
                                 page);
                     }
+                    if (ctx.a(RoleCampus.FORMATEUR)) {
+                        return PageReponse.de(
+                                classes.pagePourMembre(ctx.institutionId(), ctx.utilisateurId(), page),
+                                classes.compterPourMembre(ctx.institutionId(), ctx.utilisateurId()),
+                                page);
+                    }
                     return PageReponse.de(
-                            classes.pagePourMembre(ctx.institutionId(), ctx.utilisateurId(), page),
-                            classes.compterPourMembre(ctx.institutionId(), ctx.utilisateurId()),
+                            classes.pagePourEtudiantActif(ctx.institutionId(), ctx.utilisateurId(), page),
+                            classes.compterPourEtudiantActif(ctx.institutionId(), ctx.utilisateurId()),
                             page);
                 });
     }
@@ -137,6 +143,7 @@ public class ClasseVirtuelleService implements GererClassesVirtuellesUseCase {
                                 return Mono.error(new Erreurs.RegleMetier("CLASSE_ARCHIVEE", "Impossible d'ajouter un membre à une classe archivée."));
                             }
                             return verifierAppartenanceEtRole(ctx.institutionId(), commande.utilisateurId(), commande.role())
+                                    .then(verifierInscriptionActiveEtudiant(ctx.institutionId(), c, commande.utilisateurId().trim(), commande.role()))
                                     .then(classes.existeMembre(ctx.institutionId(), c.id(), commande.utilisateurId().trim(), commande.role()))
                                     .flatMap(existe -> existe
                                             ? Mono.error(new Erreurs.Conflit("MEMBRE_EXISTANT", "Cet utilisateur possède déjà ce rôle dans la classe."))
@@ -171,7 +178,6 @@ public class ClasseVirtuelleService implements GererClassesVirtuellesUseCase {
                         return Mono.error(new Erreurs.AccesRefuse("Vous n'êtes pas affecté ou membre de cette classe virtuelle."));
                     }
                     if (!ctx.a(RoleCampus.FORMATEUR) && classe.programmeId() != null) {
-                        // Un étudiant dont l'inscription au programme est suspendue voit son accès temporairement fermé
                         return inscriptions.existeInscriptionActive(ctx.institutionId(), ctx.utilisateurId(), classe.programmeId())
                                 .flatMap(active -> active
                                         ? Mono.empty()
@@ -179,6 +185,18 @@ public class ClasseVirtuelleService implements GererClassesVirtuellesUseCase {
                     }
                     return Mono.empty();
                 });
+    }
+
+    private Mono<Void> verifierInscriptionActiveEtudiant(UUID institutionId, ClasseVirtuelle classe, String utilisateurId, RoleClasse role) {
+        if (role != RoleClasse.ETUDIANT || classe.programmeId() == null) {
+            return Mono.empty();
+        }
+        return inscriptions.existeInscriptionActive(institutionId, utilisateurId, classe.programmeId())
+                .flatMap(active -> active
+                        ? Mono.empty()
+                        : Mono.error(new Erreurs.RegleMetier(
+                                "ETUDIANT_NON_INSCRIT",
+                                "L'étudiant doit disposer d'une inscription active au programme de cette classe.")));
     }
 
     private Mono<Void> verifierAppartenanceEtRole(UUID institutionId, String utilisateurId, RoleClasse roleDemande) {
