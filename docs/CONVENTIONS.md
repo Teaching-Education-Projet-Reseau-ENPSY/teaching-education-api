@@ -276,5 +276,6 @@ si Docker est absent ; la CI les exécute.
 
 - Branche par tâche : `<membre>/<sujet>` (ex. `m4/evaluations-qcm`), depuis `main`.
 - Commits en français, à l'impératif : « Ajoute la correction automatique des QCM ».
-- Pull request vers `main`, relue par un autre membre ; CI verte obligatoire.
+- Pull request vers `main`, **ouverte automatiquement** au premier push sur `mN/…`
+  (`pr-automatique.yml`) ; relue et approuvée par M1 (`.github/CODEOWNERS`) ; CI verte obligatoire.
 - Jamais de secret dans Git (`.env`, `KERNEL_API_KEY`) : uniquement `.env.example` sans valeur.
