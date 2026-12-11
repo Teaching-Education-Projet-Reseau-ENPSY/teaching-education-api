@@ -8,10 +8,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class DroitAccesTest {
 
+    private static final UUID INST_A = UUID.fromString("00000000-0000-0000-0000-00000000000a");
+    private static final UUID INST_B = UUID.fromString("00000000-0000-0000-0000-00000000000b");
     private static final Instant T0 = Instant.parse("2027-02-01T10:00:00Z");
 
     private DroitAcces achat() {
@@ -58,7 +61,7 @@ class DroitAccesTest {
     @Test
     void unAchatNOuvreJamaisUnContenuCampus() {
         assertThrows(IllegalArgumentException.class, () ->
-                DroitAcces.accorder("a", TypeCible.UNITE, "u", "instA", OrigineDroit.ACHAT, "r", T0, null));
+                DroitAcces.accorder("a", TypeCible.UNITE, "u", INST_A, OrigineDroit.ACHAT, "r", T0, null));
     }
 
     @Test
@@ -77,15 +80,30 @@ class DroitAccesTest {
 
     @Test
     void unDroitSurUnCoursCouvreSesUnites() {
-        DroitAcces d = DroitAcces.accorder("a", TypeCible.COURS, "c1", "instA", OrigineDroit.INSCRIPTION, "r", T0, null);
-        assertTrue(d.couvre(new UniteRef("u9", "c1", "instA")));
-        assertFalse(d.couvre(new UniteRef("u9", "c2", "instA")));
+        DroitAcces d = DroitAcces.accorder("a", TypeCible.COURS, "c1", INST_A, OrigineDroit.INSCRIPTION, "r", T0, null);
+        assertTrue(d.couvre(new UniteRef("u9", "c1", INST_A, false, null)));
+        assertFalse(d.couvre(new UniteRef("u9", "c2", INST_A, false, null)));
     }
 
     @Test
     void unDroitSurUneUniteNeCouvreQueCetteUnite() {
         DroitAcces d = achat();
-        assertTrue(d.couvre(new UniteRef("u1", "c1", null)));
-        assertFalse(d.couvre(new UniteRef("u2", "c1", null)));
+        assertTrue(d.couvre(new UniteRef("u1", "c1", null, false, null)));
+        assertFalse(d.couvre(new UniteRef("u2", "c1", null, false, null)));
+    }
+
+    @Test
+    void unDroitSuspenduEstFermePuisRouvert() {
+        DroitAcces suspendu = achat().suspendre();
+        assertEquals(EtatDroit.SUSPENDU, suspendu.etat());
+        assertFalse(suspendu.actifA(T0));
+        assertTrue(suspendu.reactiver().actifA(T0));
+    }
+
+    @Test
+    void unDroitRevoqueNeRevientJamais() {
+        DroitAcces revoque = achat().revoquer("motif");
+        assertSame(revoque, revoque.suspendre());
+        assertSame(revoque, revoque.reactiver());
     }
 }

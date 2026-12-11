@@ -1,5 +1,6 @@
 package com.yowyob.teachingeducation.acces;
 
+import com.yowyob.teachingeducation.shared.web.ContrainteUnicite;
 import java.time.Clock;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
@@ -13,5 +14,11 @@ class AccesConfiguration {
     @ConditionalOnMissingBean
     Clock horloge() {
         return Clock.systemUTC();
+    }
+
+    @Bean
+    ContrainteUnicite droitAccesUnique() {
+        return new ContrainteUnicite("uk_acces_droit_origine",
+                "DROIT_DEJA_ACCORDE", "Ce droit d'accès existe déjà.");
     }
 }

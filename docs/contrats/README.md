@@ -32,5 +32,5 @@ partagée entre le backend et le frontend.
 | evaluation | `evaluation.yaml` | M5 | à rédiger |
 | catalogue | `catalogue.yaml` | M6 | à rédiger |
 | vente | `vente.yaml` | M7 | à rédiger |
-| acces | `acces.yaml` | M8 | à rédiger |
+| acces | `acces.yaml` | M8 | rédigé (à valider avec le frontend) |
 | plateforme | `plateforme.yaml` | M9 | rédigé (façades + admin) |

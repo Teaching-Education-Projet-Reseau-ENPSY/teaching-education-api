@@ -4,11 +4,12 @@ import com.yowyob.teachingeducation.acces.domain.DroitAcces;
 import com.yowyob.teachingeducation.acces.domain.OrigineDroit;
 import com.yowyob.teachingeducation.acces.domain.TypeCible;
 import java.time.Instant;
+import java.util.UUID;
 import reactor.core.publisher.Mono;
 
 /**
- * Appelé par les autres modules : vente (paiement confirmé), campus (inscription, classe),
- * catalogue (attribution de co-formateur). Idempotent : rejouer la même demande renvoie le
+ * Crée un droit. Appelé par les abonnés aux événements (paiement confirmé, inscription créée).
+ * Idempotent : rejouer la même demande renvoie le
  * droit déjà créé, sans en créer un second (RNF-03).
  */
 public interface AccorderDroitUseCase {
@@ -25,7 +26,7 @@ public interface AccorderDroitUseCase {
             String utilisateurId,
             TypeCible cibleType,
             String cibleId,
-            String institutionId,
+            UUID institutionId,
             OrigineDroit origine,
             String referenceOrigine,
             Instant debut,

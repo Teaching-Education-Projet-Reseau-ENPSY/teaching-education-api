@@ -12,7 +12,7 @@ databaseChangeLog:
               - column: { name: utilisateur_id, type: varchar(64), constraints: { nullable: false } }
               - column: { name: cible_type, type: varchar(10), constraints: { nullable: false } }
               - column: { name: cible_id, type: varchar(64), constraints: { nullable: false } }
-              - column: { name: institution_id, type: varchar(64) }
+              - column: { name: institution_id, type: uuid }
               - column: { name: origine, type: varchar(20), constraints: { nullable: false } }
               - column: { name: reference_origine, type: varchar(64), constraints: { nullable: false } }
               - column: { name: etat, type: varchar(10), constraints: { nullable: false } }
@@ -31,7 +31,7 @@ databaseChangeLog:
         - sql:
             sql: ALTER TABLE acces_droit ADD CONSTRAINT ck_acces_droit_origine CHECK (origine IN ('ACHAT', 'INSCRIPTION', 'CLASSE', 'CO_FORMATEUR'))
         - sql:
-            sql: ALTER TABLE acces_droit ADD CONSTRAINT ck_acces_droit_etat CHECK (etat IN ('ACTIF', 'REVOQUE'))
+            sql: ALTER TABLE acces_droit ADD CONSTRAINT ck_acces_droit_etat CHECK (etat IN ('ACTIF', 'SUSPENDU', 'REVOQUE'))
         - sql:
             sql: ALTER TABLE acces_droit ADD CONSTRAINT ck_acces_droit_periode CHECK (fin IS NULL OR fin >= debut)
         - sql:
@@ -46,7 +46,20 @@ databaseChangeLog:
         - sql:
             sql: CREATE INDEX ix_acces_droit_lecture ON acces_droit (utilisateur_id, cible_type, cible_id) WHERE etat = 'ACTIF'
         - sql:
-            sql: CREATE INDEX ix_acces_droit_reference ON acces_droit (origine, reference_origine) WHERE etat = 'ACTIF'
+            sql: CREATE INDEX ix_acces_droit_reference ON acces_droit (origine, reference_origine) WHERE etat <> 'REVOQUE'
       rollback:
         - dropTable:
             tableName: acces_droit
+  - changeSet:
+      id: acces-002-inscription
+      author: M8
+      changes:
+        # Dernier état reçu de chaque inscription (événements en double ou dans le désordre).
+        - createTable:
+            tableName: acces_inscription
+            columns:
+              - column: { name: inscription_id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: retiree, type: boolean, constraints: { nullable: false } }
+              - column: { name: suspendue, type: boolean, constraints: { nullable: false } }
+              - column: { name: depuis, type: timestamp with time zone }

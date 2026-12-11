@@ -2,44 +2,32 @@ package com.yowyob.teachingeducation.acces.application.service;
 
 import com.yowyob.teachingeducation.acces.application.port.in.AccorderDroitUseCase;
 import com.yowyob.teachingeducation.acces.application.port.in.RevoquerDroitUseCase;
-import com.yowyob.teachingeducation.acces.application.port.in.VerifierLectureUseCase;
-import com.yowyob.teachingeducation.acces.application.port.out.CatalogueUnitesPort;
-import com.yowyob.teachingeducation.acces.application.port.out.CompteActifPort;
+import com.yowyob.teachingeducation.acces.application.port.in.SuspendreDroitUseCase;
 import com.yowyob.teachingeducation.acces.application.port.out.DroitAccesRepositoryPort;
-import com.yowyob.teachingeducation.acces.application.port.out.PhaseCampusPort;
-import com.yowyob.teachingeducation.acces.domain.ContexteUtilisateur;
-import com.yowyob.teachingeducation.acces.domain.DecisionLecture;
 import com.yowyob.teachingeducation.acces.domain.DroitAcces;
 import com.yowyob.teachingeducation.acces.domain.OrigineDroit;
-import com.yowyob.teachingeducation.acces.domain.PhaseCampus;
-import com.yowyob.teachingeducation.acces.domain.PolitiqueLecture;
-import com.yowyob.teachingeducation.acces.domain.UniteInconnueException;
+import com.yowyob.teachingeducation.shared.evenement.EvenementAPublier;
+import com.yowyob.teachingeducation.shared.evenement.PublicationEvenements;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.Optional;
+import java.util.UUID;
+import java.util.function.UnaryOperator;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+/** Écritures sur les droits. Aucun contrôle de l'utilisateur courant : appelé par les événements. */
 @Service
-public class DroitAccesService implements AccorderDroitUseCase, RevoquerDroitUseCase, VerifierLectureUseCase {
+public class DroitAccesService implements AccorderDroitUseCase, RevoquerDroitUseCase, SuspendreDroitUseCase {
 
     private final DroitAccesRepositoryPort droits;
-    private final CatalogueUnitesPort unites;
-    private final PhaseCampusPort phases;
-    private final CompteActifPort comptes;
+    private final PublicationEvenements evenements;
     private final Clock horloge;
 
-    public DroitAccesService(
-            DroitAccesRepositoryPort droits,
-            CatalogueUnitesPort unites,
-            PhaseCampusPort phases,
-            CompteActifPort comptes,
-            Clock horloge) {
+    public DroitAccesService(DroitAccesRepositoryPort droits, PublicationEvenements evenements, Clock horloge) {
         this.droits = droits;
-        this.unites = unites;
-        this.phases = phases;
-        this.comptes = comptes;
+        this.evenements = evenements;
         this.horloge = horloge;
     }
 
@@ -53,39 +41,52 @@ public class DroitAccesService implements AccorderDroitUseCase, RevoquerDroitUse
     }
 
     @Override
+    @Transactional
     public Mono<Long> revoquerParReference(OrigineDroit origine, String referenceOrigine, String motif) {
-        return revoquer(droits.trouverActifsParReference(origine, referenceOrigine), motif);
+        return revoquer(droits.nonRevoquesParReference(origine, referenceOrigine), motif);
     }
 
     @Override
+    @Transactional
     public Mono<Long> revoquerTousLesDroits(String utilisateurId, String motif) {
-        return revoquer(droits.droitsActifsDe(utilisateurId), motif);
+        return revoquer(droits.nonRevoquesDe(utilisateurId), motif);
     }
 
-    private Mono<Long> revoquer(Flux<DroitAcces> actifs, String motif) {
-        return actifs
-                .map(d -> d.revoquer(motif))
-                .concatMap(droits::mettreAJour)
+    @Override
+    @Transactional
+    public Mono<Long> suspendreParReference(OrigineDroit origine, String referenceOrigine) {
+        return changer(droits.nonRevoquesParReference(origine, referenceOrigine), DroitAcces::suspendre);
+    }
+
+    @Override
+    @Transactional
+    public Mono<Long> reactiverParReference(OrigineDroit origine, String referenceOrigine) {
+        return changer(droits.nonRevoquesParReference(origine, referenceOrigine), DroitAcces::reactiver);
+    }
+
+    private Mono<Long> changer(Flux<DroitAcces> source, UnaryOperator<DroitAcces> transition) {
+        // La liste est lue en entier avant d'écrire : une seule connexion dans la transaction.
+        return source.collectList()
+                .flatMapMany(Flux::fromIterable)
+                .filter(d -> transition.apply(d).etat() != d.etat())
+                .concatMap(d -> droits.mettreAJour(transition.apply(d)))
                 .count();
     }
 
-    @Override
-    public Mono<DecisionLecture> verifier(ContexteUtilisateur contexte, String uniteId) {
-        return unites.trouverUnite(uniteId)
-                .switchIfEmpty(Mono.error(() -> new UniteInconnueException(uniteId)))
-                .flatMap(unite -> Mono.zip(
-                                comptes.estActif(contexte.utilisateurId()),
-                                droits.droitsActifsPourUnite(contexte.utilisateurId(), unite.uniteId(), unite.coursId())
-                                        .collectList(),
-                                phaseDe(contexte))
-                        .map(t -> PolitiqueLecture.evaluer(
-                                t.getT1(), contexte, unite, t.getT2(), t.getT3().orElse(null), horloge.instant())));
+    private Mono<Long> revoquer(Flux<DroitAcces> source, String motif) {
+        return source.collectList()
+                .flatMapMany(Flux::fromIterable)
+                .concatMap(d -> droits.mettreAJour(d.revoquer(motif))
+                        .flatMap(r -> evenements.publier(EvenementAPublier.de(
+                                        "acces.droit.revoque",
+                                        "droit-revoque:" + r.id(),
+                                        r.institutionId(),
+                                        new DroitRevoque(r.id(), r.utilisateurId(), motif)))
+                                .thenReturn(r)))
+                .count();
     }
 
-    private Mono<Optional<PhaseCampus>> phaseDe(ContexteUtilisateur contexte) {
-        if (contexte.institutionId() == null) {
-            return Mono.just(Optional.empty());
-        }
-        return phases.phaseDe(contexte.institutionId()).map(Optional::of).defaultIfEmpty(Optional.empty());
+    /** Charge de {@code acces.droit.revoque}. */
+    public record DroitRevoque(UUID droitId, String apprenantId, String motif) {
     }
 }

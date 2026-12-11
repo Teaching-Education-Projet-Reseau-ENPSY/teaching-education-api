@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
+import java.util.UUID;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -12,21 +13,23 @@ import org.junit.jupiter.api.Test;
 
 class PolitiqueLectureTest {
 
+    private static final UUID INST_A = UUID.fromString("00000000-0000-0000-0000-00000000000a");
+    private static final UUID INST_B = UUID.fromString("00000000-0000-0000-0000-00000000000b");
     private static final Instant MAINTENANT = Instant.parse("2027-02-01T10:00:00Z");
     private static final Instant AVANT = MAINTENANT.minusSeconds(60);
 
-    private final UniteRef unitePublique = new UniteRef("u1", "c1", null);
-    private final UniteRef uniteCampusA = new UniteRef("u2", "c2", "instA");
+    private final UniteRef unitePublique = new UniteRef("u1", "c1", null, false, null);
+    private final UniteRef uniteCampusA = new UniteRef("u2", "c2", INST_A, false, null);
     private final ContexteUtilisateur alice = new ContexteUtilisateur("alice", null);
-    private final ContexteUtilisateur etudiantA = new ContexteUtilisateur("etudA", "instA");
-    private final ContexteUtilisateur etudiantB = new ContexteUtilisateur("etudB", "instB");
+    private final ContexteUtilisateur etudiantA = new ContexteUtilisateur("etudA", INST_A);
+    private final ContexteUtilisateur etudiantB = new ContexteUtilisateur("etudB", INST_B);
 
     private DroitAcces achat() {
         return DroitAcces.accorder("alice", TypeCible.UNITE, "u1", null, OrigineDroit.ACHAT, "pay1", AVANT, null);
     }
 
     private DroitAcces inscriptionA() {
-        return DroitAcces.accorder("etudA", TypeCible.COURS, "c2", "instA", OrigineDroit.INSCRIPTION, "ins1", AVANT, null);
+        return DroitAcces.accorder("etudA", TypeCible.COURS, "c2", INST_A, OrigineDroit.INSCRIPTION, "ins1", AVANT, null);
     }
 
     private DecisionLecture evaluer(boolean actif, ContexteUtilisateur ctx, UniteRef u, List<DroitAcces> d, PhaseCampus p) {
@@ -76,7 +79,7 @@ class PolitiqueLectureTest {
 
     @Test
     void uneAutreInstitutionEstRefusee() {
-        DroitAcces inscriptionB = DroitAcces.accorder("etudB", TypeCible.COURS, "c2", "instB", OrigineDroit.INSCRIPTION, "ins2", AVANT, null);
+        DroitAcces inscriptionB = DroitAcces.accorder("etudB", TypeCible.COURS, "c2", INST_B, OrigineDroit.INSCRIPTION, "ins2", AVANT, null);
         assertEquals(MotifRefus.ISOLATION_INSTITUTION,
                 evaluer(true, etudiantB, uniteCampusA, List.of(inscriptionB), PhaseCampus.ACTIF).motif());
     }
@@ -98,16 +101,16 @@ class PolitiqueLectureTest {
     @Test
     void proprieteIsolationSurTiragesAleatoires() {
         Random hasard = new Random(42);
-        String[] institutions = {"instA", "instB", null};
+        UUID[] institutions = {INST_A, INST_B, null};
         for (int i = 0; i < 5000; i++) {
-            String institutionUnite = institutions[hasard.nextInt(3)];
-            UniteRef unite = new UniteRef("u", "c", institutionUnite);
-            String institutionContexte = institutions[hasard.nextInt(3)];
+            UUID institutionUnite = institutions[hasard.nextInt(3)];
+            UniteRef unite = new UniteRef("u", "c", institutionUnite, false, null);
+            UUID institutionContexte = institutions[hasard.nextInt(3)];
             ContexteUtilisateur ctx = new ContexteUtilisateur("x", institutionContexte);
 
             List<DroitAcces> droits = new ArrayList<>();
             for (int k = hasard.nextInt(4); k > 0; k--) {
-                String institutionDroit = institutions[hasard.nextInt(3)];
+                UUID institutionDroit = institutions[hasard.nextInt(3)];
                 OrigineDroit origine = institutionDroit == null
                         ? (hasard.nextBoolean() ? OrigineDroit.ACHAT : OrigineDroit.CO_FORMATEUR)
                         : (hasard.nextBoolean() ? OrigineDroit.INSCRIPTION : OrigineDroit.CLASSE);
@@ -123,5 +126,26 @@ class PolitiqueLectureTest {
                 assertTrue(phase != null && phase.lectureOuverteAuxMembres(), "lecture hors phase");
             }
         }
+    }
+
+    @Test
+    void unApercuPublicSeLitSansDroit() {
+        UniteRef apercu = new UniteRef("u3", "c1", null, true, null);
+        assertTrue(evaluer(true, alice, apercu, List.of(), null).autorisee());
+    }
+
+    @Test
+    void unApercuNOuvrePasUnContenuCampus() {
+        UniteRef apercu = new UniteRef("u4", "c2", INST_A, true, null);
+        assertFalse(evaluer(true, alice, apercu, List.of(), null).autorisee());
+    }
+
+    @Test
+    void lAuteurLitSonCoursSansDroit() {
+        UniteRef publique = new UniteRef("u5", "c1", null, false, "alice");
+        UniteRef campus = new UniteRef("u6", "c2", INST_A, false, "etudA");
+        assertTrue(evaluer(true, alice, publique, List.of(), null).autorisee());
+        assertTrue(evaluer(true, etudiantA, campus, List.of(), PhaseCampus.ACTIF).autorisee());
+        assertFalse(evaluer(true, etudiantA, campus, List.of(), PhaseCampus.BLOQUE).autorisee());
     }
 }

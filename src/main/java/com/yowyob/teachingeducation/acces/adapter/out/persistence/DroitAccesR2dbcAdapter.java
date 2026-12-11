@@ -8,9 +8,11 @@ import com.yowyob.teachingeducation.acces.domain.DroitAcces;
 import com.yowyob.teachingeducation.acces.domain.EtatDroit;
 import com.yowyob.teachingeducation.acces.domain.OrigineDroit;
 import com.yowyob.teachingeducation.acces.domain.TypeCible;
-import org.springframework.dao.DuplicateKeyException;
+import java.time.Instant;
+import java.util.UUID;
 import org.springframework.data.r2dbc.core.R2dbcEntityTemplate;
 import org.springframework.data.relational.core.query.Criteria;
+import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -19,19 +21,46 @@ import reactor.core.publisher.Mono;
 @Component
 class DroitAccesR2dbcAdapter implements DroitAccesRepositoryPort {
 
+    private static final String INSERTION = """
+            INSERT INTO acces_droit (id, utilisateur_id, cible_type, cible_id, institution_id, origine,
+                reference_origine, etat, debut, fin, motif_revocation)
+            VALUES (:id, :utilisateur, :cibleType, :cibleId, :institution, :origine,
+                :reference, :etat, :debut, :fin, :motif)
+            ON CONFLICT (utilisateur_id, cible_type, cible_id, origine, reference_origine) DO NOTHING
+            """;
+
     private final R2dbcEntityTemplate template;
 
     DroitAccesR2dbcAdapter(R2dbcEntityTemplate template) {
         this.template = template;
     }
 
+    /**
+     * ON CONFLICT n'échoue pas sur un doublon : la transaction en cours reste utilisable pour relire
+     * le droit existant (une exception, elle, ferait refuser toute requête suivante par PostgreSQL).
+     */
     @Override
     public Mono<DroitAcces> enregistrer(DroitAcces droit) {
-        return template.insert(versEntite(droit))
-                .map(this::versDomaine)
-                // Deux demandes simultanées pour le même événement : la seconde retrouve la première.
-                .onErrorResume(DuplicateKeyException.class, e -> trouverIdempotent(
-                        droit.utilisateurId(), droit.cibleType(), droit.cibleId(), droit.origine(), droit.referenceOrigine()));
+        DatabaseClient.GenericExecuteSpec requete = template.getDatabaseClient().sql(INSERTION)
+                .bind("id", droit.id())
+                .bind("utilisateur", droit.utilisateurId())
+                .bind("cibleType", droit.cibleType().name())
+                .bind("cibleId", droit.cibleId())
+                .bind("origine", droit.origine().name())
+                .bind("reference", droit.referenceOrigine())
+                .bind("etat", droit.etat().name())
+                .bind("debut", droit.debut());
+        requete = droit.institutionId() == null
+                ? requete.bindNull("institution", UUID.class)
+                : requete.bind("institution", droit.institutionId());
+        requete = droit.fin() == null
+                ? requete.bindNull("fin", Instant.class)
+                : requete.bind("fin", droit.fin());
+        requete = droit.motifRevocation() == null
+                ? requete.bindNull("motif", String.class)
+                : requete.bind("motif", droit.motifRevocation());
+        return requete.then().then(Mono.defer(() -> trouverIdempotent(
+                droit.utilisateurId(), droit.cibleType(), droit.cibleId(), droit.origine(), droit.referenceOrigine())));
     }
 
     @Override
@@ -60,19 +89,19 @@ class DroitAccesR2dbcAdapter implements DroitAccesRepositoryPort {
     }
 
     @Override
-    public Flux<DroitAcces> trouverActifsParReference(OrigineDroit origine, String referenceOrigine) {
+    public Flux<DroitAcces> nonRevoquesParReference(OrigineDroit origine, String referenceOrigine) {
         return template.select(
                         query(where("origine").is(origine.name())
                                 .and("reference_origine").is(referenceOrigine)
-                                .and("etat").is(EtatDroit.ACTIF.name())),
+                                .and("etat").not(EtatDroit.REVOQUE.name())),
                         DroitAccesEntity.class)
                 .map(this::versDomaine);
     }
 
     @Override
-    public Flux<DroitAcces> droitsActifsDe(String utilisateurId) {
+    public Flux<DroitAcces> nonRevoquesDe(String utilisateurId) {
         return template.select(
-                        query(where("utilisateur_id").is(utilisateurId).and("etat").is(EtatDroit.ACTIF.name())),
+                        query(where("utilisateur_id").is(utilisateurId).and("etat").not(EtatDroit.REVOQUE.name())),
                         DroitAccesEntity.class)
                 .map(this::versDomaine);
     }

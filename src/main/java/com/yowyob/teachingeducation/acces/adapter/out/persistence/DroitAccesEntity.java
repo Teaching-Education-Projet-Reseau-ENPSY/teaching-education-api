@@ -12,7 +12,7 @@ record DroitAccesEntity(
         @Column("utilisateur_id") String utilisateurId,
         @Column("cible_type") String cibleType,
         @Column("cible_id") String cibleId,
-        @Column("institution_id") String institutionId,
+        @Column("institution_id") UUID institutionId,
         @Column("origine") String origine,
         @Column("reference_origine") String referenceOrigine,
         @Column("etat") String etat,

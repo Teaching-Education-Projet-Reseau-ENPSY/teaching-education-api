@@ -31,6 +31,18 @@ public final class PolitiqueLecture {
             return DecisionLecture.refuser(MotifRefus.COMPTE_NON_ACTIF);
         }
 
+        // Aperçu public (RF-VTE-01) : aucun droit nécessaire.
+        if (unite.apercu() && !unite.estCampus()) {
+            return DecisionLecture.autoriser();
+        }
+
+        // L'auteur lit son cours ; dans un campus, l'isolation et la phase s'appliquent aussi à lui.
+        if (contexte.utilisateurId().equals(unite.auteurId())
+                && (!unite.estCampus() || (unite.institutionId().equals(contexte.institutionId())
+                        && phaseCampus != null && phaseCampus.lectureOuverteAuxMembres()))) {
+            return DecisionLecture.autoriser();
+        }
+
         List<DroitAcces> valides = droits.stream()
                 .filter(d -> d.utilisateurId().equals(contexte.utilisateurId()))
                 .filter(d -> d.actifA(maintenant))

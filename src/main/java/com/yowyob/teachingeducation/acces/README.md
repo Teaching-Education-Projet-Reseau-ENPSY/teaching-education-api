@@ -16,10 +16,10 @@ Exemples concrets :
 
 | Situation | Droit créé | Par qui |
 |---|---|---|
-| Awa achète l'unité A après un paiement Mobile Money confirmé | un droit d'origine `ACHAT` | M7 (vente) |
-| Un étudiant est inscrit à un programme | un droit `INSCRIPTION` sur les cours du programme | M4 (campus) |
-| Un étudiant est inséré dans une classe virtuelle | un droit `CLASSE` | M4 (campus) |
-| Un co-formateur reçoit un cours à éditer | un droit `CO_FORMATEUR` | M6 (catalogue) |
+| Awa achète l'unité A après un paiement Mobile Money confirmé | un droit d'origine `ACHAT` | événement de M7 (vente) |
+| Un étudiant est inscrit à un programme | un droit `INSCRIPTION` sur les cours du programme | événement de M4 (campus) |
+| Un étudiant est inséré dans une classe virtuelle | un droit `CLASSE` | à brancher avec M4 |
+| Un co-formateur reçoit un cours à éditer | un droit `CO_FORMATEUR` | à brancher avec M6 |
 
 Quand l'utilisateur ouvre un contenu, **le module `acces` décide** : autorisé ou refusé, et pourquoi.
 (Cahier des charges : RF-APP-01 ; isolation entre institutions : RNF-06 ; idempotence : RNF-03.)
@@ -31,7 +31,7 @@ Quand l'utilisateur ouvre un contenu, **le module `acces` décide** : autorisé 
 - **Droit d'accès** : une ligne qui dit « cet utilisateur peut lire cette cible ». Il a une *origine*,
   une *cible*, un *état*, une *date de début*, une *date de fin* facultative, et un *motif* s'il est révoqué.
 - **Cible** : un **cours entier** (accès campus) ou **une seule unité** (achat à l'unité).
-- **État** : `ACTIF` ou `REVOQUE`. « Expiré » n'est pas un état stocké : un droit dont la date de fin est
+- **État** : `ACTIF`, `SUSPENDU` (temporaire) ou `REVOQUE` (définitif). « Expiré » n'est pas un état stocké : un droit dont la date de fin est
   passée est simplement hors période, ce qui se calcule à chaque lecture (pas de tâche de nettoyage à écrire).
 - **Référence d'origine** : ce qui a créé le droit (identifiant du paiement, de l'inscription, de la classe…).
   Elle sert à deux choses : ne jamais créer deux fois le même droit, et révoquer d'un coup tout ce qu'une
@@ -42,7 +42,8 @@ Quand l'utilisateur ouvre un contenu, **le module `acces` décide** : autorisé 
 
 ### La règle « peut lire ? » (fichier `PolitiqueLecture`)
 
-Dans cet ordre, la première condition qui échoue refuse la lecture :
+Un compte actif lit sans droit un **aperçu public** (RF-VTE-01) et **son propre cours**. Sinon, dans cet ordre,
+la première condition qui échoue refuse la lecture :
 
 1. le compte est actif (ni suspendu, ni bloqué, ni supprimé) ;
 2. l'utilisateur a un droit **actif**, **dans sa période**, qui **couvre** l'unité (droit sur l'unité ou sur son cours) ;
@@ -73,9 +74,9 @@ Résultat : `DecisionLecture` = autorisée, ou refusée avec un motif (`COMPTE_N
 
 | Choix | Pourquoi |
 |---|---|
-| **Migration en YAML (format du projet)** | lisible par tous, et s'inclut dans n'importe quel changelog principal ; à remplacer par YAML/XML si M1 l'impose |
+| **Migration en YAML (format du projet)** | lisible par tous, et s'inclut dans n'importe quel changelog principal ; c'est le format des autres modules |
 | **`R2dbcEntityTemplate`** au lieu d'un `ReactiveCrudRepository` | avec un identifiant UUID créé côté Java, la méthode `save()` de Spring Data croit que la ligne existe déjà et tente un `UPDATE` qui échoue. `insert()` et `update()` explicites évitent ce piège |
-| **Identifiants externes en `String`** | les identifiants de l'utilisateur, de l'unité, de l'institution viennent d'autres modules ou du Kernel ; on ne présume pas de leur format |
+| **Identifiants** | utilisateur, cours et unité en `String` (`varchar(64)`) ; institution en `UUID` (convention du projet) |
 | **JUnit 5 seul, sans bibliothèque en plus** | pas de dépendance à ajouter ; le « test de propriétés » est fait avec un `Random` à graine fixe (résultat reproductible) |
 | **`Clock` injectée** | le service ne lit jamais l'heure directement : les tests fixent la date, comme exigé pour simuler les étapes de fin d'abonnement |
 
@@ -121,27 +122,27 @@ Racine : `src/main/java/com/yowyob/teachingeducation/acces/`
 |---|---|
 | `DroitAcces` | le droit lui-même. Immuable : `revoquer()` renvoie un **nouvel** objet. Refuse à la construction les états impossibles (fin avant début, achat sur un contenu campus, révocation sans motif…) |
 | `OrigineDroit` | `ACHAT`, `INSCRIPTION`, `CLASSE`, `CO_FORMATEUR` |
-| `EtatDroit` | `ACTIF`, `REVOQUE` |
+| `EtatDroit` | `ACTIF`, `SUSPENDU`, `REVOQUE` |
 | `TypeCible` | `COURS` ou `UNITE` |
 | `PhaseCampus` | phase de l'abonnement ; `lectureOuverteAuxMembres()` vaut vrai pour `ACTIF` et `LECTURE_SEULE` |
-| `UniteRef` | ce que `acces` doit savoir d'une unité : son cours et son institution (nulle si contenu public) |
+| `UniteRef` | ce que `acces` doit savoir d'une unité : son cours, son institution (nulle si contenu public), son aperçu et son auteur |
 | `ContexteUtilisateur` | l'utilisateur connecté : son identifiant et son institution (nulle pour un compte public) |
 | `PolitiqueLecture` | **la règle « peut lire ? »**, une fonction pure qui reçoit tout et renvoie une décision |
 | `DecisionLecture`, `MotifRefus` | le résultat : autorisée, ou refusée avec un motif |
-| `UniteInconnueException` | levée quand l'unité demandée n'existe pas |
 
 ### `application/` : ce que le module fait
 
 | Fichier | Rôle |
 |---|---|
-| `port/in/AccorderDroitUseCase` | « créer un droit », **idempotent** : rejouer la même demande renvoie le droit déjà créé |
-| `port/in/RevoquerDroitUseCase` | « révoquer » par référence (désinscription) ou « tout révoquer » (suppression de compte) |
-| `port/in/VerifierLectureUseCase` | « cet utilisateur peut-il lire cette unité ? » |
-| `port/out/DroitAccesRepositoryPort` | prise vers la base (enregistrer, retrouver, mettre à jour) |
-| `port/out/CatalogueUnitesPort` | prise vers **M6** : unité -> cours et institution |
-| `port/out/PhaseCampusPort` | prise vers **M3** : phase d'abonnement d'un campus |
-| `port/out/CompteActifPort` | prise vers **M9** : le compte est-il actif ? |
-| `service/DroitAccesService` | implémente les trois ports d'entrée en s'appuyant sur les ports de sortie et sur `PolitiqueLecture` |
+| `port/in/AccorderDroitUseCase` | créer un droit, **idempotent** |
+| `port/in/SuspendreDroitUseCase` | geler et rouvrir les droits d'une référence |
+| `port/in/RevoquerDroitUseCase` | révoquer définitivement |
+| `port/in/SuivreInscriptionUseCase` | appliquer la vie d'une inscription campus |
+| `port/in/VerifierLectureUseCase` | « l'utilisateur connecté peut-il lire cette unité ? » |
+| `port/out/*` | base, catalogue (M6), phase du campus (M3), cours d'un programme (M4), compte actif |
+| `service/DroitAccesService` | écritures sur les droits ; publie `acces.droit.revoque` |
+| `service/InscriptionDroitsService` | inscriptions, y compris événements dans le désordre |
+| `service/LectureService` | contrôle l'utilisateur avec `ContexteRequete` puis applique `PolitiqueLecture` |
 
 ### `adapter/` : la partie technique
 
@@ -150,17 +151,21 @@ Racine : `src/main/java/com/yowyob/teachingeducation/acces/`
 | `adapter/out/persistence/DroitAccesEntity` | la ligne de la table `acces_droit` (traduction base <-> objet) |
 | `adapter/out/persistence/DroitAccesR2dbcAdapter` | implémente `DroitAccesRepositoryPort` avec R2DBC. Seul fichier qui connaît la table |
 | `adapter/in/web/DroitAccesController` | expose `GET /api/acces/unites/{uniteId}/autorisation` |
-| `adapter/in/web/ContexteUtilisateurJwt` | lit l'utilisateur et son institution dans le jeton du Kernel |
+| `adapter/in/evenement/*` | abonnés : paiement confirmé, inscriptions, compte supprimé |
+| `adapter/out/securite/CompteActifSuspensionsAdapter` | compte actif = pas de suspension en cours |
+| `adapter/out/provisoire/*` | **provisoires**, en attendant M6, M3 et M4 |
+| `adapter/out/persistence/EtatInscriptionR2dbcAdapter` | table `acces_inscription` |
 | `AccesConfiguration` | fournit la `Clock` (horloge) si personne d'autre ne le fait |
 
 ### Base de données et tests
 
 | Fichier | Rôle |
 |---|---|
-| `src/main/resources/db/changelog/acces/changelog.yaml` (changeSet `acces-001-droit`) | crée `acces_droit` |
+| `src/main/resources/db/changelog/acces/changelog.yaml` (changeSets `acces-001-droit`, `acces-002-inscription`) | crée `acces_droit` et `acces_inscription` |
 | `src/test/.../domain/DroitAccesTest` | règles de l'objet droit |
 | `src/test/.../domain/PolitiqueLectureTest` | règle « peut lire ? » + test de propriété sur 5 000 tirages |
 | `src/test/.../application/DroitAccesServiceTest` | scénarios complets avec une base en mémoire |
+| `src/test/.../integration/AccesIntegrationTest` | de bout en bout sur PostgreSQL (Docker requis) |
 
 ---
 
@@ -171,49 +176,32 @@ la base refuserait l'état impossible.
 
 | Contrainte | Ce qu'elle garantit |
 |---|---|
-| `acces_droit_unique` sur *(utilisateur, cible_type, cible_id, origine, reference_origine)* | **un seul droit par paiement** (et par inscription), même si la confirmation arrive 5 fois ou en parallèle (RNF-03) |
-| `acces_droit_institution_ck` | une inscription ou une classe a toujours une institution ; un achat n'en a jamais |
-| `acces_droit_motif_ck` | un droit révoqué a un motif |
-| `acces_droit_periode_ck` | la fin n'est jamais avant le début |
+| `uk_acces_droit_origine` sur *(utilisateur, cible_type, cible_id, origine, reference_origine)* | **un seul droit par paiement** (et par inscription), même si la confirmation arrive 5 fois ou en parallèle (RNF-03) |
+| `ck_acces_droit_institution` | une inscription ou une classe a toujours une institution ; un achat n'en a jamais |
+| `ck_acces_droit_motif` | un droit révoqué a un motif |
+| `ck_acces_droit_periode` | la fin n'est jamais avant le début |
 | index partiels `WHERE etat = 'ACTIF'` | la question « droits actifs de cet utilisateur » reste rapide (RNF-13) |
 
 ---
 
 ## 7. Comment les autres modules s'en servent
 
-Les autres modules appellent les **ports d'entrée** (jamais la base).
+Ils **publient des événements** ; ils n'appellent pas ce module pour créer ou retirer un droit.
 
-**M7, après confirmation du paiement :**
-```java
-return accorderDroit.accorder(new AccorderDroitCommande(
-        acheteurId, TypeCible.UNITE, uniteId,
-        null,                     // pas d'institution : achat public
-        OrigineDroit.ACHAT,
-        paiementId,               // référence : rend l'opération idempotente
-        null, null))              // début = maintenant, pas de fin
-    .then();
-```
+| Événement | Effet |
+|---|---|
+| `vente.paiement.confirme` | un droit par unité, ou sur le cours si cours complet |
+| `campus.inscription.creee` | un droit par cours du programme |
+| `campus.inscription.retiree` | révocation définitive |
+| `campus.inscription.suspendue` / `reactivee` | gel / réouverture |
+| `comptes.compte.supprime` | révocation de tous les droits |
 
-**M4, à l'inscription d'un étudiant (un droit par cours de ses matières) :**
-```java
-accorderDroit.accorder(new AccorderDroitCommande(
-        etudiantId, TypeCible.COURS, coursId, institutionId,
-        OrigineDroit.INSCRIPTION, inscriptionId, null, null));
-```
-**M4, à la désinscription :**
-```java
-revoquerDroit.revoquerParReference(OrigineDroit.INSCRIPTION, inscriptionId, "désinscription");
-```
+Avant de servir un contenu, pendant une requête HTTP :
 
-**N'importe quel module, avant de servir un contenu :**
 ```java
-verifierLecture.verifier(new ContexteUtilisateur(utilisateurId, institutionId), uniteId)
+verifierLecture.verifier(uniteId)
     .flatMap(decision -> decision.autorisee() ? servir() : refuser(decision.motif()));
 ```
-
-> **Piège de la programmation réactive** : un `Mono` ne s'exécute que lorsqu'il est **souscrit**
-> (en le retournant à Spring, ou avec `flatMap`/`then`). Appeler `accorder(...)` sans utiliser le résultat
-> ne crée **aucun** droit.
 
 ---
 
@@ -228,24 +216,19 @@ Ils vérifient les exigences du cahier des charges, pas seulement le code :
   après renouvellement sans rien recréer**.
 - **Désinscription** : tous les droits de l'inscription sont révoqués ; une seconde révocation ne fait rien.
 
-Lancer : `mvn test` (Maven) ou `./gradlew test` (Gradle).
-
-> Statut : la partie `domain` a été compilée et vérifiée (76 contrôles). Les classes qui utilisent Spring et
-> Reactor n'ont pas pu être compilées dans l'environnement de rédaction ; **lancez les tests et signalez
-> toute erreur de compilation**.
+Lancer : `mvn verify`, avec Docker démarré (sinon les tests d'intégration sont ignorés).
 
 ---
 
-## 9. À brancher et à confirmer avant intégration
+## 9. Reste à faire
 
-| Point | Action | Avec qui |
-|---|---|---|
-| `CatalogueUnitesPort` | écrire l'adaptateur qui interroge le module catalogue | M6 |
-| `PhaseCampusPort` | écrire l'adaptateur qui lit la phase d'abonnement | M3 |
-| `CompteActifPort` | écrire l'adaptateur sur la suspension de comptes | M9 |
-| Nom de la revendication de l'institution dans le jeton | changer `REVENDICATION_INSTITUTION` dans `ContexteUtilisateurJwt` | M1 |
-| Format du changelog Liquibase | convertir le `.sql` si YAML/XML imposé ; référencer le fichier dans le changelog principal | M1 |
-| Documentation OpenAPI du contrôleur | ajouter les annotations selon la convention du projet | M1 |
+| Point | Avec qui |
+|---|---|
+| Remplacer `CatalogueUnitesProvisoire` (rien n'est lisible tant qu'il est là) | M6 |
+| Remplacer `PhaseCampusProvisoire` (lecture campus refusée) | M3 |
+| Remplacer `CoursDuProgrammeProvisoire` : les événements d'inscription créée restent en échec ; les relancer ensuite | M4 |
+| Droits `CLASSE` et `CO_FORMATEUR` ; événements `institutions.*` ; unités ajoutées à un cours | M3, M4, M6 |
+| Registre des revenus, avoirs, versements, progression | M8 (lots suivants) |
 
 ---
 

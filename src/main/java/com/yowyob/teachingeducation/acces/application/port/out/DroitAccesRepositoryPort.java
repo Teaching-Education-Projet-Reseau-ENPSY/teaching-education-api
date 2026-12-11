@@ -10,7 +10,7 @@ public interface DroitAccesRepositoryPort {
 
     /**
      * Enregistre un nouveau droit. Si un droit identique existe déjà (même utilisateur, cible,
-     * origine et référence), renvoie l'existant au lieu d'échouer.
+     * origine et référence), renvoie l'existant, y compris à l'intérieur d'une transaction.
      */
     Mono<DroitAcces> enregistrer(DroitAcces droit);
 
@@ -20,9 +20,11 @@ public interface DroitAccesRepositoryPort {
     /** Droits actifs de l'utilisateur sur l'unité ou sur son cours. */
     Flux<DroitAcces> droitsActifsPourUnite(String utilisateurId, String uniteId, String coursId);
 
-    Flux<DroitAcces> trouverActifsParReference(OrigineDroit origine, String referenceOrigine);
+    /** Droits actifs ou suspendus créés par cette référence. */
+    Flux<DroitAcces> nonRevoquesParReference(OrigineDroit origine, String referenceOrigine);
 
-    Flux<DroitAcces> droitsActifsDe(String utilisateurId);
+    /** Droits actifs ou suspendus de l'utilisateur. */
+    Flux<DroitAcces> nonRevoquesDe(String utilisateurId);
 
     Mono<DroitAcces> mettreAJour(DroitAcces droit);
 }

@@ -17,7 +17,7 @@ public record DroitAcces(
         String utilisateurId,
         TypeCible cibleType,
         String cibleId,
-        String institutionId,
+        UUID institutionId,
         OrigineDroit origine,
         String referenceOrigine,
         EtatDroit etat,
@@ -52,7 +52,7 @@ public record DroitAcces(
             String utilisateurId,
             TypeCible cibleType,
             String cibleId,
-            String institutionId,
+            UUID institutionId,
             OrigineDroit origine,
             String referenceOrigine,
             Instant debut,
@@ -61,7 +61,7 @@ public record DroitAcces(
                 origine, referenceOrigine, EtatDroit.ACTIF, debut, fin, null);
     }
 
-    /** Révoque le droit avec un motif. Sans effet si le droit est déjà révoqué. */
+    /** Révoque définitivement le droit avec un motif. Sans effet s'il est déjà révoqué. */
     public DroitAcces revoquer(String motif) {
         if (etat == EtatDroit.REVOQUE) {
             return this;
@@ -69,8 +69,22 @@ public record DroitAcces(
         if (motif == null || motif.isBlank()) {
             throw new IllegalArgumentException("Une révocation exige un motif");
         }
+        return avec(EtatDroit.REVOQUE, motif);
+    }
+
+    /** Gèle un droit actif. Sans effet sur un droit déjà suspendu ou révoqué. */
+    public DroitAcces suspendre() {
+        return etat == EtatDroit.ACTIF ? avec(EtatDroit.SUSPENDU, null) : this;
+    }
+
+    /** Rouvre un droit suspendu. Un droit révoqué ne revient jamais. */
+    public DroitAcces reactiver() {
+        return etat == EtatDroit.SUSPENDU ? avec(EtatDroit.ACTIF, null) : this;
+    }
+
+    private DroitAcces avec(EtatDroit nouvelEtat, String motif) {
         return new DroitAcces(id, utilisateurId, cibleType, cibleId, institutionId,
-                origine, referenceOrigine, EtatDroit.REVOQUE, debut, fin, motif);
+                origine, referenceOrigine, nouvelEtat, debut, fin, motif);
     }
 
     /** Un droit est actif à l'instant t s'il n'est pas révoqué et si t est dans sa période. */
