@@ -16,9 +16,8 @@ record BulletinEntity(
         String statut,
         UUID remplaceParId,
         UUID calculId,
-        String fichierId,
+        UUID fichierId,
         String empreinteSha256,
-        byte[] contenuPdf,
         String generePar,
         Instant genereLe) {
 }

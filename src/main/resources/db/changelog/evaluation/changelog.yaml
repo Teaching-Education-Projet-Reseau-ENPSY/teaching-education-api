@@ -1,3 +1,365 @@
 # Module evaluation (M5).
 # Convention : id « evaluation-<NNN>-<description> », author « M5 ». Ne jamais modifier un changeSet fusionné.
-databaseChangeLog: []
+databaseChangeLog:
+  - changeSet:
+      id: evaluation-001-schema
+      author: M5
+      changes:
+        - createTable:
+            tableName: evaluation_reglement_notes
+            remarks: Règlement de notes versionné par version de programme
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: programme_version_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: version, type: integer, constraints: { nullable: false } }
+              - column: { name: seuil_validation, type: "numeric(5,2)", constraints: { nullable: false } }
+              - column: { name: compensation_autorisee, type: boolean, constraints: { nullable: false } }
+              - column: { name: regle_rattrapage, type: varchar(30), constraints: { nullable: false } }
+              - column: { name: absence_non_justifiee_vaut_zero, type: boolean, constraints: { nullable: false } }
+              - column: { name: cree_par, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - addUniqueConstraint:
+            tableName: evaluation_reglement_notes
+            columnNames: institution_id, programme_version_id, version
+            constraintName: uk_eval_reglement_version
+        - createIndex:
+            tableName: evaluation_reglement_notes
+            indexName: ix_eval_reglement_institution
+            columns:
+              - column: { name: institution_id }
+              - column: { name: programme_version_id }
+
+        - createTable:
+            tableName: evaluation_semestre_ref
+            remarks: Référentiel local de semestre
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: programme_version_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: semestre_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: libelle, type: varchar(120), constraints: { nullable: false } }
+              - column: { name: cloture, type: boolean, constraints: { nullable: false } }
+              - column: { name: cloture_le, type: timestamp with time zone }
+              - column: { name: modifie_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - addUniqueConstraint:
+            tableName: evaluation_semestre_ref
+            columnNames: institution_id, semestre_id
+            constraintName: uk_eval_semestre_ref
+        - createIndex:
+            tableName: evaluation_semestre_ref
+            indexName: ix_eval_semestre_ref_institution
+            columns:
+              - column: { name: institution_id }
+              - column: { name: programme_version_id }
+
+        - createTable:
+            tableName: evaluation_ue_ref
+            remarks: Référentiel local des UE d'un semestre
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: programme_version_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: semestre_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: ue_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: code, type: varchar(30), constraints: { nullable: false } }
+              - column: { name: libelle, type: varchar(150), constraints: { nullable: false } }
+              - column: { name: credits, type: integer, constraints: { nullable: false } }
+              - column: { name: ordre, type: integer, constraints: { nullable: false } }
+        - createIndex:
+            tableName: evaluation_ue_ref
+            indexName: ix_eval_ue_ref_institution
+            columns:
+              - column: { name: institution_id }
+              - column: { name: semestre_id }
+
+        - createTable:
+            tableName: evaluation_matiere_ref
+            remarks: Référentiel local des matières d'une UE
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: semestre_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: ue_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: matiere_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: code, type: varchar(30), constraints: { nullable: false } }
+              - column: { name: libelle, type: varchar(150), constraints: { nullable: false } }
+              - column: { name: coefficient, type: "numeric(8,4)", constraints: { nullable: false } }
+              - column: { name: ordre, type: integer, constraints: { nullable: false } }
+        - createIndex:
+            tableName: evaluation_matiere_ref
+            indexName: ix_eval_matiere_ref_institution
+            columns:
+              - column: { name: institution_id }
+              - column: { name: semestre_id }
+
+        - createTable:
+            tableName: evaluation_devoir
+            remarks: Devoirs donnés par les formateurs
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: matiere_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: titre, type: varchar(150), constraints: { nullable: false } }
+              - column: { name: consignes, type: varchar(5000), constraints: { nullable: false } }
+              - column: { name: date_limite, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: taille_max_octets, type: bigint }
+              - column: { name: types_autorises, type: varchar(255) }
+              - column: { name: statut, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: version, type: integer, constraints: { nullable: false } }
+              - column: { name: createur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: modifie_le, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: publie_le, type: timestamp with time zone }
+              - column: { name: ferme_le, type: timestamp with time zone }
+        - createIndex:
+            tableName: evaluation_devoir
+            indexName: ix_eval_devoir_institution
+            columns:
+              - column: { name: institution_id }
+              - column: { name: matiere_id }
+              - column: { name: cree_le, descending: true }
+
+        - createTable:
+            tableName: evaluation_devoir_version
+            remarks: Versions archivées d'un devoir modifié après publication
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: devoir_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: version, type: integer, constraints: { nullable: false } }
+              - column: { name: titre, type: varchar(150), constraints: { nullable: false } }
+              - column: { name: consignes, type: varchar(5000), constraints: { nullable: false } }
+              - column: { name: date_limite, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: modifie_par, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: modifie_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - createIndex:
+            tableName: evaluation_devoir_version
+            indexName: ix_eval_devoir_version_institution
+            columns:
+              - column: { name: institution_id }
+              - column: { name: devoir_id }
+
+        - createTable:
+            tableName: evaluation_depot
+            remarks: Dépôts de devoirs par les étudiants avec historique et correction
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: devoir_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: etudiant_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: numero_tentative, type: integer, constraints: { nullable: false } }
+              - column: { name: est_courant, type: boolean, constraints: { nullable: false } }
+              - column: { name: est_en_retard, type: boolean, constraints: { nullable: false } }
+              - column: { name: accuse_reception, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: contenu_texte, type: text }
+              - column: { name: fichier_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: nom_fichier, type: varchar(255) }
+              - column: { name: type_fichier, type: varchar(120) }
+              - column: { name: taille_octets, type: bigint }
+              - column: { name: depose_le, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: commentaire_correction, type: varchar(4000) }
+              - column: { name: corrige_par, type: varchar(64) }
+              - column: { name: corrige_le, type: timestamp with time zone }
+        - createIndex:
+            tableName: evaluation_depot
+            indexName: ix_eval_depot_institution
+            columns:
+              - column: { name: institution_id }
+              - column: { name: devoir_id }
+              - column: { name: etudiant_id }
+
+        - createTable:
+            tableName: evaluation_evaluation
+            remarks: Évaluations et quiz d'une matière
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: programme_version_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: semestre_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: ue_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: matiere_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: reglement_id, type: uuid }
+              - column: { name: reglement_version, type: integer, constraints: { nullable: false } }
+              - column: { name: titre, type: varchar(150), constraints: { nullable: false } }
+              - column: { name: type, type: varchar(30), constraints: { nullable: false } }
+              - column: { name: bareme, type: "numeric(8,2)", constraints: { nullable: false } }
+              - column: { name: coefficient, type: "numeric(8,4)", constraints: { nullable: false } }
+              - column: { name: date_evaluation, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: evaluation_origine_id, type: uuid }
+              - column: { name: nombre_maximal_tentatives, type: integer, defaultValueNumeric: 1, constraints: { nullable: false } }
+              - column: { name: date_ouverture, type: timestamp with time zone }
+              - column: { name: date_limite, type: timestamp with time zone }
+              - column: { name: statut, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: createur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - sql:
+            sql: ALTER TABLE evaluation_evaluation ADD CONSTRAINT ck_eval_dates_fenetre CHECK (date_ouverture IS NULL OR date_limite IS NULL OR date_ouverture <= date_limite)
+        - createIndex:
+            tableName: evaluation_evaluation
+            indexName: ix_eval_evaluation_institution
+            columns:
+              - column: { name: institution_id }
+              - column: { name: semestre_id }
+              - column: { name: matiere_id }
+
+        - createTable:
+            tableName: evaluation_quiz_question
+            remarks: Questions d'un quiz autocorrigé
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: evaluation_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: ordre, type: integer, constraints: { nullable: false } }
+              - column: { name: enonce, type: varchar(2000), constraints: { nullable: false } }
+              - column: { name: options_json, type: text, constraints: { nullable: false } }
+              - column: { name: reponses_correctes_json, type: text, constraints: { nullable: false } }
+              - column: { name: points, type: "numeric(8,2)", constraints: { nullable: false } }
+        - createIndex:
+            tableName: evaluation_quiz_question
+            indexName: ix_eval_quiz_question_institution
+            columns:
+              - column: { name: institution_id }
+              - column: { name: evaluation_id }
+
+        - createTable:
+            tableName: evaluation_quiz_tentative
+            remarks: Tentatives d'étudiants sur un quiz autocorrigé
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: evaluation_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: etudiant_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: reponses_json, type: text, constraints: { nullable: false } }
+              - column: { name: score_obtenu, type: "numeric(10,4)", constraints: { nullable: false } }
+              - column: { name: score_max, type: "numeric(10,4)", constraints: { nullable: false } }
+              - column: { name: note_sur_bareme, type: "numeric(10,4)", constraints: { nullable: false } }
+              - column: { name: soumis_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - createIndex:
+            tableName: evaluation_quiz_tentative
+            indexName: ix_eval_quiz_tentative_institution_eval
+            columns:
+              - column: { name: institution_id }
+              - column: { name: evaluation_id }
+        - createIndex:
+            tableName: evaluation_quiz_tentative
+            indexName: ix_eval_quiz_tentative_institution_etudiant
+            columns:
+              - column: { name: institution_id }
+              - column: { name: etudiant_id }
+
+        - createTable:
+            tableName: evaluation_note
+            remarks: Notes d'évaluation (état courant)
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: evaluation_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: etudiant_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: valeur_brute, type: "numeric(10,4)" }
+              - column: { name: statut_presence, type: varchar(30), constraints: { nullable: false } }
+              - column: { name: statut, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: version_courante, type: integer, constraints: { nullable: false } }
+              - column: { name: motif_derniere_correction, type: varchar(1000) }
+              - column: { name: auteur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: publie_le, type: timestamp with time zone }
+              - column: { name: modifie_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - addUniqueConstraint:
+            tableName: evaluation_note
+            columnNames: institution_id, evaluation_id, etudiant_id
+            constraintName: uk_eval_note_etudiant
+        - createIndex:
+            tableName: evaluation_note
+            indexName: ix_eval_note_institution_eval
+            columns:
+              - column: { name: institution_id }
+              - column: { name: evaluation_id }
+        - createIndex:
+            tableName: evaluation_note
+            indexName: ix_eval_note_institution_etudiant
+            columns:
+              - column: { name: institution_id }
+              - column: { name: etudiant_id }
+
+        - createTable:
+            tableName: evaluation_note_version
+            remarks: Historique immuable des versions d'une note publiée/corrigée
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: note_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: version, type: integer, constraints: { nullable: false } }
+              - column: { name: version_precedente_id, type: uuid }
+              - column: { name: valeur_brute, type: "numeric(10,4)" }
+              - column: { name: statut_presence, type: varchar(30), constraints: { nullable: false } }
+              - column: { name: motif_correction, type: varchar(1000) }
+              - column: { name: auteur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - addUniqueConstraint:
+            tableName: evaluation_note_version
+            columnNames: institution_id, note_id, version
+            constraintName: uk_eval_note_version
+        - createIndex:
+            tableName: evaluation_note_version
+            indexName: ix_eval_note_version_institution
+            columns:
+              - column: { name: institution_id }
+              - column: { name: note_id }
+
+        - createTable:
+            tableName: evaluation_resultat_calcul
+            remarks: Cliché rejouable des calculs de moyennes et crédits
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: etudiant_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: programme_version_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: semestre_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: reglement_id, type: uuid }
+              - column: { name: reglement_version, type: integer, constraints: { nullable: false } }
+              - column: { name: seuil_validation, type: "numeric(5,2)", constraints: { nullable: false } }
+              - column: { name: moyenne_semestre, type: "numeric(6,2)" }
+              - column: { name: non_evalue, type: boolean, constraints: { nullable: false } }
+              - column: { name: credits_acquis, type: integer, constraints: { nullable: false } }
+              - column: { name: credits_totaux, type: integer, constraints: { nullable: false } }
+              - column: { name: snapshot_json, type: text, constraints: { nullable: false } }
+              - column: { name: calcule_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - createIndex:
+            tableName: evaluation_resultat_calcul
+            indexName: ix_eval_resultat_calcul_institution
+            columns:
+              - column: { name: institution_id }
+              - column: { name: etudiant_id }
+              - column: { name: semestre_id }
+
+        - createTable:
+            tableName: evaluation_bulletin
+            remarks: Relevés et bulletins PDF versionnés
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: etudiant_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: programme_version_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: semestre_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: version, type: integer, constraints: { nullable: false } }
+              - column: { name: statut, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: remplace_par_id, type: uuid }
+              - column: { name: calcul_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: fichier_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: empreinte_sha256, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: genere_par, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: genere_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - addUniqueConstraint:
+            tableName: evaluation_bulletin
+            columnNames: institution_id, etudiant_id, semestre_id, version
+            constraintName: uk_eval_bulletin_version
+        - sql:
+            sql: CREATE UNIQUE INDEX uk_eval_bulletin_actif ON evaluation_bulletin (institution_id, etudiant_id, semestre_id) WHERE statut = 'ACTIF'
+        - createIndex:
+            tableName: evaluation_bulletin
+            indexName: ix_eval_bulletin_institution
+            columns:
+              - column: { name: institution_id }
+              - column: { name: etudiant_id }
+              - column: { name: semestre_id }

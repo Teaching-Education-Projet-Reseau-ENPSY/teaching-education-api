@@ -17,6 +17,10 @@ public interface ResultatBulletinRepositoryPort {
     Mono<CalculateurMoyennes.ResultatSemestre> trouverDernierResultat(
             UUID institutionId, String etudiantId, UUID programmeVersionId, UUID semestreId);
 
+    /** Dernier résultat enregistré de chaque étudiant sur le semestre. */
+    Flux<CalculateurMoyennes.ResultatSemestre> listerDerniersResultatsSemestre(
+            UUID institutionId, UUID programmeVersionId, UUID semestreId);
+
     Mono<Bulletin> creerBulletin(Bulletin bulletin);
 
     Mono<Bulletin> mettreAJourBulletin(Bulletin bulletin);

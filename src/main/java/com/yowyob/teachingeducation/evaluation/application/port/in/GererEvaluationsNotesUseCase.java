@@ -51,7 +51,10 @@ public interface GererEvaluationsNotesUseCase {
             BigDecimal bareme,
             BigDecimal coefficient,
             Instant dateEvaluation,
-            UUID evaluationOrigineId) {
+            UUID evaluationOrigineId,
+            Integer nombreMaximalTentatives,
+            Instant dateOuverture,
+            Instant dateLimite) {
     }
 
     record QuestionQuizCommande(

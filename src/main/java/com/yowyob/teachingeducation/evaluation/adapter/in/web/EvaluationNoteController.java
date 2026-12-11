@@ -11,6 +11,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -51,7 +52,8 @@ public class EvaluationNoteController {
         return service.creerEvaluation(new GererEvaluationsNotesUseCase.CreerEvaluationCommande(
                         requete.programmeVersionId(), requete.semestreId(), requete.ueId(), requete.matiereId(),
                         requete.titre(), requete.type(), requete.bareme(), requete.coefficient(),
-                        requete.dateEvaluation(), requete.evaluationOrigineId()))
+                        requete.dateEvaluation(), requete.evaluationOrigineId(),
+                        requete.nombreMaximalTentatives(), requete.dateOuverture(), requete.dateLimite()))
                 .map(EvaluationReponse::de);
     }
 
@@ -159,7 +161,10 @@ public class EvaluationNoteController {
             @NotNull @DecimalMin("0.01") BigDecimal bareme,
             @NotNull @DecimalMin("0.0001") BigDecimal coefficient,
             @NotNull Instant dateEvaluation,
-            UUID evaluationOrigineId) {
+            UUID evaluationOrigineId,
+            @Min(1) Integer nombreMaximalTentatives,
+            Instant dateOuverture,
+            Instant dateLimite) {
     }
 
     public record EvaluationReponse(
@@ -175,6 +180,9 @@ public class EvaluationNoteController {
             BigDecimal coefficient,
             Instant dateEvaluation,
             UUID evaluationOrigineId,
+            int nombreMaximalTentatives,
+            Instant dateOuverture,
+            Instant dateLimite,
             String statut,
             String createurId,
             Instant creeLe) {
@@ -182,7 +190,8 @@ public class EvaluationNoteController {
         static EvaluationReponse de(Evaluation e) {
             return new EvaluationReponse(e.id(), e.programmeVersionId(), e.semestreId(), e.ueId(), e.matiereId(),
                     e.reglementVersion(), e.titre(), e.type().name(), e.bareme(), e.coefficient(),
-                    e.dateEvaluation(), e.evaluationOrigineId(), e.statut().name(), e.createurId(), e.creeLe());
+                    e.dateEvaluation(), e.evaluationOrigineId(), e.nombreMaximalTentatives(), e.dateOuverture(),
+                    e.dateLimite(), e.statut().name(), e.createurId(), e.creeLe());
         }
     }
 

@@ -22,10 +22,10 @@ record EvaluationEntity(
         BigDecimal coefficient,
         Instant dateEvaluation,
         UUID evaluationOrigineId,
-        String statut,
-        String createurId,
-        Instant creeLe,
         int nombreMaximalTentatives,
         Instant dateOuverture,
-        Instant dateLimite) {
+        Instant dateLimite,
+        String statut,
+        String createurId,
+        Instant creeLe) {
 }

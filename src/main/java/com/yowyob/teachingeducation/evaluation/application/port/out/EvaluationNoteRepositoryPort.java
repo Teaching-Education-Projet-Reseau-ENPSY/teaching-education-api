@@ -31,6 +31,8 @@ public interface EvaluationNoteRepositoryPort {
 
     Mono<TentativeQuiz> enregistrerTentativeQuiz(TentativeQuiz tentative);
 
+    Mono<Integer> compterTentativesQuiz(UUID evaluationId, String etudiantId, UUID institutionId);
+
     Mono<Note> creerNote(Note note);
 
     Mono<Note> mettreAJourNote(Note note);

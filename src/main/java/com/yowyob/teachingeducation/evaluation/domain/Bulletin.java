@@ -4,7 +4,8 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Relevé ou bulletin PDF versionné d'un étudiant sur un semestre clôturé (RF-EVA-02, CU25).
+ * Relevé ou bulletin PDF versionné d'un étudiant sur un semestre clôturé (RF-EVA-02, CU25). Le PDF est
+ * conservé dans le core FILE ; le bulletin garde l'identifiant du fichier (façade M9) et son empreinte.
  */
 public record Bulletin(
         UUID id,
@@ -16,16 +17,15 @@ public record Bulletin(
         StatutBulletin statut,
         UUID remplaceParId,
         UUID calculId,
-        String fichierId,
+        UUID fichierId,
         String empreinteSha256,
-        byte[] contenuPdf,
         String generePar,
         Instant genereLe) {
 
     public Bulletin {
         if (id == null || institutionId == null || etudiantId == null || programmeVersionId == null
-                || semestreId == null || statut == null || calculId == null || empreinteSha256 == null
-                || contenuPdf == null || generePar == null || genereLe == null) {
+                || semestreId == null || statut == null || calculId == null || fichierId == null
+                || empreinteSha256 == null || generePar == null || genereLe == null) {
             throw new IllegalArgumentException("Les champs obligatoires du bulletin doivent être renseignés.");
         }
         if (version < 1) {
@@ -40,20 +40,19 @@ public record Bulletin(
             UUID semestreId,
             int version,
             UUID calculId,
-            String fichierId,
+            UUID fichierId,
             String empreinteSha256,
-            byte[] contenuPdf,
             String generePar,
             Instant genereLe) {
         return new Bulletin(UUID.randomUUID(), institutionId, etudiantId, programmeVersionId, semestreId,
-                version, StatutBulletin.ACTIF, null, calculId, fichierId, empreinteSha256, contenuPdf,
+                version, StatutBulletin.ACTIF, null, calculId, fichierId, empreinteSha256,
                 generePar, genereLe);
     }
 
     public Bulletin marquerRemplace(UUID nouveauBulletinId) {
         return new Bulletin(id, institutionId, etudiantId, programmeVersionId, semestreId, version,
                 StatutBulletin.REMPLACE, nouveauBulletinId, calculId, fichierId, empreinteSha256,
-                contenuPdf, generePar, genereLe);
+                generePar, genereLe);
     }
 
     public enum StatutBulletin {

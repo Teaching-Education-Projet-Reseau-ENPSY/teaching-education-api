@@ -15,11 +15,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
-import org.springframework.http.ContentDisposition;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -85,17 +81,13 @@ public class ResultatBulletinController {
     }
 
     @GetMapping("/bulletins/{bulletinId}/pdf")
-    @Operation(summary = "Télécharger le fichier PDF d'un bulletin (CU25)")
-    public Mono<ResponseEntity<byte[]>> telechargerPdf(@PathVariable UUID bulletinId) {
+    @Operation(summary = "Obtenir un lien signé de courte durée vers le PDF d'un bulletin (CU25)")
+    public Mono<LienBulletinReponse> lienPdf(@PathVariable UUID bulletinId) {
         return service.telechargerBulletinPdf(bulletinId)
-                .map(bulletin -> {
-                    HttpHeaders headers = new HttpHeaders();
-                    headers.setContentType(MediaType.APPLICATION_PDF);
-                    headers.setContentDisposition(ContentDisposition.attachment()
-                            .filename("bulletin-" + bulletin.etudiantId() + "-v" + bulletin.version() + ".pdf")
-                            .build());
-                    return ResponseEntity.ok().headers(headers).body(bulletin.contenuPdf());
-                });
+                .map(lien -> new LienBulletinReponse(lien.bulletinId(), lien.url(), lien.expireLe()));
+    }
+
+    public record LienBulletinReponse(UUID bulletinId, String url, Instant expireLe) {
     }
 
     public record RecalculerResultatRequete(
@@ -105,7 +97,7 @@ public class ResultatBulletinController {
     }
 
     public record GenererBulletinRequete(
-            @Size(max = 64) String etudiantId,
+            @NotBlank @Size(max = 64) String etudiantId,
             @NotNull UUID programmeVersionId,
             @NotNull UUID semestreId) {
     }
@@ -119,7 +111,7 @@ public class ResultatBulletinController {
             String statut,
             UUID remplaceParId,
             UUID calculId,
-            String fichierId,
+            UUID fichierId,
             String empreinteSha256,
             String generePar,
             Instant genereLe) {

@@ -22,12 +22,12 @@ public record Evaluation(
         BigDecimal coefficient,
         Instant dateEvaluation,
         UUID evaluationOrigineId,
-        StatutEvaluation statut,
-        String createurId,
-        Instant creeLe,
         int nombreMaximalTentatives,
         Instant dateOuverture,
-        Instant dateLimite) {
+        Instant dateLimite,
+        StatutEvaluation statut,
+        String createurId,
+        Instant creeLe) {
 
     public static final int TITRE_MAX = 150;
 
@@ -49,6 +49,12 @@ public record Evaluation(
         if (type == TypeEvaluation.RATTRAPAGE && evaluationOrigineId == null) {
             throw new IllegalArgumentException("Une évaluation de rattrapage doit référencer l'évaluation d'origine.");
         }
+        if (nombreMaximalTentatives < 1) {
+            throw new IllegalArgumentException("Le nombre maximal de tentatives doit être au moins 1.");
+        }
+        if (dateOuverture != null && dateLimite != null && dateOuverture.isAfter(dateLimite)) {
+            throw new IllegalArgumentException("La date d'ouverture doit être antérieure ou égale à la date limite.");
+        }
     }
 
     public static Evaluation nouvelle(
@@ -65,43 +71,32 @@ public record Evaluation(
             BigDecimal coefficient,
             Instant dateEvaluation,
             UUID evaluationOrigineId,
+            Integer nombreMaximalTentatives,
+            Instant dateOuverture,
+            Instant dateLimite,
             String createurId) {
         return new Evaluation(
                 UUID.randomUUID(), institutionId, programmeVersionId, semestreId, ueId, matiereId,
                 reglementId, reglementVersion,
                 titre == null ? null : titre.trim(),
                 type, bareme, coefficient, dateEvaluation, evaluationOrigineId,
-                StatutEvaluation.BROUILLON, createurId, Instant.now(),
-                1, null, null);
+                nombreMaximalTentatives == null ? 1 : nombreMaximalTentatives,
+                dateOuverture, dateLimite,
+                StatutEvaluation.BROUILLON, createurId, Instant.now());
     }
 
     public Evaluation marquerPubliee() {
         return new Evaluation(id, institutionId, programmeVersionId, semestreId, ueId, matiereId,
                 reglementId, reglementVersion, titre, type, bareme, coefficient, dateEvaluation,
-                evaluationOrigineId, StatutEvaluation.PUBLIEE, createurId, creeLe,
-                this.nombreMaximalTentatives, this.dateOuverture, this.dateLimite);
+                evaluationOrigineId, nombreMaximalTentatives, dateOuverture, dateLimite,
+                StatutEvaluation.PUBLIEE, createurId, creeLe);
     }
 
-    /** Vérifie si une nouvelle tentative est autorisée pour un quiz (RATTRAPAGE non concerné) */
-    public boolean nouvelleTentativeAutorisee(Instant maintenant) {
-        if (this.type == TypeEvaluation.QUIZ) {
-            if (this.nombreMaximalTentatives <= 0) {
-                return true;
-            }
-            // Compter le nombre de notes publiées pour cet étudiant et cette évaluation
-            // Cette logique sera implémentée dans le service
-            return true; // simplified for now
+    public boolean estDansFenetre(Instant maintenant) {
+        if (dateOuverture != null && maintenant.isBefore(dateOuverture)) {
+            return false;
         }
-        // Pour CONTROLE_CONTINU et EXAMEN, ne jamais remplacer une note publiée
-        return false;
-    }
-
-    /** Vérifie si la soumission est dans la fenêtre d'ouverture */
-    public boolean estDansFenetreDeSoumission(Instant maintenant) {
-        if (this.dateOuverture == null || this.dateLimite == null) {
-            return true; // fenêtre non définie = autorisé
-        }
-        return !maintenant.isBefore(this.dateOuverture) && !maintenant.isAfter(this.dateLimite);
+        return dateLimite == null || !maintenant.isAfter(dateLimite);
     }
 
     public enum TypeEvaluation {

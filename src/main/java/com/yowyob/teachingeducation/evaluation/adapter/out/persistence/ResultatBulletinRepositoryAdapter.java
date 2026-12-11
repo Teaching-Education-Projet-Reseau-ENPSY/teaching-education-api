@@ -88,6 +88,19 @@ class ResultatBulletinRepositoryAdapter implements ResultatBulletinRepositoryPor
     }
 
     @Override
+    public Flux<CalculateurMoyennes.ResultatSemestre> listerDerniersResultatsSemestre(
+            UUID institutionId, UUID programmeVersionId, UUID semestreId) {
+        return template.select(ResultatCalculEntity.class)
+                .matching(query(dans(institutionId)
+                        .and("programme_version_id").is(programmeVersionId)
+                        .and("semestre_id").is(semestreId))
+                        .sort(Sort.by(Sort.Order.desc("calcule_le"))))
+                .all()
+                .distinct(ResultatCalculEntity::etudiantId)
+                .map(this::versDomaine);
+    }
+
+    @Override
     public Mono<Bulletin> creerBulletin(Bulletin b) {
         return template.insert(versEntite(b)).map(ResultatBulletinRepositoryAdapter::versDomaine);
     }
@@ -171,14 +184,14 @@ class ResultatBulletinRepositoryAdapter implements ResultatBulletinRepositoryPor
     private static BulletinEntity versEntite(Bulletin b) {
         return new BulletinEntity(b.id(), b.institutionId(), b.etudiantId(), b.programmeVersionId(),
                 b.semestreId(), b.version(), b.statut().name(), b.remplaceParId(), b.calculId(),
-                b.fichierId(), b.empreinteSha256(), b.contenuPdf(), b.generePar(), b.genereLe());
+                b.fichierId(), b.empreinteSha256(), b.generePar(), b.genereLe());
     }
 
     private static Bulletin versDomaine(BulletinEntity e) {
         return new Bulletin(e.id(), e.institutionId(), e.etudiantId(), e.programmeVersionId(),
                 e.semestreId(), e.version(), Bulletin.StatutBulletin.valueOf(e.statut()),
                 e.remplaceParId(), e.calculId(), e.fichierId(), e.empreinteSha256(),
-                e.contenuPdf(), e.generePar(), e.genereLe());
+                e.generePar(), e.genereLe());
     }
 
     private record UeSnapshot(

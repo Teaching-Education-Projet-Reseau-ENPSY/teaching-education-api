@@ -14,7 +14,10 @@ import com.yowyob.teachingeducation.evaluation.domain.Evaluation;
 import com.yowyob.teachingeducation.evaluation.domain.Note;
 import com.yowyob.teachingeducation.evaluation.domain.ReglementNotes;
 import com.yowyob.teachingeducation.evaluation.domain.StructureSemestre;
+import com.yowyob.teachingeducation.evaluation.domain.ResultatsPublies;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
+import com.yowyob.teachingeducation.shared.evenement.EvenementAPublier;
+import com.yowyob.teachingeducation.shared.evenement.PublicationEvenements;
 import com.yowyob.teachingeducation.shared.securite.ContexteInstitution;
 import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
 import com.yowyob.teachingeducation.shared.web.Erreurs;
@@ -41,6 +44,7 @@ public class ResultatBulletinService implements GererResultatsBulletinsUseCase, 
     private final ResultatBulletinRepositoryPort resultatsBulletins;
     private final GenerateurBulletinPdfPort generateurPdf;
     private final FichierEvaluationPort fichierPort;
+    private final PublicationEvenements evenements;
 
     public ResultatBulletinService(
             ContexteRequete contexte,
@@ -49,7 +53,8 @@ public class ResultatBulletinService implements GererResultatsBulletinsUseCase, 
             EvaluationNoteRepositoryPort evaluationsNotes,
             ResultatBulletinRepositoryPort resultatsBulletins,
             GenerateurBulletinPdfPort generateurPdf,
-            FichierEvaluationPort fichierPort) {
+            FichierEvaluationPort fichierPort,
+            PublicationEvenements evenements) {
         this.contexte = contexte;
         this.structurePort = structurePort;
         this.reglements = reglements;
@@ -57,12 +62,13 @@ public class ResultatBulletinService implements GererResultatsBulletinsUseCase, 
         this.resultatsBulletins = resultatsBulletins;
         this.generateurPdf = generateurPdf;
         this.fichierPort = fichierPort;
+        this.evenements = evenements;
     }
 
     @Override
     public Mono<CalculateurMoyennes.ResultatSemestre> consulterMesResultats(UUID programmeVersionId, UUID semestreId) {
         return contexte.institution()
-                .flatMap(ctx -> calculerEtSauvegarder(
+                .flatMap(ctx -> calculerSansEcrire(
                         ctx.institutionId(), ctx.utilisateurId(), programmeVersionId, semestreId));
     }
 
@@ -74,7 +80,7 @@ public class ResultatBulletinService implements GererResultatsBulletinsUseCase, 
                     if (!estFormateurOuAdmin(ctx) && !ctx.utilisateurId().equals(etudiantId)) {
                         return Mono.error(new Erreurs.AccesRefuse());
                     }
-                    return calculerEtSauvegarder(ctx.institutionId(), etudiantId, programmeVersionId, semestreId);
+                    return calculerSansEcrire(ctx.institutionId(), etudiantId, programmeVersionId, semestreId);
                 });
     }
 
@@ -90,13 +96,13 @@ public class ResultatBulletinService implements GererResultatsBulletinsUseCase, 
     @Override
     @Transactional
     public Mono<Bulletin> genererBulletin(GenererBulletinCommande commande) {
-        return contexte.institution()
+        return contexte.institution(RoleCampus.FORMATEUR, RoleCampus.ADMINISTRATEUR)
                 .flatMap(ctx -> {
-                    String cibleEtudiant = (commande.etudiantId() == null || commande.etudiantId().isBlank())
-                            ? ctx.utilisateurId() : commande.etudiantId().trim();
-                    if (!estFormateurOuAdmin(ctx) && !ctx.utilisateurId().equals(cibleEtudiant)) {
-                        return Mono.error(new Erreurs.AccesRefuse());
+                    if (commande.etudiantId() == null || commande.etudiantId().isBlank()) {
+                        return Mono.error(new Erreurs.RequeteInvalide("ETUDIANT_OBLIGATOIRE",
+                                "L'étudiant du bulletin est obligatoire."));
                     }
+                    String cibleEtudiant = commande.etudiantId().trim();
                     return chargerStructureOu404(ctx.institutionId(), commande.programmeVersionId(), commande.semestreId())
                             .flatMap(structure -> {
                                 if (!structure.cloture()) {
@@ -124,7 +130,7 @@ public class ResultatBulletinService implements GererResultatsBulletinsUseCase, 
     }
 
     @Override
-    public Mono<Bulletin> telechargerBulletinPdf(UUID bulletinId) {
+    public Mono<LienBulletinPdf> telechargerBulletinPdf(UUID bulletinId) {
         return contexte.institution()
                 .flatMap(ctx -> resultatsBulletins.trouverBulletin(bulletinId, ctx.institutionId())
                         .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Bulletin introuvable.")))
@@ -132,43 +138,80 @@ public class ResultatBulletinService implements GererResultatsBulletinsUseCase, 
                             if (!estFormateurOuAdmin(ctx) && !bulletin.etudiantId().equals(ctx.utilisateurId())) {
                                 return Mono.error(new Erreurs.AccesRefuse());
                             }
-                            return Mono.just(bulletin);
+                            return fichierPort.ouvrirBulletin(bulletin.fichierId(), ctx.institutionId())
+                                    .map(lien -> new LienBulletinPdf(bulletin.id(), lien.url(), lien.expireLe()));
                         }));
     }
 
     @Override
     public Mono<ResultatCertification> consulterPourCertification(
             UUID institutionId, String etudiantId, UUID programmeVersionId, UUID semestreId) {
-        return calculerEtSauvegarder(institutionId, etudiantId, programmeVersionId, semestreId)
-                .map(res -> {
-                    boolean toutesUesValidees = !res.ues().isEmpty()
-                            && res.ues().stream().allMatch(u -> !u.nonEvaluee() && u.validee());
-                    return new ResultatCertification(
-                            etudiantId,
-                            programmeVersionId,
-                            semestreId,
-                            res.moyenneSemestre(),
-                            res.nonEvalue(),
-                            res.creditsAcquis(),
-                            res.creditsTotaux(),
-                            toutesUesValidees,
-                            res);
-                });
+        return chargerStructureOu404(institutionId, programmeVersionId, semestreId)
+                .filter(StructureSemestre::cloture)
+                .switchIfEmpty(Mono.error(() -> new Erreurs.RegleMetier("SEMESTRE_NON_CLOTURE",
+                        "Les résultats ne sont définitifs qu'une fois le semestre clôturé.")))
+                .then(resultatsBulletins.trouverDernierResultat(institutionId, etudiantId, programmeVersionId, semestreId))
+                .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Résultats introuvables.")))
+                .map(res -> new ResultatCertification(
+                        etudiantId,
+                        programmeVersionId,
+                        semestreId,
+                        res.moyenneSemestre(),
+                        res.nonEvalue(),
+                        res.creditsAcquis(),
+                        res.creditsTotaux(),
+                        ResultatsPublies.estValide(res),
+                        res));
+    }
+
+    /**
+     * À la clôture d'un semestre, les derniers résultats de chaque étudiant deviennent définitifs :
+     * un événement est publié pour chacun (M6). Rejouée, la clôture ne publie rien de plus.
+     */
+    Mono<Void> publierResultatsDuSemestre(StructureSemestre structure) {
+        return resultatsBulletins.listerDerniersResultatsSemestre(
+                        structure.institutionId(), structure.programmeVersionId(), structure.semestreId())
+                .concatMap(this::publierResultats)
+                .then();
     }
 
     Mono<Void> recalculerSilencieuxSiStructureExiste(
             UUID institutionId, String etudiantId, UUID programmeVersionId, UUID semestreId) {
         return structurePort.trouverSemestre(programmeVersionId, semestreId, institutionId)
                 .flatMap(structure -> calculerAvecStructure(institutionId, etudiantId, structure)
-                        .flatMap(resultatsBulletins::enregistrerResultat))
+                        .flatMap(resultat -> enregistrer(structure, resultat)))
                 .then();
+    }
+
+    /** Lecture : calcule à la volée, n'écrit rien (un GET ne modifie pas l'état). */
+    private Mono<CalculateurMoyennes.ResultatSemestre> calculerSansEcrire(
+            UUID institutionId, String etudiantId, UUID programmeVersionId, UUID semestreId) {
+        return chargerStructureOu404(institutionId, programmeVersionId, semestreId)
+                .flatMap(structure -> calculerAvecStructure(institutionId, etudiantId, structure));
     }
 
     private Mono<CalculateurMoyennes.ResultatSemestre> calculerEtSauvegarder(
             UUID institutionId, String etudiantId, UUID programmeVersionId, UUID semestreId) {
         return chargerStructureOu404(institutionId, programmeVersionId, semestreId)
                 .flatMap(structure -> calculerAvecStructure(institutionId, etudiantId, structure)
-                        .flatMap(resultatsBulletins::enregistrerResultat));
+                        .flatMap(resultat -> enregistrer(structure, resultat)));
+    }
+
+    /** Enregistre le cliché ; une fois le semestre clôturé, il est aussi publié aux autres modules. */
+    private Mono<CalculateurMoyennes.ResultatSemestre> enregistrer(
+            StructureSemestre structure, CalculateurMoyennes.ResultatSemestre resultat) {
+        return resultatsBulletins.enregistrerResultat(resultat)
+                .flatMap(enregistre -> structure.cloture()
+                        ? publierResultats(enregistre).thenReturn(enregistre)
+                        : Mono.just(enregistre));
+    }
+
+    private Mono<Boolean> publierResultats(CalculateurMoyennes.ResultatSemestre resultat) {
+        return evenements.publier(EvenementAPublier.de(
+                ResultatsPublies.TYPE,
+                "resultats-publies:" + resultat.calculId(),
+                resultat.institutionId(),
+                ResultatsPublies.de(resultat)));
     }
 
     private Mono<CalculateurMoyennes.ResultatSemestre> calculerAvecStructure(
@@ -240,11 +283,11 @@ public class ResultatBulletinService implements GererResultatsBulletinsUseCase, 
 
         UUID bulletinId = UUID.randomUUID();
         String nomFichier = "bulletin-" + etudiantId + "-s" + structure.semestreId() + "-v" + version + ".pdf";
-        return fichierPort.enregistrerBulletinPdf(institutionId, bulletinId, nomFichier, pdf)
+        return fichierPort.enregistrerBulletinPdf(institutionId, acteurId, nomFichier, pdf)
                 .map(fichierId -> new Bulletin(
                         bulletinId, institutionId, etudiantId, structure.programmeVersionId(),
                         structure.semestreId(), version, Bulletin.StatutBulletin.ACTIF, null,
-                        resultat.calculId(), fichierId, empreinte, pdf, acteurId, maintenant))
+                        resultat.calculId(), fichierId, empreinte, acteurId, maintenant))
                 .flatMap(nouveau -> {
                     Mono<Void> majPrecedent = precedent == null ? Mono.empty()
                             : resultatsBulletins.mettreAJourBulletin(precedent.marquerRemplace(nouveau.id())).then();

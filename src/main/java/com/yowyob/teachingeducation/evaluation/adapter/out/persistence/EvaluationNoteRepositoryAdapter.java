@@ -112,6 +112,14 @@ class EvaluationNoteRepositoryAdapter implements EvaluationNoteRepositoryPort {
     }
 
     @Override
+    public Mono<Integer> compterTentativesQuiz(UUID evaluationId, String etudiantId, UUID institutionId) {
+        return template.count(query(dans(institutionId)
+                        .and("evaluation_id").is(evaluationId)
+                        .and("etudiant_id").is(etudiantId)), QuizTentativeEntity.class)
+                .map(Long::intValue);
+    }
+
+    @Override
     public Mono<Note> creerNote(Note note) {
         return template.insert(versEntite(note)).map(EvaluationNoteRepositoryAdapter::versDomaine);
     }
@@ -236,16 +244,16 @@ class EvaluationNoteRepositoryAdapter implements EvaluationNoteRepositoryPort {
     private static EvaluationEntity versEntite(Evaluation e) {
         return new EvaluationEntity(e.id(), e.institutionId(), e.programmeVersionId(), e.semestreId(),
                 e.ueId(), e.matiereId(), e.reglementId(), e.reglementVersion(), e.titre(), e.type().name(),
-                e.bareme(), e.coefficient(), e.dateEvaluation(), e.evaluationOrigineId(), e.statut().name(),
-                e.createurId(), e.creeLe(), e.nombreMaximalTentatives(), e.dateOuverture(), e.dateLimite());
+                e.bareme(), e.coefficient(), e.dateEvaluation(), e.evaluationOrigineId(), e.nombreMaximalTentatives(),
+                e.dateOuverture(), e.dateLimite(), e.statut().name(), e.createurId(), e.creeLe());
     }
 
     private static Evaluation versDomaine(EvaluationEntity e) {
         return new Evaluation(e.id(), e.institutionId(), e.programmeVersionId(), e.semestreId(),
                 e.ueId(), e.matiereId(), e.reglementId(), e.reglementVersion(), e.titre(),
                 Evaluation.TypeEvaluation.valueOf(e.type()), e.bareme(), e.coefficient(), e.dateEvaluation(),
-                e.evaluationOrigineId(), Evaluation.StatutEvaluation.valueOf(e.statut()), e.createurId(), e.creeLe(),
-                e.nombreMaximalTentatives(), e.dateOuverture(), e.dateLimite());
+                e.evaluationOrigineId(), e.nombreMaximalTentatives(), e.dateOuverture(), e.dateLimite(),
+                Evaluation.StatutEvaluation.valueOf(e.statut()), e.createurId(), e.creeLe());
     }
 
     private static NoteEntity versEntite(Note n) {

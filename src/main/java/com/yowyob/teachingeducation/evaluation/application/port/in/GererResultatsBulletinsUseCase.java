@@ -4,6 +4,7 @@ import com.yowyob.teachingeducation.evaluation.domain.Bulletin;
 import com.yowyob.teachingeducation.evaluation.domain.CalculateurMoyennes;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import com.yowyob.teachingeducation.shared.web.PageReponse;
+import java.time.Instant;
 import java.util.UUID;
 import reactor.core.publisher.Mono;
 
@@ -25,7 +26,11 @@ public interface GererResultatsBulletinsUseCase {
 
     Mono<PageReponse<Bulletin>> listerBulletins(String etudiantId, PageDemandee page);
 
-    Mono<Bulletin> telechargerBulletinPdf(UUID bulletinId);
+    /** Lien signé de courte durée vers le PDF du bulletin conservé dans le core FILE. */
+    Mono<LienBulletinPdf> telechargerBulletinPdf(UUID bulletinId);
+
+    record LienBulletinPdf(UUID bulletinId, String url, Instant expireLe) {
+    }
 
     record GenererBulletinCommande(String etudiantId, UUID programmeVersionId, UUID semestreId) {
     }

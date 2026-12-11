@@ -11,11 +11,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
-import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -106,27 +102,6 @@ public class ReglementReferentielController {
                     r.compensationAutorisee(), r.regleRattrapage().name(), r.absenceNonJustifieeVautZero(),
                     r.creePar(), r.creeLe());
         }
-    }
-
-    public record StructureSemestreRequete(
-            @NotBlank(message = "Le libellé est obligatoire.") @Size(max = 120) String libelle,
-            Boolean cloture,
-            @NotEmpty(message = "Au moins une UE est obligatoire.") @Valid List<UeRequete> ues) {
-    }
-
-    public record UeRequete(
-            @NotNull UUID ueId,
-            @NotBlank @Size(max = 30) String code,
-            @NotBlank @Size(max = 150) String libelle,
-            @Min(1) int credits,
-            @NotEmpty @Valid List<MatiereRequete> matieres) {
-    }
-
-    public record MatiereRequete(
-            @NotNull UUID matiereId,
-            @NotBlank @Size(max = 30) String code,
-            @NotBlank @Size(max = 150) String libelle,
-            @NotNull @DecimalMin(value = "0.0001") BigDecimal coefficient) {
     }
 
     public record StructureSemestreReponse(

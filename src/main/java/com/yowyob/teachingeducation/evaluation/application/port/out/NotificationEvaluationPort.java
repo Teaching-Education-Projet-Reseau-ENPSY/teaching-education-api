@@ -5,12 +5,12 @@ import java.util.UUID;
 import reactor.core.publisher.Mono;
 
 /**
- * Port de notification des événements d'évaluation (à relier à la façade NOTIFICATION du module
- * plateforme M9).
+ * Port de notification des événements d'évaluation, relié à la façade NOTIFICATION du module
+ * plateforme (M9). Un échec d'envoi ne doit jamais annuler l'opération métier.
  */
 public interface NotificationEvaluationPort {
 
-    Mono<Void> notifierDevoirPublie(UUID institutionId, UUID devoirId, String titre);
+    Mono<Void> notifierDevoirPublie(UUID institutionId, UUID devoirId, UUID matiereId, String titre);
 
     Mono<Void> notifierNotesPubliees(UUID institutionId, UUID evaluationId, String titre, Collection<String> etudiantsIds);
 
