@@ -38,6 +38,16 @@ public interface GererFichiersUseCase {
 
     Mono<LienSigne> ouvrirPublicApresControle(UUID fichierId, Duration duree);
 
+    /**
+     * Appel inter-module (M6, dépôt d'un contenu de cours) : le fichier rattaché, pour que le module
+     * appelant vérifie son propriétaire et son usage. Aucun lien n'est délivré.
+     *
+     * @param institutionId {@code null} pour un fichier public ; sinon le fichier doit appartenir à
+     *                      cette institution
+     * @return 404 si le fichier n'existe pas dans ce périmètre
+     */
+    Mono<Fichier> trouverApresControle(UUID fichierId, UUID institutionId);
+
     record RattacherFichierCommande(String kernelFileId, UsageFichier usage, String nom, String typeMime,
             long tailleOctets) {
     }

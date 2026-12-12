@@ -9,6 +9,10 @@ Ils injectent les ports d'entrée du module `plateforme`.
 2. L'API vérifie les métadonnées FILE (`GET /api/files/{id}/metadata`) puis rattache.
 3. Lecture REST : **propriétaire ou administrateur d'institution**. Les autres accès passent par
    `ouvrirApresControle` (M4, M5, M8) après contrôle du droit.
+4. Contrôle avant usage par un autre module : `trouverApresControle(fichierId, institutionId)` renvoie
+   le fichier rattaché (public si `institutionId` est nul) sans délivrer de lien. M6 s'en sert au dépôt
+   du contenu d'une unité : propriétaire = celui qui dépose, usage `CONTENU` (ou `RESSOURCE_CAMPUS`
+   dans un cours de campus). L'aperçu public passe par `ouvrirPublicApresControle`.
 
 Durée max des liens : 15 minutes.
 
@@ -28,6 +32,7 @@ Modèles par module (à compléter avec eux) :
 | M3 | `INVITATION_MEMBRE`, `INSTITUTION_VERIFIEE`, `ABONNEMENT_ECHEANCE` |
 | M4 | `RESSOURCE_DISPONIBLE` |
 | M5 | `NOTE_PUBLIEE` |
+| M6 | `COURS_SOUMIS` (administrateurs du campus), `COURS_DECIDE` (auteur) |
 | M7 | `PAIEMENT_CONFIRME` |
 | M9 | `FICHIER_REFUSE`, `SUPPORT_PLATEFORME` |
 

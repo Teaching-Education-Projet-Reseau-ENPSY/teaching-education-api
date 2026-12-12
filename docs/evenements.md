@@ -106,8 +106,10 @@ Toute modification d'une charge publiée se fait en **ajoutant** des champs, jam
 | `campus.inscription.suspendue` | M4 | M8 (droit campus gelé), M5 (plus de quiz ni de dépôt) | `inscription-suspendue:<inscriptionId>:<depuis>` | inscriptionId, institutionId, etudiantId, depuis |
 | `campus.inscription.reactivee` | M4 | M8 (droit campus rouvert), M5 | `inscription-reactivee:<inscriptionId>:<depuis>` | inscriptionId, institutionId, etudiantId, depuis |
 | `evaluation.resultats.publies` | M5 | M6 (certificat de réussite) | `resultats-publies:<calculId>` | institutionId, etudiantId, programmeVersionId, semestreId, moyenne, creditsAcquis, valide |
-| `catalogue.cours.publie` | M6 | M7 (offre), M8 | `cours-publie:<coursId>:v<version>` | coursId, version, vendeurId, unites[] |
-| `catalogue.cours.retire` | M6 | M7 (retrait de l'offre) | `cours-retire:<coursId>:v<version>` | coursId, version, motif |
+| `catalogue.cours.publie` | M6 | M7 (offre), M8 | `cours-publie:<coursId>:v<version>` | coursId, version, vendeurId, unites[] ; ajoutés par M6 : titre, diffusion, institutionId, unites[].{id, titre, type, obligatoire, telechargeable, apercu, nombreElements}. Cours PUBLICS seulement : un cours privé campus n'est jamais annoncé (il ne doit pas devenir vendable) |
+| `catalogue.cours.retire` | M6 | M7 (retrait de l'offre) | `cours-retire:<coursId>:v<version>` | coursId, version, motif ; ajoutés par M6 : diffusion, institutionId. Cours PUBLICS seulement |
+| `catalogue.revue.demandee` | M6 | M6 (notification aux administrateurs du campus) | `revue-demandee:<decisionId>` | coursId, version, auteurId, institutionId, diffusion, titre, soumiseLe. Tous les cours ; une version refusée puis resoumise est une nouvelle demande (chaque ligne d'historique a son identifiant) |
+| `catalogue.revue.decidee` | M6 | M6 (notification à l'auteur) | `revue-decidee:<decisionId>` | coursId, version, decision (PUBLIEE, REFUSEE, RETIREE), motif, auteurId, institutionId, titre, decideLe. Tous les cours |
 | `comptes.compte.supprime` | M2 | M6, M7, M8 (données conservées sans données personnelles, droits clos), M9 | `compte-supprime:<utilisateurId>` | utilisateurId, supprimeLe |
 | `institutions.institution.verifiee` | M3 | M9 (notification) | `institution-verifiee:<institutionId>` | institutionId |
 | `institutions.institution.suspendue` | M3 | M4, M5, M6, M8 (campus fermé, données gardées), M9 (notification) | `institution-suspendue:<institutionId>:<depuis>` | institutionId, motif, depuis |
