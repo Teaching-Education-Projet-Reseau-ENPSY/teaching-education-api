@@ -1,0 +1,32 @@
+package com.yowyob.teachingeducation.catalogue.adapter.in.web;
+
+import com.yowyob.teachingeducation.catalogue.domain.ResumeCours;
+import java.time.Instant;
+import java.util.UUID;
+
+/** Ligne de liste : cours et version, sans sections ni contenus. */
+public final class ResumeReponse {
+
+    private ResumeReponse() {
+    }
+
+    /** Catalogue public : ni auteur, ni institution. Le prix vient du module vente. */
+    public record Publique(UUID id, String diffusion, int version, String titre, String description, String langue,
+            Instant publieeLe) {
+
+        static Publique de(ResumeCours r) {
+            return new Publique(r.coursId(), r.diffusion().name(), r.numero(), r.titre(), r.description(), r.langue(),
+                    r.publieeLe());
+        }
+    }
+
+    /** File de modération ou de validation : réservée aux administrateurs. */
+    public record Moderation(UUID id, String auteurId, UUID institutionId, String diffusion, int version, String etat,
+            String titre, String langue, Instant creeLe) {
+
+        static Moderation de(ResumeCours r) {
+            return new Moderation(r.coursId(), r.auteurId(), r.institutionId(), r.diffusion().name(), r.numero(),
+                    r.etat().name(), r.titre(), r.langue(), r.creeLe());
+        }
+    }
+}

@@ -1,0 +1,79 @@
+package com.yowyob.teachingeducation.catalogue.adapter.in.web;
+
+import com.yowyob.teachingeducation.catalogue.application.port.in.ModererCoursUseCase;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import java.util.UUID;
+import com.yowyob.teachingeducation.catalogue.domain.VersionCours;
+import com.yowyob.teachingeducation.shared.web.PageDemandee;
+import com.yowyob.teachingeducation.shared.web.PageReponse;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+
+/**
+ * Décision sur les versions soumises à la revue. Cours public : administrateur de la plateforme.
+ * Cours de campus : administrateur de l'institution (en-tête {@code X-Institution-Id}). Un cours
+ * sur lequel on ne peut pas décider est « introuvable » (404).
+ */
+@RestController
+@RequestMapping("/api/catalogue/moderation")
+@Tag(name = "Catalogue — modération", description = "Publier, refuser ou retirer une version de cours")
+public class ModerationController {
+
+    private final ModererCoursUseCase moderation;
+
+    public ModerationController(ModererCoursUseCase moderation) {
+        this.moderation = moderation;
+    }
+
+    @GetMapping("/cours")
+    @Operation(summary = "Cours publics en revue, du plus ancien au plus récent (administrateur de la plateforme)")
+    public Mono<PageReponse<ResumeReponse.Moderation>> enRevue(@RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer taille) {
+        return moderation.enRevue(PageDemandee.de(page, taille)).map(p -> p.map(ResumeReponse.Moderation::de));
+    }
+
+    @GetMapping("/campus/cours")
+    @Operation(summary = "Cours de l'institution en attente de validation (administrateur d'institution, X-Institution-Id)")
+    public Mono<PageReponse<ResumeReponse.Moderation>> enRevueDuCampus(@RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer taille) {
+        return moderation.enRevueDuCampus(PageDemandee.de(page, taille)).map(p -> p.map(ResumeReponse.Moderation::de));
+    }
+
+    @GetMapping("/cours/{coursId}")
+    @Operation(summary = "Examiner la version en revue, contenus compris")
+    public Mono<CoursReponse> examiner(@PathVariable UUID coursId) {
+        return moderation.examiner(coursId).map(CoursReponse::de);
+    }
+
+    @PostMapping("/cours/{coursId}/publication")
+    @Operation(summary = "Publier la version en revue ; l'ancienne version publiée est remplacée ; publie catalogue.cours.publie")
+    public Mono<CoursReponse> publier(@PathVariable UUID coursId) {
+        return moderation.publier(coursId).map(CoursReponse::de);
+    }
+
+    @PostMapping("/cours/{coursId}/refus")
+    @Operation(summary = "Refuser la version en revue, avec motif ; l'auteur la corrige puis la soumet de nouveau")
+    public Mono<CoursReponse> refuser(@PathVariable UUID coursId, @Valid @RequestBody MotifRequete r) {
+        return moderation.refuser(coursId, r.motif()).map(CoursReponse::de);
+    }
+
+    @PostMapping("/cours/{coursId}/retrait")
+    @Operation(summary = "Retirer la version publiée, avec motif ; publie catalogue.cours.retire")
+    public Mono<CoursReponse> retirer(@PathVariable UUID coursId, @Valid @RequestBody MotifRequete r) {
+        return moderation.retirer(coursId, r.motif()).map(CoursReponse::de);
+    }
+
+    public record MotifRequete(
+            @NotBlank(message = "Le motif est obligatoire.") @Size(max = VersionCours.MOTIF_MAX) String motif) {
+    }
+}
