@@ -8,6 +8,7 @@ import com.yowyob.teachingeducation.catalogue.application.evenement.CoursRetire;
 import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseCase.CoursDetail;
 import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseCase.DescriptifCommande;
 import com.yowyob.teachingeducation.catalogue.domain.EtatVersion;
+import com.yowyob.teachingeducation.catalogue.domain.RechercheCatalogue;
 import com.yowyob.teachingeducation.catalogue.domain.VersionCours;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
 import com.yowyob.teachingeducation.shared.evenement.EvenementAPublier;
@@ -187,7 +188,7 @@ class ModerationServiceTest extends CatalogueTestBase {
 
         assertThat(retire.version().etat()).isEqualTo(EtatVersion.RETIRE);
         assertThatThrownBy(() -> catalogue.fiche(id).block()).isInstanceOf(Erreurs.RessourceIntrouvable.class);
-        assertThat(catalogue.publiees(PageDemandee.de(null, null)).block().total()).isZero();
+        assertThat(catalogue.publiees(RechercheCatalogue.toutes(), PageDemandee.de(null, null)).block().total()).isZero();
 
         EvenementAPublier e = evenements.de("catalogue.cours.retire").get(0);
         assertThat(e.cleIdempotence()).isEqualTo("cours-retire:" + id + ":v1");
@@ -218,9 +219,9 @@ class ModerationServiceTest extends CatalogueTestBase {
         CoursDetail publie = dans(moderation.publier(id), "admin-a", institutionA).block();
 
         assertThat(publie.version().etat()).isEqualTo(EtatVersion.PUBLIE);
-        EvenementAPublier e = evenements.de("catalogue.cours.publie").get(0);
-        assertThat(e.institutionId()).isEqualTo(institutionA);
-        assertThat(((CoursPublie) e.charge()).diffusion()).isEqualTo("PRIVE_CAMPUS");
+        // aucun événement : un cours de campus n'est jamais vendable (M7 ouvrirait une offre)
+        assertThat(evenements.tous()).isEmpty();
+        assertThat(journal.lignes()).contains("admin-a:CATALOGUE_COURS_PUBLIE:" + id);
         // un cours de campus publié reste hors du catalogue public
         assertThatThrownBy(() -> catalogue.fiche(id).block()).isInstanceOf(Erreurs.RessourceIntrouvable.class);
     }

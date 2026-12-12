@@ -137,6 +137,12 @@ public class FichierService implements GererFichiersUseCase {
                 .flatMap(fichier -> signer(fichier, duree, KernelAppel.application()));
     }
 
+    @Override
+    public Mono<Fichier> trouverApresControle(UUID fichierId, UUID institutionId) {
+        return (institutionId == null ? fichiers.trouverPublic(fichierId) : fichiers.trouver(fichierId, institutionId))
+                .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Fichier introuvable.")));
+    }
+
     private static boolean peutLire(ContexteInstitution ctx, Fichier fichier) {
         return ctx.a(RoleCampus.ADMINISTRATEUR) || fichier.estProprietaire(ctx.utilisateurId());
     }

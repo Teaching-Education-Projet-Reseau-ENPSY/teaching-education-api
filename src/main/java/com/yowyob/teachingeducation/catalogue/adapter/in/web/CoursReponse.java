@@ -45,7 +45,7 @@ public record CoursReponse(UUID id, String diffusion, UUID institutionId, Versio
         }
     }
 
-    public record ContenuReponse(String fichierId, String texte, String url) {
+    public record ContenuReponse(UUID fichierId, String texte, String url) {
 
         static ContenuReponse de(Contenu c) {
             return new ContenuReponse(c.fichierId(), c.texte(), c.url());

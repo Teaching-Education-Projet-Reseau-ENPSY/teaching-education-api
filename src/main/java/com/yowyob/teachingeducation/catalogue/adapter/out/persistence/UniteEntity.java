@@ -13,5 +13,5 @@ import org.springframework.data.relational.core.mapping.Table;
 @PorteeGlobale(raison = "Rattachée à une version de cours ; voir VersionEntity.")
 record UniteEntity(@Id UUID ligneId, UUID uniteId, UUID versionId, UUID sectionId, String titre, int ordre,
         String type, boolean obligatoire, boolean telechargeable, boolean apercu, Integer nombreElements,
-        String fichierId, String texte, String url) {
+        UUID fichierId, String texte, String url) {
 }

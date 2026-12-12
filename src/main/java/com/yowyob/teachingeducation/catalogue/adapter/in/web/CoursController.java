@@ -10,6 +10,8 @@ import com.yowyob.teachingeducation.catalogue.domain.Section;
 import com.yowyob.teachingeducation.catalogue.domain.TypeUnite;
 import com.yowyob.teachingeducation.catalogue.domain.Unite;
 import com.yowyob.teachingeducation.catalogue.domain.VersionCours;
+import com.yowyob.teachingeducation.shared.web.PageDemandee;
+import com.yowyob.teachingeducation.shared.web.PageReponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -56,6 +58,13 @@ public class CoursController {
     public Mono<CoursReponse> creer(@Valid @RequestBody CreerCoursRequete r) {
         return cours.creer(new CreerCoursCommande(r.titre(), r.description(), langue(r.langue()), r.diffusion()))
                 .map(CoursReponse::de);
+    }
+
+    @GetMapping
+    @Operation(summary = "Mes cours publics, chacun avec sa dernière version (cours de campus : /api/catalogue/campus/cours)")
+    public Mono<PageReponse<ResumeReponse.Edition>> mesCours(@RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer taille) {
+        return cours.mesCours(PageDemandee.de(page, taille)).map(p -> p.map(ResumeReponse.Edition::de));
     }
 
     @GetMapping("/{coursId}")
@@ -212,7 +221,11 @@ public class CoursController {
         }
     }
 
-    /** Exactement une des trois valeurs, selon le type de l'unité ; le service le vérifie. */
-    public record ContenuRequete(String fichierId, String texte, String url) {
+    /**
+     * Exactement une des trois valeurs, selon le type de l'unité ; le service le vérifie.
+     * {@code fichierId} : identifiant du fichier rattaché chez M9 ({@code POST /api/plateforme/fichiers}
+     * ou {@code /api/plateforme/fichiers/publics}), jamais l'identifiant Kernel.
+     */
+    public record ContenuRequete(UUID fichierId, String texte, String url) {
     }
 }

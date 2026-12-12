@@ -2,10 +2,13 @@ package com.yowyob.teachingeducation.catalogue.adapter.in.web;
 
 import com.yowyob.teachingeducation.catalogue.adapter.in.web.FichePubliqueReponse.ApercuReponse;
 import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterCatalogueUseCase;
-import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.tags.Tag;
+import com.yowyob.teachingeducation.catalogue.domain.ModeDiffusion;
+import com.yowyob.teachingeducation.catalogue.domain.RechercheCatalogue;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import com.yowyob.teachingeducation.shared.web.PageReponse;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.UUID;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -30,10 +33,17 @@ public class CataloguePublicController {
     }
 
     @GetMapping
-    @Operation(summary = "Formations publiques publiées, de la plus récente à la plus ancienne (recherche : à venir)")
-    public Mono<PageReponse<ResumeReponse.Publique>> lister(@RequestParam(required = false) Integer page,
+    @Operation(summary = "Rechercher les formations publiques publiées (plein texte et filtres) ; sans critère, "
+            + "les plus récentes d'abord")
+    public Mono<PageReponse<ResumeReponse.Publique>> lister(
+            @Parameter(description = "Mots-clés cherchés dans le titre et la description") @RequestParam(required = false) String q,
+            @Parameter(description = "Code de langue (fr, en…)") @RequestParam(required = false) String langue,
+            @Parameter(description = "PUBLIC_GRATUIT ou PUBLIC_PAYANT") @RequestParam(required = false) ModeDiffusion diffusion,
+            @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer taille) {
-        return catalogue.publiees(PageDemandee.de(page, taille)).map(p -> p.map(ResumeReponse.Publique::de));
+        return Mono.fromCallable(() -> new RechercheCatalogue(q, langue, diffusion))
+                .flatMap(criteres -> catalogue.publiees(criteres, PageDemandee.de(page, taille)))
+                .map(p -> p.map(ResumeReponse.Publique::de));
     }
 
     @GetMapping("/{coursId}")

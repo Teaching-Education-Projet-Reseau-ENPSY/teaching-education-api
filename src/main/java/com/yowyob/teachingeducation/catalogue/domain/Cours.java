@@ -13,8 +13,10 @@ import java.util.UUID;
  *
  * @param auteurId      identifiant Kernel de l'auteur (claim {@code sub})
  * @param institutionId renseigné si et seulement si le cours est PRIVE_CAMPUS
+ * @param revision      révision lue en base (verrou optimiste) ; 0 pour un cours pas encore enregistré
  */
-public record Cours(UUID id, String auteurId, UUID institutionId, ModeDiffusion diffusion, Instant creeLe) {
+public record Cours(UUID id, String auteurId, UUID institutionId, ModeDiffusion diffusion, Instant creeLe,
+        long revision) {
 
     public Cours {
         if (id == null || auteurId == null || auteurId.isBlank() || diffusion == null || creeLe == null) {
@@ -24,6 +26,11 @@ public record Cours(UUID id, String auteurId, UUID institutionId, ModeDiffusion 
             throw new IllegalArgumentException(
                     "Un cours privé campus appartient à une institution ; un cours public n'en a pas.");
         }
+    }
+
+    /** Cours pas encore enregistré (révision 0). */
+    public Cours(UUID id, String auteurId, UUID institutionId, ModeDiffusion diffusion, Instant creeLe) {
+        this(id, auteurId, institutionId, diffusion, creeLe, 0L);
     }
 
     public static Cours nouveau(String auteurId, UUID institutionId, ModeDiffusion diffusion) {
@@ -51,6 +58,6 @@ public record Cours(UUID id, String auteurId, UUID institutionId, ModeDiffusion 
             throw new ViolationRegle("DIFFUSION_NON_MODIFIABLE",
                     "Un cours privé campus ne devient pas public, et inversement : créez un cours distinct.");
         }
-        return new Cours(id, auteurId, institutionId, cible, creeLe);
+        return new Cours(id, auteurId, institutionId, cible, creeLe, revision);
     }
 }

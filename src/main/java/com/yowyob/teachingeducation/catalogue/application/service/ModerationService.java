@@ -33,6 +33,10 @@ import reactor.core.publisher.Mono;
  * de l'état seul, (3) événement dans la boîte d'envoi (docs/evenements.md), (4) journal. Si l'une
  * des étapes échoue, rien n'est écrit : un cours n'est jamais « publié sans événement » (M7 et M8
  * n'ouvriraient pas l'offre ni les droits).
+ *
+ * <p>Les événements ne concernent que les cours PUBLICS : un cours privé campus n'est jamais vendable,
+ * et l'abonné de M7 crée une offre pour tout cours annoncé. La validation d'un cours de campus par
+ * l'administrateur de l'institution (RF-CTN-02) est donc journalisée, sans événement.
  */
 @Service
 @Transactional
@@ -89,7 +93,7 @@ public class ModerationService implements ModererCoursUseCase {
             Cours cours = d.cours();
             return remplacerLAncienne(coursId)
                     .then(depot.enregistrerEtat(publiee))
-                    .flatMap(p -> evenements.publier(EvenementAPublier.de(PUBLIE,
+                    .flatMap(p -> annoncer(cours, EvenementAPublier.de(PUBLIE,
                             "cours-publie:" + coursId + ":v" + p.numero(), cours.institutionId(),
                             CoursPublie.de(cours, p))).thenReturn(p))
                     .flatMap(p -> journal.journaliser(d.acteurId(), "CATALOGUE_COURS_PUBLIE", coursId,
@@ -117,7 +121,7 @@ public class ModerationService implements ModererCoursUseCase {
                     VersionCours retiree = publiee.retirer(motif); // exige PUBLIE et un motif
                     Cours cours = d.cours();
                     return depot.enregistrerEtat(retiree)
-                            .flatMap(r -> evenements.publier(EvenementAPublier.de(RETIRE,
+                            .flatMap(r -> annoncer(cours, EvenementAPublier.de(RETIRE,
                                     "cours-retire:" + coursId + ":v" + r.numero(), cours.institutionId(),
                                     new CoursRetire(coursId, r.numero(), r.motifDecision(), cours.diffusion().name(),
                                             cours.institutionId()))).thenReturn(r))
@@ -128,6 +132,11 @@ public class ModerationService implements ModererCoursUseCase {
     }
 
     // ------------------------------------------------------------------ interne
+
+    /** Boîte d'envoi, dans la transaction de la décision ; rien pour un cours de campus (voir la classe). */
+    private Mono<Void> annoncer(Cours cours, EvenementAPublier evenement) {
+        return cours.diffusion().estPublic() ? evenements.publier(evenement).then() : Mono.empty();
+    }
 
     /** L'ancienne version publiée passe à REMPLACEE AVANT la nouvelle (une seule publiée par cours). */
     private Mono<Void> remplacerLAncienne(UUID coursId) {

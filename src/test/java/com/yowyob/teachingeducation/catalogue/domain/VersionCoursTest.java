@@ -96,8 +96,9 @@ class VersionCoursTest {
 
         assertThatThrownBy(() -> courante.definirContenu(unite, Contenu.deTexte("pas un fichier")))
                 .isInstanceOf(IllegalArgumentException.class);
-        v = v.definirContenu(unite, Contenu.deFichier("fichier-kernel-1"));
-        assertThat(v.unite(unite).orElseThrow().contenu().fichierId()).isEqualTo("fichier-kernel-1");
+        UUID fichier = UUID.randomUUID();
+        v = v.definirContenu(unite, Contenu.deFichier(fichier));
+        assertThat(v.unite(unite).orElseThrow().contenu().fichierId()).isEqualTo(fichier);
         v = v.definirContenu(unite, null);
         assertThat(v.unite(unite).orElseThrow().contenu()).isNull();
     }
@@ -107,7 +108,7 @@ class VersionCoursTest {
         VersionCours v = brouillon().ajouterSection("S");
         v = v.ajouterUnite(v.sections().get(0).id(), video("Intro"));
         UUID unite = v.sections().get(0).unites().get(0).id();
-        VersionCours avecContenu = v.definirContenu(unite, Contenu.deFichier("f1"));
+        VersionCours avecContenu = v.definirContenu(unite, Contenu.deFichier(UUID.randomUUID()));
 
         assertThatThrownBy(() -> avecContenu.modifierUnite(unite, texte("Intro")))
                 .isInstanceOfSatisfying(ViolationRegle.class,

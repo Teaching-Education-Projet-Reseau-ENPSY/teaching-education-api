@@ -1,0 +1,359 @@
+package com.yowyob.teachingeducation.integration;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+import com.yowyob.teachingeducation.kernel.KernelAppel;
+import com.yowyob.teachingeducation.kernel.KernelClientProperties;
+import com.yowyob.teachingeducation.plateforme.application.port.out.MetadonneesFichier;
+import com.yowyob.teachingeducation.plateforme.application.port.out.StockageFichiersPort;
+import com.yowyob.teachingeducation.shared.autorisation.application.port.in.GererAutorisationsUseCase;
+import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
+import com.yowyob.teachingeducation.shared.autorisation.domain.RolePlateforme;
+import com.yowyob.teachingeducation.shared.securite.SecuriteConfiguration;
+import com.yowyob.teachingeducation.shared.securite.SecuriteProperties;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Date;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.MediaType;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
+import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.reactive.server.WebTestClient;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import reactor.core.publisher.Mono;
+
+/**
+ * Module catalogue (M6) sur une vraie base PostgreSQL : sécurité des routes, création, soumission
+ * et publication d'un cours, recherche publique, événement dans la boîte d'envoi, contrôle des
+ * fichiers déposés, isolation des cours de campus et contraintes du schéma.
+ */
+@Testcontainers(disabledWithoutDocker = true)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+    "yowyob.kernel.tenant-id=" + CatalogueIntegrationTest.TENANT,
+    "teaching.securite.verifier-tenant=true",
+    "teaching.evenements.relais-actif=false",
+    "spring.task.scheduling.enabled=false"
+})
+class CatalogueIntegrationTest {
+
+    static final String TENANT = "tenant-teaching-test";
+    static final RSAKey CLE = genererCle();
+
+    @Container
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
+
+    @DynamicPropertySource
+    static void base(DynamicPropertyRegistry registre) {
+        String hote = POSTGRES.getHost() + ":" + POSTGRES.getMappedPort(5432) + "/" + POSTGRES.getDatabaseName();
+        registre.add("spring.r2dbc.url", () -> "r2dbc:postgresql://" + hote);
+        registre.add("spring.r2dbc.username", POSTGRES::getUsername);
+        registre.add("spring.r2dbc.password", POSTGRES::getPassword);
+        registre.add("spring.liquibase.url", POSTGRES::getJdbcUrl);
+        registre.add("spring.liquibase.user", POSTGRES::getUsername);
+        registre.add("spring.liquibase.password", POSTGRES::getPassword);
+    }
+
+    @TestConfiguration
+    static class Doubles {
+        @Bean
+        @Primary
+        ReactiveJwtDecoder decodeurDeTest(SecuriteProperties proprietes, KernelClientProperties kernel)
+                throws JOSEException {
+            NimbusReactiveJwtDecoder decodeur = NimbusReactiveJwtDecoder.withPublicKey(CLE.toRSAPublicKey()).build();
+            decodeur.setJwtValidator(SecuriteConfiguration.validateurs(proprietes, kernel.tenantId()));
+            return decodeur;
+        }
+
+        /** Core FILE simulé : le propriétaire n'est pas renvoyé, le fichier est rattaché à qui le demande. */
+        @Bean
+        @Primary
+        StockageFichiersPort stockageFichiersDeTest() {
+            return new StockageFichiersPort() {
+                @Override
+                public Mono<String> lienSigne(String kernelFileId, Duration duree, KernelAppel appel) {
+                    return Mono.just("https://files.test/" + kernelFileId);
+                }
+
+                @Override
+                public Mono<MetadonneesFichier> metadonnees(String kernelFileId, KernelAppel appel) {
+                    return Mono.just(new MetadonneesFichier(kernelFileId, null, TENANT, "video/mp4", 2048));
+                }
+            };
+        }
+    }
+
+    @Value("${local.server.port}")
+    int port;
+
+    @Autowired
+    GererAutorisationsUseCase autorisations;
+
+    @Autowired
+    DatabaseClient base;
+
+    WebTestClient client;
+    UUID institutionA;
+    UUID institutionB;
+    String vendeur;
+
+    @BeforeEach
+    void preparer() {
+        client = WebTestClient.bindToServer().baseUrl("http://localhost:" + port)
+                .responseTimeout(Duration.ofSeconds(20)).build();
+        institutionA = UUID.randomUUID();
+        institutionB = UUID.randomUUID();
+        vendeur = "vendeur-" + UUID.randomUUID();
+        autorisations.attribuer(institutionA, "admin-a", RoleCampus.ADMINISTRATEUR).block();
+        autorisations.attribuer(institutionA, "formateur-a", RoleCampus.FORMATEUR).block();
+        autorisations.attribuer(institutionB, "admin-b", RoleCampus.ADMINISTRATEUR).block();
+        autorisations.attribuerPlateforme("admin-p", RolePlateforme.ADMINISTRATEUR).block();
+    }
+
+    // ------------------------------------------------------------------ sécurité des routes
+
+    @Test
+    void lesRoutesDuCatalogueExigentUnJeton() {
+        client.get().uri("/api/catalogue/cours").exchange().expectStatus().isUnauthorized();
+        client.post().uri("/api/catalogue/cours").contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("titre", "x", "diffusion", "PUBLIC_GRATUIT"))
+                .exchange().expectStatus().isUnauthorized();
+        client.get().uri("/api/catalogue/moderation/cours").exchange().expectStatus().isUnauthorized();
+    }
+
+    @Test
+    void leCatalogueEstPublicSansJeton() {
+        client.get().uri("/api/public/catalogue/cours").exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$.elements").isArray();
+        client.get().uri("/api/public/catalogue/cours/{id}", UUID.randomUUID())
+                .exchange().expectStatus().isNotFound();
+    }
+
+    // ------------------------------------------------------------------ cycle complet
+
+    @Test
+    void unCoursCreeSoumisEtPublieEntreDansLeCatalogueEtAnnonceLaPublication() {
+        String titre = "Réseaux IP " + UUID.randomUUID();
+        String coursId = creerCoursCompletAvecApercu(vendeur, titre);
+
+        // pas encore publié : invisible du public
+        client.get().uri("/api/public/catalogue/cours/{id}", coursId).exchange().expectStatus().isNotFound();
+
+        post(vendeur, "/api/catalogue/cours/" + coursId + "/soumission", null).expectStatus().isOk()
+                .expectBody().jsonPath("$.version.etat").isEqualTo("EN_REVUE");
+        // une version en revue n'est plus modifiable
+        post(vendeur, "/api/catalogue/cours/" + coursId + "/sections", Map.of("titre", "Trop tard"))
+                .expectStatus().isEqualTo(422).expectBody().jsonPath("$.code").isEqualTo("VERSION_NON_MODIFIABLE");
+        // seul l'administrateur de la plateforme publie un cours public
+        post(vendeur, "/api/catalogue/moderation/cours/" + coursId + "/publication", null)
+                .expectStatus().isNotFound();
+        post("admin-p", "/api/catalogue/moderation/cours/" + coursId + "/publication", null)
+                .expectStatus().isOk().expectBody().jsonPath("$.version.etat").isEqualTo("PUBLIE");
+
+        // fiche publique, recherche plein texte, aperçu avec lien de lecture
+        client.get().uri("/api/public/catalogue/cours/{id}", coursId).exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$.titre").isEqualTo(titre)
+                .jsonPath("$.sections[0].unites[0].apercu").isEqualTo(true);
+        client.get().uri(u -> u.path("/api/public/catalogue/cours").queryParam("q", "réseau")
+                        .queryParam("taille", 100).build())
+                .exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$.elements[?(@.id == '" + coursId + "')]").exists();
+        client.get().uri(u -> u.path("/api/public/catalogue/cours").queryParam("q", "cuisine")
+                        .queryParam("diffusion", "PUBLIC_PAYANT").build())
+                .exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$.elements[?(@.id == '" + coursId + "')]").doesNotExist();
+        Map<?, ?> fiche = client.get().uri("/api/public/catalogue/cours/{id}", coursId).exchange()
+                .expectBody(Map.class).returnResult().getResponseBody();
+        String uniteId = (String) ((Map<?, ?>) ((List<?>) ((Map<?, ?>) ((List<?>) fiche.get("sections")).get(0))
+                .get("unites")).get(0)).get("id");
+        client.get().uri("/api/public/catalogue/cours/{c}/unites/{u}/apercu", coursId, uniteId)
+                .exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$.lienLecture").value(lien -> assertThat((String) lien).startsWith("https://files.test/"));
+
+        // événement écrit dans la boîte d'envoi, dans la transaction de la publication
+        assertThat(evenement("cours-publie:" + coursId + ":v1")).isEqualTo("catalogue.cours.publie");
+
+        // « mes cours » le montre à son auteur
+        client.get().uri("/api/catalogue/cours").headers(h -> h.setBearerAuth(jeton(vendeur)))
+                .exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$.elements[0].id").isEqualTo(coursId)
+                .jsonPath("$.elements[0].etat").isEqualTo("PUBLIE");
+
+        // retrait motivé : hors du catalogue, événement de retrait
+        post("admin-p", "/api/catalogue/moderation/cours/" + coursId + "/retrait", Map.of("motif", "Signalement"))
+                .expectStatus().isOk().expectBody().jsonPath("$.version.etat").isEqualTo("RETIRE");
+        client.get().uri("/api/public/catalogue/cours/{id}", coursId).exchange().expectStatus().isNotFound();
+        assertThat(evenement("cours-retire:" + coursId + ":v1")).isEqualTo("catalogue.cours.retire");
+    }
+
+    @Test
+    void onNeDeposePasLeFichierDUnAutre() {
+        String coursId = creerCours(vendeur, "Cours " + UUID.randomUUID(), "PUBLIC_GRATUIT");
+        String[] su = sectionEtVideo(vendeur, coursId);
+        String fichierDAutrui = rattacherFichierPublic("autre-" + UUID.randomUUID());
+
+        put(vendeur, "/api/catalogue/cours/" + coursId + "/unites/" + su[1] + "/contenu", Map.of("fichierId", fichierDAutrui))
+                .expectStatus().isEqualTo(422).expectBody().jsonPath("$.code").isEqualTo("FICHIER_REFUSE");
+    }
+
+    // ------------------------------------------------------------------ campus
+
+    @Test
+    void unCoursDeCampusEstInvisibleDepuisUneAutreInstitutionEtValideParSonAdministrateur() {
+        String coursId = client.post().uri("/api/catalogue/cours")
+                .headers(h -> h.setBearerAuth(jeton("formateur-a")))
+                .header("X-Institution-Id", institutionA.toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("titre", "Algèbre", "diffusion", "PRIVE_CAMPUS"))
+                .exchange().expectStatus().isCreated()
+                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+
+        client.get().uri("/api/catalogue/cours/{id}", coursId)
+                .headers(h -> h.setBearerAuth(jeton("admin-b")))
+                .header("X-Institution-Id", institutionB.toString())
+                .exchange().expectStatus().isNotFound();
+        client.get().uri("/api/catalogue/campus/cours")
+                .headers(h -> h.setBearerAuth(jeton("admin-a")))
+                .header("X-Institution-Id", institutionA.toString())
+                .exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$.elements[?(@.id == '" + coursId + "')]").exists();
+        client.get().uri("/api/catalogue/campus/cours")
+                .headers(h -> h.setBearerAuth(jeton("admin-b")))
+                .header("X-Institution-Id", institutionB.toString())
+                .exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$.elements[?(@.id == '" + coursId + "')]").doesNotExist();
+    }
+
+    // ------------------------------------------------------------------ contraintes du schéma
+
+    @Test
+    void laBaseRefuseDeuxVersionsDeTravailEtUnCoursDeCampusSansInstitution() {
+        String coursId = creerCours(vendeur, "Cours " + UUID.randomUUID(), "PUBLIC_GRATUIT");
+
+        // une seconde version BROUILLON pour le même cours : index unique partiel
+        assertThatThrownBy(() -> base.sql("INSERT INTO catalogue_cours_version (id, cours_id, numero, etat, titre, "
+                        + "description, langue, cree_le) VALUES (:id, :cours, 2, 'BROUILLON', 't', '', 'fr', now())")
+                .bind("id", UUID.randomUUID()).bind("cours", UUID.fromString(coursId)).then().block())
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("ux_catalogue_version_ouverte");
+        // un cours PRIVE_CAMPUS sans institution
+        assertThatThrownBy(() -> base.sql("INSERT INTO catalogue_cours (id, auteur_id, diffusion, cree_le) "
+                        + "VALUES (:id, 'x', 'PRIVE_CAMPUS', now())")
+                .bind("id", UUID.randomUUID()).then().block())
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("ck_catalogue_cours_institution");
+    }
+
+    // ------------------------------------------------------------------ aides
+
+    private String creerCoursCompletAvecApercu(String auteur, String titre) {
+        String coursId = creerCours(auteur, titre, "PUBLIC_PAYANT");
+        String[] su = sectionEtVideo(auteur, coursId);
+        String fichier = rattacherFichierPublic(auteur);
+        put(auteur, "/api/catalogue/cours/" + coursId + "/unites/" + su[1] + "/contenu", Map.of("fichierId", fichier))
+                .expectStatus().isOk();
+        return coursId;
+    }
+
+    private String creerCours(String auteur, String titre, String diffusion) {
+        return post(auteur, "/api/catalogue/cours", Map.of("titre", titre, "description",
+                "Adressage et routage", "langue", "fr", "diffusion", diffusion))
+                .expectStatus().isCreated()
+                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+    }
+
+    /** Ajoute une section et une unité vidéo en aperçu ; renvoie {sectionId, uniteId}. */
+    @SuppressWarnings("unchecked")
+    private String[] sectionEtVideo(String auteur, String coursId) {
+        Map<String, Object> apresSection = post(auteur, "/api/catalogue/cours/" + coursId + "/sections",
+                Map.of("titre", "Bases")).expectStatus().isCreated()
+                .expectBody(Map.class).returnResult().getResponseBody();
+        Map<String, Object> section = (Map<String, Object>) ((List<?>) ((Map<String, Object>) apresSection
+                .get("version")).get("sections")).get(0);
+        String sectionId = section.get("id").toString();
+        Map<String, Object> apresUnite = post(auteur, "/api/catalogue/cours/" + coursId + "/sections/" + sectionId
+                + "/unites", Map.of("titre", "Introduction", "type", "VIDEO", "apercu", true, "nombreElements", 12))
+                .expectStatus().isCreated().expectBody(Map.class).returnResult().getResponseBody();
+        Map<String, Object> unite = (Map<String, Object>) ((List<?>) ((Map<String, Object>) ((List<?>) ((Map<String,
+                Object>) apresUnite.get("version")).get("sections")).get(0)).get("unites")).get(0);
+        return new String[] {sectionId, unite.get("id").toString()};
+    }
+
+    /** Rattache chez M9 un fichier public de contenu appartenant à {@code proprietaire} ; renvoie son UUID M9. */
+    private String rattacherFichierPublic(String proprietaire) {
+        return post(proprietaire, "/api/plateforme/fichiers-publics", Map.of("kernelFileId", "kf-" + UUID.randomUUID(),
+                "usage", "CONTENU", "nom", "intro.mp4", "typeMime", "video/mp4", "tailleOctets", 2048))
+                .expectStatus().isCreated()
+                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+    }
+
+    private String evenement(String cle) {
+        return base.sql("SELECT type FROM socle_evenement_sortant WHERE cle_idempotence = :c").bind("c", cle)
+                .map((row, meta) -> row.get("type", String.class)).one().block();
+    }
+
+    private WebTestClient.ResponseSpec post(String utilisateur, String chemin, Object corps) {
+        WebTestClient.RequestBodySpec requete = client.post().uri(chemin)
+                .headers(h -> h.setBearerAuth(jeton(utilisateur)));
+        return corps == null ? requete.exchange()
+                : requete.contentType(MediaType.APPLICATION_JSON).bodyValue(corps).exchange();
+    }
+
+    private WebTestClient.ResponseSpec put(String utilisateur, String chemin, Object corps) {
+        return client.put().uri(chemin).headers(h -> h.setBearerAuth(jeton(utilisateur)))
+                .contentType(MediaType.APPLICATION_JSON).bodyValue(corps).exchange();
+    }
+
+    private static String jeton(String utilisateur) {
+        try {
+            Instant maintenant = Instant.now();
+            JWTClaimsSet claims = new JWTClaimsSet.Builder()
+                    .issuer("kernel-core")
+                    .subject(utilisateur)
+                    .issueTime(Date.from(maintenant))
+                    .expirationTime(Date.from(maintenant.plusSeconds(600)))
+                    .claim("tenantId", TENANT)
+                    .claim("preferredUsername", utilisateur)
+                    .claim("email", utilisateur + "@exemple.test")
+                    .claim("permissions", List.of())
+                    .build();
+            SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(CLE.getKeyID()).build(), claims);
+            jwt.sign(new RSASSASigner(CLE));
+            return jwt.serialize();
+        } catch (JOSEException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static RSAKey genererCle() {
+        try {
+            return new RSAKeyGenerator(2048).keyID("cle-de-test-catalogue").generate();
+        } catch (JOSEException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}

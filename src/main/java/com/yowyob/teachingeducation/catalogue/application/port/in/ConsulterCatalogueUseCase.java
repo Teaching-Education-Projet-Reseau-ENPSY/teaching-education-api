@@ -1,6 +1,7 @@
 package com.yowyob.teachingeducation.catalogue.application.port.in;
 
 import com.yowyob.teachingeducation.catalogue.domain.Cours;
+import com.yowyob.teachingeducation.catalogue.domain.RechercheCatalogue;
 import com.yowyob.teachingeducation.catalogue.domain.ResumeCours;
 import com.yowyob.teachingeducation.catalogue.domain.TypeUnite;
 import com.yowyob.teachingeducation.catalogue.domain.VersionCours;
@@ -16,8 +17,12 @@ import reactor.core.publisher.Mono;
  */
 public interface ConsulterCatalogueUseCase {
 
-    /** Formations publiques publiées, de la plus récente à la plus ancienne (recherche : à venir). */
-    Mono<PageReponse<ResumeCours>> publiees(PageDemandee page);
+    /**
+     * Formations publiques publiées qui répondent aux critères (CU26) : recherche plein texte sur le
+     * titre et la description, filtres langue et gratuit / payant. Les plus pertinentes d'abord s'il
+     * y a des mots-clés, sinon les plus récentes.
+     */
+    Mono<PageReponse<ResumeCours>> publiees(RechercheCatalogue criteres, PageDemandee page);
 
     /** Fiche : descriptif et plan (sections, unités). Aucun contenu n'y figure. */
     Mono<FichePublique> fiche(UUID coursId);
@@ -31,8 +36,8 @@ public interface ConsulterCatalogueUseCase {
     /**
      * @param texte       pour un texte
      * @param url         pour un lien
-     * @param lienLecture lien de lecture signé et temporaire pour un fichier ; {@code null} tant que
-     *                    la façade fichiers du module plateforme n'est pas disponible
+     * @param lienLecture lien de lecture signé (15 minutes au plus) pour un fichier, délivré par la
+     *                    façade fichiers de M9 ; {@code null} si le fichier n'est plus un fichier public
      */
     record ApercuUnite(UUID uniteId, String titre, TypeUnite type, String texte, String url, String lienLecture) {
     }

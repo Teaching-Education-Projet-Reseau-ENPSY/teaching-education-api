@@ -8,6 +8,7 @@ import com.yowyob.teachingeducation.catalogue.domain.Contenu;
 import com.yowyob.teachingeducation.catalogue.domain.Cours;
 import com.yowyob.teachingeducation.catalogue.domain.EtatVersion;
 import com.yowyob.teachingeducation.catalogue.domain.ModeDiffusion;
+import com.yowyob.teachingeducation.catalogue.domain.RechercheCatalogue;
 import com.yowyob.teachingeducation.catalogue.domain.ResumeCours;
 import com.yowyob.teachingeducation.catalogue.domain.Section;
 import com.yowyob.teachingeducation.catalogue.domain.TypeUnite;
@@ -16,6 +17,7 @@ import com.yowyob.teachingeducation.catalogue.domain.VersionCours;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import io.r2dbc.spi.Row;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -32,8 +34,10 @@ import reactor.core.publisher.Mono;
  *
  * <p>La structure d'une version (sections et unités) est REMPLACÉE en bloc à chaque
  * enregistrement : supprimer puis réinsérer. C'est simple et sûr pour l'édition d'un brouillon
- * (volume faible). Le service l'appelle dans une transaction. Limite connue : deux éditions
- * simultanées du même brouillon se « marchent dessus » (la dernière gagne).
+ * (volume faible). Le service l'appelle dans une transaction. Deux éditions simultanées du même
+ * brouillon ne se « marchent » pas dessus : la ligne de la version porte une révision ({@code @Version}),
+ * mise à jour EN PREMIER ; la seconde édition, fondée sur une révision dépassée, échoue
+ * ({@code OptimisticLockingFailureException}, 409 {@code MODIFICATION_CONCURRENTE}).
  */
 @Repository
 class CoursRepositoryAdapter implements CoursRepositoryPort {
@@ -67,24 +71,24 @@ class CoursRepositoryAdapter implements CoursRepositoryPort {
     @Override
     public Mono<VersionCours> insererVersion(VersionCours version) {
         return template.insert(versEntite(version))
-                .then(insererStructure(version))
-                .thenReturn(version);
+                .flatMap(inseree -> insererStructure(version).thenReturn(avecRevision(version, inseree)));
     }
 
     @Override
     public Mono<VersionCours> enregistrerVersion(VersionCours version) {
+        // La ligne de la version d'abord : contrôle de la révision et verrou de la ligne jusqu'à la fin
+        // de la transaction, avant de remplacer la structure.
         return template.update(versEntite(version))
-                .then(template.delete(query(where("version_id").is(version.id())), UniteEntity.class))
-                .then(template.delete(query(where("version_id").is(version.id())), SectionEntity.class))
-                .then(insererStructure(version))
-                .thenReturn(version);
+                .flatMap(maj -> template.delete(query(where("version_id").is(version.id())), UniteEntity.class)
+                        .then(template.delete(query(where("version_id").is(version.id())), SectionEntity.class))
+                        .then(insererStructure(version))
+                        .thenReturn(avecRevision(version, maj)));
     }
-
 
     @Override
     public Mono<VersionCours> enregistrerEtat(VersionCours version) {
         // La structure ne change pas : on ne touche que la ligne de la version.
-        return template.update(versEntite(version)).thenReturn(version);
+        return template.update(versEntite(version)).map(maj -> avecRevision(version, maj));
     }
 
     @Override
@@ -116,54 +120,136 @@ class CoursRepositoryAdapter implements CoursRepositoryPort {
     private static final String PUBLICS_PUBLIES = " WHERE v.etat = 'PUBLIE' AND c.diffusion <> 'PRIVE_CAMPUS' ";
     private static final String PUBLICS_EN_REVUE = " WHERE v.etat = 'EN_REVUE' AND c.diffusion <> 'PRIVE_CAMPUS' ";
     private static final String CAMPUS_EN_REVUE = " WHERE v.etat = 'EN_REVUE' AND c.institution_id = :institution ";
+    /** Dernière version de chaque cours. */
+    private static final String DERNIERE = " AND v.numero = (SELECT max(d.numero) FROM catalogue_cours_version d "
+            + "WHERE d.cours_id = c.id) ";
+    private static final String PUBLICS_DE_AUTEUR = " WHERE c.institution_id IS NULL AND c.auteur_id = :auteur "
+            + DERNIERE;
+    private static final String DE_INSTITUTION = " WHERE c.institution_id = :institution " + DERNIERE;
+    private static final String ET_AUTEUR = " AND c.auteur_id = :auteur ";
+    /**
+     * Expression de la recherche plein texte : IDENTIQUE à celle de l'index
+     * {@code ix_catalogue_version_recherche} (catalogue-001-schema), sinon l'index n'est pas utilisé.
+     */
+    private static final String DOCUMENT = "to_tsvector('french', v.titre || ' ' || v.description)";
+    private static final String REQUETE = "websearch_to_tsquery('french', :texte)";
+    private static final String PLUS_RECENTS = " ORDER BY v.publiee_le DESC, v.id ";
+    private static final String PAR_CREATION = " ORDER BY c.cree_le DESC, c.id ";
 
     @Override
-    public Flux<ResumeCours> publicsPublies(PageDemandee page) {
-        return resumes(PUBLICS_PUBLIES, " ORDER BY v.publiee_le DESC, v.id ", null, page);
+    public Flux<ResumeCours> publicsPublies(RechercheCatalogue criteres, PageDemandee page) {
+        String ordre = criteres.texte() == null ? PLUS_RECENTS
+                : " ORDER BY ts_rank(" + DOCUMENT + ", " + REQUETE + ") DESC, v.publiee_le DESC, v.id ";
+        return resumes(filtreRecherche(criteres) + ordre, parametresRecherche(criteres), page);
     }
 
     @Override
-    public Mono<Long> compterPublicsPublies() {
-        return compter(PUBLICS_PUBLIES, null);
+    public Mono<Long> compterPublicsPublies(RechercheCatalogue criteres) {
+        return compter(filtreRecherche(criteres), parametresRecherche(criteres));
     }
 
     @Override
     public Flux<ResumeCours> publicsEnRevue(PageDemandee page) {
-        return resumes(PUBLICS_EN_REVUE, " ORDER BY v.cree_le, v.id ", null, page);
+        return resumes(PUBLICS_EN_REVUE + " ORDER BY v.cree_le, v.id ", Map.of(), page);
     }
 
     @Override
     public Mono<Long> compterPublicsEnRevue() {
-        return compter(PUBLICS_EN_REVUE, null);
+        return compter(PUBLICS_EN_REVUE, Map.of());
     }
 
     @Override
     public Flux<ResumeCours> enRevueDeInstitution(UUID institutionId, PageDemandee page) {
-        return resumes(CAMPUS_EN_REVUE, " ORDER BY v.cree_le, v.id ", institutionId, page);
+        return resumes(CAMPUS_EN_REVUE + " ORDER BY v.cree_le, v.id ", Map.of("institution", institutionId), page);
     }
 
     @Override
     public Mono<Long> compterEnRevueDeInstitution(UUID institutionId) {
-        return compter(CAMPUS_EN_REVUE, institutionId);
+        return compter(CAMPUS_EN_REVUE, Map.of("institution", institutionId));
     }
 
-    /** Les filtres sont des constantes de cette classe ; seules les valeurs sont liées en paramètres. */
-    private Flux<ResumeCours> resumes(String filtre, String ordre, UUID institutionId, PageDemandee page) {
+    @Override
+    public Flux<ResumeCours> publicsDeAuteur(String auteurId, PageDemandee page) {
+        return resumes(PUBLICS_DE_AUTEUR + PAR_CREATION, Map.of("auteur", auteurId), page);
+    }
+
+    @Override
+    public Mono<Long> compterPublicsDeAuteur(String auteurId) {
+        return compter(PUBLICS_DE_AUTEUR, Map.of("auteur", auteurId));
+    }
+
+    @Override
+    public Flux<ResumeCours> deInstitution(UUID institutionId, String auteurId, PageDemandee page) {
+        return resumes(filtreInstitution(auteurId) + PAR_CREATION, parametresInstitution(institutionId, auteurId),
+                page);
+    }
+
+    @Override
+    public Mono<Long> compterDeInstitution(UUID institutionId, String auteurId) {
+        return compter(filtreInstitution(auteurId), parametresInstitution(institutionId, auteurId));
+    }
+
+    private static String filtreRecherche(RechercheCatalogue criteres) {
+        StringBuilder filtre = new StringBuilder(PUBLICS_PUBLIES);
+        if (criteres.texte() != null) {
+            filtre.append(" AND ").append(DOCUMENT).append(" @@ ").append(REQUETE).append(' ');
+        }
+        if (criteres.langue() != null) {
+            filtre.append(" AND v.langue = :langue ");
+        }
+        if (criteres.diffusion() != null) {
+            filtre.append(" AND c.diffusion = :diffusion ");
+        }
+        return filtre.toString();
+    }
+
+    private static Map<String, Object> parametresRecherche(RechercheCatalogue criteres) {
+        Map<String, Object> parametres = new LinkedHashMap<>();
+        if (criteres.texte() != null) {
+            parametres.put("texte", criteres.texte());
+        }
+        if (criteres.langue() != null) {
+            parametres.put("langue", criteres.langue());
+        }
+        if (criteres.diffusion() != null) {
+            parametres.put("diffusion", criteres.diffusion().name());
+        }
+        return parametres;
+    }
+
+    private static String filtreInstitution(String auteurId) {
+        return auteurId == null ? DE_INSTITUTION : DE_INSTITUTION + ET_AUTEUR;
+    }
+
+    private static Map<String, Object> parametresInstitution(UUID institutionId, String auteurId) {
+        Map<String, Object> parametres = new LinkedHashMap<>();
+        parametres.put("institution", institutionId);
+        if (auteurId != null) {
+            parametres.put("auteur", auteurId);
+        }
+        return parametres;
+    }
+
+    /**
+     * Les filtres et les tris sont des constantes de cette classe ; seules les valeurs (saisies par
+     * l'utilisateur comprises) sont liées en paramètres, jamais concaténées.
+     */
+    private Flux<ResumeCours> resumes(String filtreEtOrdre, Map<String, Object> parametres, PageDemandee page) {
         DatabaseClient.GenericExecuteSpec requete = template.getDatabaseClient()
-                .sql(CHAMPS + DEPUIS + filtre + ordre + " LIMIT :limite OFFSET :decalage")
+                .sql(CHAMPS + DEPUIS + filtreEtOrdre + " LIMIT :limite OFFSET :decalage")
                 .bind("limite", page.taille())
                 .bind("decalage", page.decalage());
-        if (institutionId != null) {
-            requete = requete.bind("institution", institutionId);
+        for (Map.Entry<String, Object> p : parametres.entrySet()) {
+            requete = requete.bind(p.getKey(), p.getValue());
         }
         return requete.map((row, meta) -> versResume(row)).all();
     }
 
-    private Mono<Long> compter(String filtre, UUID institutionId) {
+    private Mono<Long> compter(String filtre, Map<String, Object> parametres) {
         DatabaseClient.GenericExecuteSpec requete = template.getDatabaseClient()
                 .sql("SELECT count(*) AS n" + DEPUIS + filtre);
-        if (institutionId != null) {
-            requete = requete.bind("institution", institutionId);
+        for (Map.Entry<String, Object> p : parametres.entrySet()) {
+            requete = requete.bind(p.getKey(), p.getValue());
         }
         return requete.map((row, meta) -> row.get("n", Long.class)).one();
     }
@@ -207,22 +293,35 @@ class CoursRepositoryAdapter implements CoursRepositoryPort {
                                 .map(CoursRepositoryAdapter::uniteDomaine).toList()))
                 .toList();
         return new VersionCours(v.id(), v.coursId(), v.numero(), EtatVersion.valueOf(v.etat()), v.titre(),
-                v.description(), v.langue(), domaine, v.motifDecision(), v.creeLe(), v.publieeLe());
+                v.description(), v.langue(), domaine, v.motifDecision(), v.creeLe(), v.publieeLe(),
+                revision(v.revision()));
     }
 
     // ------------------------------------------------------------------ conversions
 
     private static CoursEntity versEntite(Cours c) {
-        return new CoursEntity(c.id(), c.auteurId(), c.institutionId(), c.diffusion().name(), c.creeLe());
+        return new CoursEntity(c.id(), c.auteurId(), c.institutionId(), c.diffusion().name(), c.creeLe(),
+                c.revision());
     }
 
     private static Cours coursDomaine(CoursEntity e) {
-        return new Cours(e.id(), e.auteurId(), e.institutionId(), ModeDiffusion.valueOf(e.diffusion()), e.creeLe());
+        return new Cours(e.id(), e.auteurId(), e.institutionId(), ModeDiffusion.valueOf(e.diffusion()), e.creeLe(),
+                revision(e.revision()));
     }
 
     private static VersionEntity versEntite(VersionCours v) {
         return new VersionEntity(v.id(), v.coursId(), v.numero(), v.etat().name(), v.titre(), v.description(),
-                v.langue(), v.motifDecision(), v.creeLe(), v.publieeLe());
+                v.langue(), v.motifDecision(), v.creeLe(), v.publieeLe(), v.revision());
+    }
+
+    /** La version du domaine, avec la révision que la base vient de lui attribuer. */
+    private static VersionCours avecRevision(VersionCours v, VersionEntity enregistree) {
+        return new VersionCours(v.id(), v.coursId(), v.numero(), v.etat(), v.titre(), v.description(), v.langue(),
+                v.sections(), v.motifDecision(), v.creeLe(), v.publieeLe(), revision(enregistree.revision()));
+    }
+
+    private static long revision(Long revision) {
+        return revision == null ? 0L : revision;
     }
 
     private static SectionEntity versEntite(VersionCours v, Section s) {
