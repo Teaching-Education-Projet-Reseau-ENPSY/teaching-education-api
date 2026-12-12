@@ -30,4 +30,9 @@ final class FauxEvenements implements PublicationEvenements {
     List<EvenementAPublier> de(String type) {
         return publies.stream().filter(e -> e.type().equals(type)).toList();
     }
+
+    /** Événements destinés aux autres modules ({@code catalogue.cours.*}), sans ceux de la revue. */
+    List<EvenementAPublier> duCatalogue() {
+        return publies.stream().filter(e -> e.type().startsWith("catalogue.cours.")).toList();
+    }
 }

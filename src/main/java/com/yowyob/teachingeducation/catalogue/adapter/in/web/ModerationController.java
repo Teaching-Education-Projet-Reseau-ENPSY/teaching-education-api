@@ -56,15 +56,19 @@ public class ModerationController {
     }
 
     @PostMapping("/cours/{coursId}/publication")
-    @Operation(summary = "Publier la version en revue ; l'ancienne version publiée est remplacée ; publie catalogue.cours.publie")
-    public Mono<CoursReponse> publier(@PathVariable UUID coursId) {
-        return moderation.publier(coursId).map(CoursReponse::de);
+    @Operation(summary = "Publier la version en revue (révision examinée facultative : 409 REVISION_DEPASSEE si "
+            + "elle a changé) ; l'ancienne version publiée est remplacée ; publie catalogue.revue.decidee et, "
+            + "pour un cours public, catalogue.cours.publie")
+    public Mono<CoursReponse> publier(@PathVariable UUID coursId,
+            @RequestBody(required = false) PublicationRequete r) {
+        return moderation.publier(coursId, r == null ? null : r.revision()).map(CoursReponse::de);
     }
 
     @PostMapping("/cours/{coursId}/refus")
-    @Operation(summary = "Refuser la version en revue, avec motif ; l'auteur la corrige puis la soumet de nouveau")
-    public Mono<CoursReponse> refuser(@PathVariable UUID coursId, @Valid @RequestBody MotifRequete r) {
-        return moderation.refuser(coursId, r.motif()).map(CoursReponse::de);
+    @Operation(summary = "Refuser la version en revue, avec motif (révision examinée facultative) ; l'auteur la "
+            + "corrige puis la soumet de nouveau ; publie catalogue.revue.decidee")
+    public Mono<CoursReponse> refuser(@PathVariable UUID coursId, @Valid @RequestBody RefusRequete r) {
+        return moderation.refuser(coursId, r.motif(), r.revision()).map(CoursReponse::de);
     }
 
     @PostMapping("/cours/{coursId}/retrait")
@@ -75,5 +79,14 @@ public class ModerationController {
 
     public record MotifRequete(
             @NotBlank(message = "Le motif est obligatoire.") @Size(max = VersionCours.MOTIF_MAX) String motif) {
+    }
+
+    /** @param revision révision de la version examinée ({@code version.revision} de l'examen), facultative */
+    public record PublicationRequete(Long revision) {
+    }
+
+    public record RefusRequete(
+            @NotBlank(message = "Le motif est obligatoire.") @Size(max = VersionCours.MOTIF_MAX) String motif,
+            Long revision) {
     }
 }

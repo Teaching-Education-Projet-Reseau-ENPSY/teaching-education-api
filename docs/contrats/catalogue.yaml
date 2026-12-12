@@ -1,9 +1,9 @@
 openapi: 3.0.3
 info:
   title: Module catalogue — cours, publication et catalogue public (M6)
-  version: 1.0.0
+  version: 1.1.0
   description: |
-    Première partie de M6 (catalogue ; la certification fera l'objet d'un contrat à part).
+    M6, catalogue : cours, modération et recherche (la certification fera l'objet d'un contrat à part).
 
     - Cours PUBLIC (PUBLIC_GRATUIT, PUBLIC_PAYANT) : seul son auteur le voit et le modifie ; publié
       par un administrateur de la plateforme (RF-CTN-02, CU36, CU39).
@@ -16,12 +16,19 @@ info:
     - Deux modifications simultanées : la seconde reçoit 409 `MODIFICATION_CONCURRENTE`.
     - Publication et retrait d'un cours public écrivent `catalogue.cours.publie` /
       `catalogue.cours.retire` dans la boîte d'envoi (docs/evenements.md).
+    - Toute soumission et toute décision (public ou campus) écrivent `catalogue.revue.demandee` /
+      `catalogue.revue.decidee` ; le catalogue s'y abonne pour notifier (modèles M9 `COURS_SOUMIS`,
+      `COURS_DECIDE`) et les trace dans l'historique (`/decisions`).
+    - Un cours PUBLIC se soumet avec une catégorie et un niveau (sinon 422 `COURS_INCOMPLET`).
+    - Une décision peut porter la `revision` de la version examinée : si elle a changé, 409
+      `REVISION_DEPASSEE` et rien n'est décidé.
 
     Codes d'erreur propres (champ `code` de `ErreurApi`) :
     `VERSION_NON_MODIFIABLE`, `TRANSITION_INTERDITE`, `COURS_INCOMPLET`, `MOTIF_OBLIGATOIRE`,
     `VERSION_DEJA_EN_COURS`, `VERSION_NON_PUBLIEE`, `DIFFUSION_FIGEE`, `DIFFUSION_NON_MODIFIABLE`,
     `APERCU_INTERDIT_CAMPUS`, `TYPE_INCOMPATIBLE_AVEC_LE_CONTENU`, `TROP_DE_SECTIONS`, `TROP_D_UNITES`,
-    `FICHIER_REFUSE` (422) ; `MODIFICATION_CONCURRENTE`, `VERSION_DEJA_CREEE`, `PUBLICATION_CONCURRENTE` (409).
+    `FICHIER_REFUSE` (422) ; `MODIFICATION_CONCURRENTE`, `VERSION_DEJA_CREEE`, `PUBLICATION_CONCURRENTE`,
+    `REVISION_DEPASSEE` (409).
 security:
   - jeton-kernel: []
 tags:
@@ -36,14 +43,17 @@ paths:
       tags: [Catalogue — public]
       summary: Rechercher les formations publiques publiées (CU26)
       description: |
-        Recherche plein texte PostgreSQL (français) dans le titre et la description, filtres langue et
-        gratuit / payant. Avec `q` : les plus pertinentes d'abord ; sans : les plus récentes. Aucun cours
+        Recherche plein texte PostgreSQL (français) dans le titre, la description et la catégorie ;
+        filtres langue, gratuit / payant, catégorie (sans la casse), niveau et auteur. Avec `q` : les plus pertinentes d'abord ; sans : les plus récentes. Aucun cours
         de campus, brouillon, en revue ou retiré n'y figure. Le prix est fourni par le module vente.
       security: []
       parameters:
         - { name: q, in: query, schema: { type: string, maxLength: 200 }, description: Mots-clés }
         - { name: langue, in: query, schema: { type: string, pattern: '^[a-z]{2}$' } }
         - { name: diffusion, in: query, schema: { type: string, enum: [PUBLIC_GRATUIT, PUBLIC_PAYANT] } }
+        - { name: categorie, in: query, schema: { type: string, maxLength: 60 } }
+        - { name: niveau, in: query, schema: { $ref: '#/components/schemas/Niveau' } }
+        - { name: auteur, in: query, schema: { type: string, maxLength: 64 }, description: Identifiant de l'auteur }
         - $ref: './exemple.yaml#/components/parameters/Page'
         - $ref: './exemple.yaml#/components/parameters/Taille'
       responses:
@@ -53,6 +63,40 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/PageFormationPublique' }
         '400': { $ref: './exemple.yaml#/components/responses/RequeteInvalide' }
+  /api/public/catalogue/auteurs/{auteurId}/cours:
+    parameters:
+      - { name: auteurId, in: path, required: true, schema: { type: string, maxLength: 64 } }
+    get:
+      tags: [Catalogue — public]
+      summary: Profil public d'un auteur — ses formations publiques publiées, les plus récentes d'abord
+      security: []
+      parameters:
+        - $ref: './exemple.yaml#/components/parameters/Page'
+        - $ref: './exemple.yaml#/components/parameters/Taille'
+      responses:
+        '200':
+          description: Page de formations
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageFormationPublique' }
+        '400': { $ref: './exemple.yaml#/components/responses/RequeteInvalide' }
+  /api/public/catalogue/categories:
+    get:
+      tags: [Catalogue — public]
+      summary: Catégories des formations publiées, avec leur nombre de formations, les plus fournies d'abord
+      security: []
+      responses:
+        '200':
+          description: Catégories
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    categorie: { type: string }
+                    formations: { type: integer, format: int64 }
   /api/public/catalogue/cours/{coursId}:
     parameters:
       - $ref: '#/components/parameters/CoursId'
@@ -90,6 +134,8 @@ paths:
       tags: [Catalogue — édition]
       summary: Mes cours publics, chacun avec sa dernière version
       parameters:
+        - { name: etat, in: query, schema: { $ref: '#/components/schemas/EtatVersion' }, description: État de la dernière version }
+        - { name: diffusion, in: query, schema: { $ref: '#/components/schemas/Diffusion' } }
         - $ref: './exemple.yaml#/components/parameters/Page'
         - $ref: './exemple.yaml#/components/parameters/Taille'
       responses:
@@ -177,11 +223,33 @@ paths:
     post:
       tags: [Catalogue — édition]
       summary: Soumettre la dernière version à la revue (CU36) ; elle doit être complète et n'est plus modifiable ensuite
+      description: |
+        Cours public : catégorie et niveau exigés. Date la soumission (`soumiseLe`, ordre des files),
+        l'ajoute à l'historique et écrit `catalogue.revue.demandee`.
       responses:
         '200': { $ref: '#/components/responses/Cours' }
         '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
         '409': { $ref: '#/components/responses/Conflit' }
         '422': { $ref: '#/components/responses/RegleMetier' }
+  /api/catalogue/cours/{coursId}/decisions:
+    parameters:
+      - $ref: '#/components/parameters/CoursId'
+      - $ref: '#/components/parameters/InstitutionFacultative'
+    get:
+      tags: [Catalogue — édition]
+      summary: Historique de revue (soumissions, publications, refus, retraits), le plus récent d'abord
+      description: Auteur du cours, ou administrateur de l'institution pour un cours de campus.
+      parameters:
+        - $ref: './exemple.yaml#/components/parameters/Page'
+        - $ref: './exemple.yaml#/components/parameters/Taille'
+      responses:
+        '200':
+          description: Page de décisions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageDecisions' }
+        '401': { $ref: './exemple.yaml#/components/responses/NonAuthentifie' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
   /api/catalogue/cours/{coursId}/versions:
     parameters:
       - $ref: '#/components/parameters/CoursId'
@@ -367,6 +435,7 @@ paths:
       summary: Cours de l'institution — tous (administrateur) ou les siens (formateur)
       parameters:
         - $ref: './exemple.yaml#/components/parameters/Institution'
+        - { name: etat, in: query, schema: { $ref: '#/components/schemas/EtatVersion' }, description: État de la dernière version }
         - $ref: './exemple.yaml#/components/parameters/Page'
         - $ref: './exemple.yaml#/components/parameters/Taille'
       responses:
@@ -383,7 +452,7 @@ paths:
   /api/catalogue/moderation/cours:
     get:
       tags: [Catalogue — modération]
-      summary: File de modération de la plateforme — cours publics en revue, du plus ancien au plus récent
+      summary: File de modération de la plateforme — cours publics en revue, par date de soumission
       description: Administrateur de la plateforme.
       parameters:
         - $ref: './exemple.yaml#/components/parameters/Page'
@@ -399,7 +468,7 @@ paths:
   /api/catalogue/moderation/campus/cours:
     get:
       tags: [Catalogue — modération]
-      summary: File de validation de l'institution (RF-CTN-02) — cours de campus en revue
+      summary: File de validation de l'institution (RF-CTN-02) — cours de campus en revue, par date de soumission
       description: Administrateur de l'institution.
       parameters:
         - $ref: './exemple.yaml#/components/parameters/Institution'
@@ -433,7 +502,16 @@ paths:
       description: |
         Cours public : administrateur de la plateforme ; cours de campus : administrateur de
         l'institution. L'ancienne version publiée passe à REMPLACEE dans la même transaction. Cours
-        public : `catalogue.cours.publie` (clé `cours-publie:<coursId>:v<version>`).
+        public : `catalogue.cours.publie` (clé `cours-publie:<coursId>:v<version>`). Tous les cours :
+        `catalogue.revue.decidee`. Corps facultatif `{ "revision": n }` : la révision examinée.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                revision: { type: integer, format: int64, description: Révision de la version examinée }
       responses:
         '200': { $ref: '#/components/responses/Cours' }
         '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
@@ -450,7 +528,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/MotifRequete' }
+            schema: { $ref: '#/components/schemas/RefusRequete' }
       responses:
         '200': { $ref: '#/components/responses/Cours' }
         '400': { $ref: './exemple.yaml#/components/responses/RequeteInvalide' }
@@ -513,6 +591,9 @@ components:
     EtatVersion:
       type: string
       enum: [BROUILLON, EN_REVUE, PUBLIE, REFUSE, RETIRE, REMPLACEE]
+    Niveau:
+      type: string
+      enum: [DEBUTANT, INTERMEDIAIRE, AVANCE]
     TypeUnite:
       type: string
       enum: [VIDEO, AUDIO, DOCUMENT, TEXTE, LIEN, QUIZ]
@@ -524,6 +605,8 @@ components:
         description: { type: string, maxLength: 4000 }
         langue: { type: string, pattern: '^[a-z]{2}$', default: fr }
         diffusion: { $ref: '#/components/schemas/Diffusion' }
+        categorie: { type: string, maxLength: 60, description: Exigée à la soumission d'un cours public }
+        niveau: { $ref: '#/components/schemas/Niveau' }
     DescriptifRequete:
       type: object
       required: [titre]
@@ -531,6 +614,8 @@ components:
         titre: { type: string, maxLength: 200 }
         description: { type: string, maxLength: 4000 }
         langue: { type: string, pattern: '^[a-z]{2}$', default: fr }
+        categorie: { type: string, maxLength: 60, description: Remplace la valeur précédente ; exigée à la soumission d'un cours public }
+        niveau: { $ref: '#/components/schemas/Niveau' }
     TitreRequete:
       type: object
       required: [titre]
@@ -563,6 +648,20 @@ components:
       required: [motif]
       properties:
         motif: { type: string, maxLength: 1000 }
+    RefusRequete:
+      type: object
+      required: [motif]
+      properties:
+        motif: { type: string, maxLength: 1000 }
+        revision: { type: integer, format: int64, description: Révision de la version examinée (facultative) }
+    Decision:
+      type: object
+      properties:
+        version: { type: integer }
+        decision: { type: string, enum: [SOUMISE, PUBLIEE, REFUSEE, RETIREE] }
+        motif: { type: string, nullable: true }
+        acteurId: { type: string, description: Auteur (soumission) ou modérateur (décision) }
+        decideLe: { type: string, format: date-time }
     Unite:
       type: object
       properties:
@@ -595,8 +694,12 @@ components:
         titre: { type: string }
         description: { type: string }
         langue: { type: string }
+        categorie: { type: string, nullable: true }
+        niveau: { allOf: [{ $ref: '#/components/schemas/Niveau' }], nullable: true }
         motifDecision: { type: string, nullable: true, description: Motif du dernier refus ou retrait }
+        soumiseLe: { type: string, format: date-time, nullable: true, description: Dernière soumission ; effacée au refus }
         publieeLe: { type: string, format: date-time, nullable: true }
+        revision: { type: integer, format: int64, description: À renvoyer avec une décision (verrou optimiste) }
         sections:
           type: array
           items: { $ref: '#/components/schemas/Section' }
@@ -618,7 +721,10 @@ components:
         etat: { $ref: '#/components/schemas/EtatVersion' }
         titre: { type: string }
         langue: { type: string }
+        categorie: { type: string, nullable: true }
+        niveau: { allOf: [{ $ref: '#/components/schemas/Niveau' }], nullable: true }
         creeLe: { type: string, format: date-time }
+        soumiseLe: { type: string, format: date-time, nullable: true }
         publieeLe: { type: string, format: date-time, nullable: true }
     CoursModeration:
       type: object
@@ -631,7 +737,10 @@ components:
         etat: { $ref: '#/components/schemas/EtatVersion' }
         titre: { type: string }
         langue: { type: string }
+        categorie: { type: string, nullable: true }
+        niveau: { allOf: [{ $ref: '#/components/schemas/Niveau' }], nullable: true }
         creeLe: { type: string, format: date-time }
+        soumiseLe: { type: string, format: date-time }
     FormationPublique:
       type: object
       description: Ni auteur, ni institution ; le prix vient du module vente
@@ -642,6 +751,8 @@ components:
         titre: { type: string }
         description: { type: string }
         langue: { type: string }
+        categorie: { type: string, nullable: true }
+        niveau: { allOf: [{ $ref: '#/components/schemas/Niveau' }], nullable: true }
         publieeLe: { type: string, format: date-time }
     FichePublique:
       type: object
@@ -652,6 +763,8 @@ components:
         titre: { type: string }
         description: { type: string }
         langue: { type: string }
+        categorie: { type: string, nullable: true }
+        niveau: { allOf: [{ $ref: '#/components/schemas/Niveau' }], nullable: true }
         publieeLe: { type: string, format: date-time }
         sections:
           type: array
@@ -707,6 +820,14 @@ components:
             elements:
               type: array
               items: { $ref: '#/components/schemas/CoursModeration' }
+    PageDecisions:
+      allOf:
+        - $ref: '#/components/schemas/PageBase'
+        - type: object
+          properties:
+            elements:
+              type: array
+              items: { $ref: '#/components/schemas/Decision' }
     PageBase:
       type: object
       properties:
@@ -721,7 +842,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Cours' }
     Conflit:
-      description: Modification simultanée (MODIFICATION_CONCURRENTE, VERSION_DEJA_CREEE, PUBLICATION_CONCURRENTE)
+      description: Modification simultanée (MODIFICATION_CONCURRENTE, VERSION_DEJA_CREEE, PUBLICATION_CONCURRENTE, REVISION_DEPASSEE)
       content:
         application/json:
           schema: { $ref: './exemple.yaml#/components/schemas/ErreurApi' }

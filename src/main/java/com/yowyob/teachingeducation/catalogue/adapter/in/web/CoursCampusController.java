@@ -1,6 +1,8 @@
 package com.yowyob.teachingeducation.catalogue.adapter.in.web;
 
 import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseCase;
+import com.yowyob.teachingeducation.catalogue.domain.EtatVersion;
+import com.yowyob.teachingeducation.catalogue.domain.FiltreEdition;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import com.yowyob.teachingeducation.shared.web.PageReponse;
 import io.swagger.v3.oas.annotations.Operation;
@@ -29,9 +31,10 @@ public class CoursCampusController {
 
     @GetMapping
     @Operation(summary = "Cours de l'institution, dernière version de chacun : tous (administrateur) ou les siens "
-            + "(formateur)")
-    public Mono<PageReponse<ResumeReponse.Edition>> lister(@RequestParam(required = false) Integer page,
+            + "(formateur), filtrables par état")
+    public Mono<PageReponse<ResumeReponse.Edition>> lister(@RequestParam(required = false) EtatVersion etat,
+            @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer taille) {
-        return cours.coursDuCampus(PageDemandee.de(page, taille)).map(p -> p.map(ResumeReponse.Edition::de));
+        return cours.coursDuCampus(new FiltreEdition(etat, null), PageDemandee.de(page, taille)).map(p -> p.map(ResumeReponse.Edition::de));
     }
 }

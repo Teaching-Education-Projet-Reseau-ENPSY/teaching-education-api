@@ -7,7 +7,9 @@ import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterCatal
 import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseCase.ContenuCommande;
 import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseCase.CoursDetail;
 import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseCase.CreerCoursCommande;
+import com.yowyob.teachingeducation.catalogue.domain.FiltreEdition;
 import com.yowyob.teachingeducation.catalogue.domain.ModeDiffusion;
+import com.yowyob.teachingeducation.catalogue.domain.Niveau;
 import com.yowyob.teachingeducation.catalogue.domain.RechercheCatalogue;
 import com.yowyob.teachingeducation.catalogue.domain.VersionCours;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
@@ -79,7 +81,8 @@ class CoursFichiersEtListesTest extends CatalogueTestBase {
     @Test
     void laRechercheFiltreParMotsClesLangueEtDiffusion() {
         UUID reseaux = coursPublicPublie("auteur1"); // « Réseaux IP », fr, payant
-        UUID anglais = publier("auteur2", new CreerCoursCommande("Cloud basics", "Intro", "en", ModeDiffusion.PUBLIC_GRATUIT));
+        UUID anglais = publier("auteur2", new CreerCoursCommande("Cloud basics", "Intro", "en", ModeDiffusion.PUBLIC_GRATUIT,
+                "Cloud", Niveau.AVANCE));
 
         assertThat(ids(new RechercheCatalogue("réseaux", null, null))).containsExactly(reseaux);
         assertThat(ids(new RechercheCatalogue(null, "en", null))).containsExactly(anglais);
@@ -101,7 +104,7 @@ class CoursFichiersEtListesTest extends CatalogueTestBase {
         coursPublic("auteur2");
         coursCampus("auteur1");
 
-        var page = connecte(service.mesCours(PageDemandee.de(null, null)), "auteur1").block();
+        var page = connecte(service.mesCours(FiltreEdition.aucun(), PageDemandee.de(null, null)), "auteur1").block();
         assertThat(page.elements()).extracting(r -> r.coursId()).containsExactly(mien);
     }
 
@@ -112,11 +115,11 @@ class CoursFichiersEtListesTest extends CatalogueTestBase {
         autorisations.donner("admin-a", institutionA, RoleCampus.ADMINISTRATEUR);
         autorisations.donner("admin-b", institutionB, RoleCampus.ADMINISTRATEUR);
 
-        assertThat(dans(service.coursDuCampus(PageDemandee.de(null, null)), "formateur1", institutionA).block()
+        assertThat(dans(service.coursDuCampus(FiltreEdition.aucun(), PageDemandee.de(null, null)), "formateur1", institutionA).block()
                 .elements()).extracting(r -> r.coursId()).containsExactly(duFormateur);
-        assertThat(dans(service.coursDuCampus(PageDemandee.de(null, null)), "admin-a", institutionA).block()
+        assertThat(dans(service.coursDuCampus(FiltreEdition.aucun(), PageDemandee.de(null, null)), "admin-a", institutionA).block()
                 .elements()).extracting(r -> r.coursId()).containsExactlyInAnyOrder(duFormateur, dUnAutre);
-        assertThat(dans(service.coursDuCampus(PageDemandee.de(null, null)), "admin-b", institutionB).block()
+        assertThat(dans(service.coursDuCampus(FiltreEdition.aucun(), PageDemandee.de(null, null)), "admin-b", institutionB).block()
                 .total()).isZero();
     }
 

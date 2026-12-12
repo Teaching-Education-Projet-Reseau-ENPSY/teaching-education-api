@@ -32,6 +32,7 @@ Modèles par module (à compléter avec eux) :
 | M3 | `INVITATION_MEMBRE`, `INSTITUTION_VERIFIEE`, `ABONNEMENT_ECHEANCE` |
 | M4 | `RESSOURCE_DISPONIBLE` |
 | M5 | `NOTE_PUBLIEE` |
+| M6 | `COURS_SOUMIS` (administrateurs du campus), `COURS_DECIDE` (auteur) |
 | M7 | `PAIEMENT_CONFIRME` |
 | M9 | `FICHIER_REFUSE`, `SUPPORT_PLATEFORME` |
 

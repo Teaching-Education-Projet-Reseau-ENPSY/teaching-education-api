@@ -2,22 +2,28 @@ package com.yowyob.teachingeducation.catalogue.application.service;
 
 import static com.yowyob.teachingeducation.catalogue.application.service.Traductions.traduire;
 
+import com.yowyob.teachingeducation.catalogue.application.evenement.RevueDemandee;
 import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseCase;
 import com.yowyob.teachingeducation.catalogue.application.port.out.CoursRepositoryPort;
 import com.yowyob.teachingeducation.catalogue.application.port.out.FichiersPort;
 import com.yowyob.teachingeducation.catalogue.domain.Contenu;
 import com.yowyob.teachingeducation.catalogue.domain.Cours;
+import com.yowyob.teachingeducation.catalogue.domain.Decision;
+import com.yowyob.teachingeducation.catalogue.domain.FiltreEdition;
 import com.yowyob.teachingeducation.catalogue.domain.ModeDiffusion;
 import com.yowyob.teachingeducation.catalogue.domain.ResumeCours;
 import com.yowyob.teachingeducation.catalogue.domain.Unite;
 import com.yowyob.teachingeducation.catalogue.domain.ViolationRegle;
 import com.yowyob.teachingeducation.catalogue.domain.VersionCours;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
+import com.yowyob.teachingeducation.shared.evenement.EvenementAPublier;
+import com.yowyob.teachingeducation.shared.evenement.PublicationEvenements;
 import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
 import com.yowyob.teachingeducation.shared.web.ErreurApplication;
 import com.yowyob.teachingeducation.shared.web.Erreurs;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import com.yowyob.teachingeducation.shared.web.PageReponse;
+import java.time.Instant;
 import java.util.UUID;
 import java.util.function.BiFunction;
 import org.springframework.stereotype.Service;
@@ -39,14 +45,19 @@ public class CoursService implements GererCoursUseCase {
 
     private static final String COURS_INTROUVABLE = "Cours introuvable.";
 
+    static final String REVUE_DEMANDEE = "catalogue.revue.demandee";
+
     private final ContexteRequete contexte;
     private final CoursRepositoryPort depot;
     private final FichiersPort fichiers;
+    private final PublicationEvenements evenements;
 
-    public CoursService(ContexteRequete contexte, CoursRepositoryPort depot, FichiersPort fichiers) {
+    public CoursService(ContexteRequete contexte, CoursRepositoryPort depot, FichiersPort fichiers,
+            PublicationEvenements evenements) {
         this.contexte = contexte;
         this.depot = depot;
         this.fichiers = fichiers;
+        this.evenements = evenements;
     }
 
     // ------------------------------------------------------------------ création et lecture
@@ -60,7 +71,7 @@ public class CoursService implements GererCoursUseCase {
         return traduire(auteur.flatMap(a -> {
             Cours cours = Cours.nouveau(a.utilisateurId(), a.institutionId(), commande.diffusion());
             VersionCours version = VersionCours.premiere(cours.id(), commande.titre(), commande.description(),
-                    commande.langue());
+                    commande.langue(), commande.categorie(), commande.niveau());
             return depot.enregistrerCours(cours)
                     .then(depot.insererVersion(version))
                     .map(enregistree -> new CoursDetail(cours, enregistree));
@@ -69,19 +80,28 @@ public class CoursService implements GererCoursUseCase {
 
     @Override
     @Transactional(readOnly = true)
-    public Mono<PageReponse<ResumeCours>> mesCours(PageDemandee page) {
-        return contexte.utilisateur().flatMap(moi -> PageReponse.de(depot.publicsDeAuteur(moi.id(), page),
-                depot.compterPublicsDeAuteur(moi.id()), page));
+    public Mono<PageReponse<ResumeCours>> mesCours(FiltreEdition filtre, PageDemandee page) {
+        FiltreEdition f = filtre == null ? FiltreEdition.aucun() : filtre;
+        return contexte.utilisateur().flatMap(moi -> PageReponse.de(depot.publicsDeAuteur(moi.id(), f, page),
+                depot.compterPublicsDeAuteur(moi.id(), f), page));
     }
 
     @Override
     @Transactional(readOnly = true)
-    public Mono<PageReponse<ResumeCours>> coursDuCampus(PageDemandee page) {
+    public Mono<PageReponse<ResumeCours>> coursDuCampus(FiltreEdition filtre, PageDemandee page) {
+        FiltreEdition f = filtre == null ? FiltreEdition.aucun() : filtre;
         return contexte.institution(RoleCampus.FORMATEUR, RoleCampus.ADMINISTRATEUR).flatMap(ctx -> {
             String auteur = ctx.a(RoleCampus.ADMINISTRATEUR) ? null : ctx.utilisateurId();
-            return PageReponse.de(depot.deInstitution(ctx.institutionId(), auteur, page),
-                    depot.compterDeInstitution(ctx.institutionId(), auteur), page);
+            return PageReponse.de(depot.deInstitution(ctx.institutionId(), auteur, f, page),
+                    depot.compterDeInstitution(ctx.institutionId(), auteur, f), page);
         });
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Mono<PageReponse<Decision>> decisions(UUID coursId, PageDemandee page) {
+        return traduire(habilite(coursId).flatMap(h -> PageReponse.de(depot.decisions(coursId, page),
+                depot.compterDecisions(coursId), page)));
     }
 
     @Override
@@ -98,7 +118,8 @@ public class CoursService implements GererCoursUseCase {
 
     @Override
     public Mono<CoursDetail> decrire(UUID coursId, DescriptifCommande c) {
-        return modifier(coursId, (cours, v) -> v.decrire(c.titre(), c.description(), c.langue()));
+        return modifier(coursId, (cours, v) -> v.decrire(c.titre(), c.description(), c.langue(), c.categorie(),
+                c.niveau()));
     }
 
     @Override
@@ -183,10 +204,18 @@ public class CoursService implements GererCoursUseCase {
         // BROUILLON ou REFUSE -> EN_REVUE, si la version est complète. La décision revient ensuite à
         // l'administrateur de la plateforme (cours public) ou de l'institution (cours de campus) :
         // voir ModerationService. Seul l'ÉTAT est enregistré, jamais la structure.
-        return traduire(habilite(coursId).map(Habilite::cours).flatMap(cours -> derniere(coursId)
-                .map(VersionCours::soumettre)
+        // Dans la même transaction : l'état, la ligne d'historique et l'événement de revue (notifications).
+        return traduire(habilite(coursId).flatMap(h -> derniere(coursId)
+                .map(v -> v.soumettre(h.cours().diffusion().estPublic(), Instant.now()))
                 .flatMap(depot::enregistrerEtat)
-                .map(version -> new CoursDetail(cours, version))));
+                .flatMap(version -> depot.enregistrerDecision(Decision.de(version, Decision.Type.SOUMISE, h.acteurId()))
+                        .flatMap(decision -> evenements.publier(EvenementAPublier.de(REVUE_DEMANDEE,
+                                "revue-demandee:" + decision.id(),
+                                h.cours().institutionId(),
+                                new RevueDemandee(coursId, version.numero(), h.cours().auteurId(),
+                                        h.cours().institutionId(), h.cours().diffusion().name(), version.titre(),
+                                        version.soumiseLe()))))
+                        .thenReturn(new CoursDetail(h.cours(), version)))));
     }
 
     // ------------------------------------------------------------------ versions

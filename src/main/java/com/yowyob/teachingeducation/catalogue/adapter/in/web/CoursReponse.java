@@ -21,11 +21,13 @@ public record CoursReponse(UUID id, String diffusion, UUID institutionId, Versio
     }
 
     public record VersionReponse(UUID id, int numero, String etat, String titre, String description, String langue,
-            String motifDecision, Instant publieeLe, List<SectionReponse> sections) {
+            String categorie, String niveau, String motifDecision, Instant soumiseLe, Instant publieeLe, long revision,
+            List<SectionReponse> sections) {
 
         static VersionReponse de(VersionCours v) {
             return new VersionReponse(v.id(), v.numero(), v.etat().name(), v.titre(), v.description(), v.langue(),
-                    v.motifDecision(), v.publieeLe(), v.sections().stream().map(SectionReponse::de).toList());
+                    v.categorie(), v.niveau() == null ? null : v.niveau().name(), v.motifDecision(), v.soumiseLe(),
+                    v.publieeLe(), v.revision(), v.sections().stream().map(SectionReponse::de).toList());
         }
     }
 

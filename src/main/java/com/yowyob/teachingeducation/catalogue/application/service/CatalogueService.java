@@ -3,6 +3,7 @@ package com.yowyob.teachingeducation.catalogue.application.service;
 import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterCatalogueUseCase;
 import com.yowyob.teachingeducation.catalogue.application.port.out.CoursRepositoryPort;
 import com.yowyob.teachingeducation.catalogue.application.port.out.FichiersPort;
+import com.yowyob.teachingeducation.catalogue.domain.CategorieUtilisee;
 import com.yowyob.teachingeducation.catalogue.domain.Contenu;
 import com.yowyob.teachingeducation.catalogue.domain.RechercheCatalogue;
 import com.yowyob.teachingeducation.catalogue.domain.ResumeCours;
@@ -14,6 +15,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
@@ -36,6 +38,12 @@ public class CatalogueService implements ConsulterCatalogueUseCase {
     public Mono<PageReponse<ResumeCours>> publiees(RechercheCatalogue criteres, PageDemandee page) {
         RechercheCatalogue c = criteres == null ? RechercheCatalogue.toutes() : criteres;
         return PageReponse.de(depot.publicsPublies(c, page), depot.compterPublicsPublies(c), page);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Flux<CategorieUtilisee> categories() {
+        return depot.categoriesPubliques();
     }
 
     @Override

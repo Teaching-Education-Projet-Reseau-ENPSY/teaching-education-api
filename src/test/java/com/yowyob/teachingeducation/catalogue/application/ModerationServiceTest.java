@@ -8,6 +8,7 @@ import com.yowyob.teachingeducation.catalogue.application.evenement.CoursRetire;
 import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseCase.CoursDetail;
 import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseCase.DescriptifCommande;
 import com.yowyob.teachingeducation.catalogue.domain.EtatVersion;
+import com.yowyob.teachingeducation.catalogue.domain.Niveau;
 import com.yowyob.teachingeducation.catalogue.domain.RechercheCatalogue;
 import com.yowyob.teachingeducation.catalogue.domain.VersionCours;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
@@ -113,7 +114,8 @@ class ModerationServiceTest extends CatalogueTestBase {
         assertThatThrownBy(() -> connecte(moderation.examiner(id), "intrus").block())
                 .isInstanceOf(Erreurs.RessourceIntrouvable.class);
         assertThat(depot.derniereVersion(id).block().etat()).isEqualTo(EtatVersion.EN_REVUE);
-        assertThat(evenements.tous()).isEmpty();
+        assertThat(evenements.duCatalogue()).isEmpty();
+        assertThat(evenements.de("catalogue.revue.decidee")).isEmpty();
         assertThat(journal.lignes()).isEmpty();
     }
 
@@ -121,7 +123,8 @@ class ModerationServiceTest extends CatalogueTestBase {
     void publierUneNouvelleVersionRemplaceLAncienneDansLaMemeOperation() {
         UUID id = coursPublicPublie("auteur1");
         connecte(service.creerNouvelleVersion(id), "auteur1").block();
-        connecte(service.decrire(id, new DescriptifCommande("Réseaux IP, 2e édition", "Intro", "fr")), "auteur1").block();
+        connecte(service.decrire(id, new DescriptifCommande("Réseaux IP, 2e édition", "Intro", "fr",
+                "Informatique", Niveau.INTERMEDIAIRE)), "auteur1").block();
         connecte(service.soumettre(id), "auteur1").block();
 
         connecte(moderation.publier(id), "admin").block();
@@ -166,7 +169,7 @@ class ModerationServiceTest extends CatalogueTestBase {
         assertThat(refuse.version().etat()).isEqualTo(EtatVersion.REFUSE);
         assertThat(refuse.version().motifDecision()).isEqualTo("Contenu insuffisant");
         assertThat(journal.lignes()).containsExactly("admin:CATALOGUE_COURS_REFUSE:" + id);
-        assertThat(evenements.tous()).isEmpty();
+        assertThat(evenements.duCatalogue()).isEmpty();
         assertThatThrownBy(() -> catalogue.fiche(id).block()).isInstanceOf(Erreurs.RessourceIntrouvable.class);
 
         // l'auteur corrige (une section vide rend le cours incomplet), puis soumet de nouveau
@@ -220,7 +223,7 @@ class ModerationServiceTest extends CatalogueTestBase {
 
         assertThat(publie.version().etat()).isEqualTo(EtatVersion.PUBLIE);
         // aucun événement : un cours de campus n'est jamais vendable (M7 ouvrirait une offre)
-        assertThat(evenements.tous()).isEmpty();
+        assertThat(evenements.duCatalogue()).isEmpty();
         assertThat(journal.lignes()).contains("admin-a:CATALOGUE_COURS_PUBLIE:" + id);
         // un cours de campus publié reste hors du catalogue public
         assertThatThrownBy(() -> catalogue.fiche(id).block()).isInstanceOf(Erreurs.RessourceIntrouvable.class);
@@ -243,6 +246,7 @@ class ModerationServiceTest extends CatalogueTestBase {
         assertThatThrownBy(() -> connecte(moderation.publier(id), "admin").block())
                 .isInstanceOf(Erreurs.RessourceIntrouvable.class);
         assertThat(depot.derniereVersion(id).block().etat()).isEqualTo(EtatVersion.EN_REVUE);
-        assertThat(evenements.tous()).isEmpty();
+        assertThat(evenements.duCatalogue()).isEmpty();
+        assertThat(evenements.de("catalogue.revue.decidee")).isEmpty();
     }
 }

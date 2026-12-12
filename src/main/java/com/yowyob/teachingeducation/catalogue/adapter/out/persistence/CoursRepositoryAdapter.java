@@ -4,10 +4,14 @@ import static org.springframework.data.relational.core.query.Criteria.where;
 import static org.springframework.data.relational.core.query.Query.query;
 
 import com.yowyob.teachingeducation.catalogue.application.port.out.CoursRepositoryPort;
+import com.yowyob.teachingeducation.catalogue.domain.CategorieUtilisee;
 import com.yowyob.teachingeducation.catalogue.domain.Contenu;
 import com.yowyob.teachingeducation.catalogue.domain.Cours;
+import com.yowyob.teachingeducation.catalogue.domain.Decision;
+import com.yowyob.teachingeducation.catalogue.domain.FiltreEdition;
 import com.yowyob.teachingeducation.catalogue.domain.EtatVersion;
 import com.yowyob.teachingeducation.catalogue.domain.ModeDiffusion;
+import com.yowyob.teachingeducation.catalogue.domain.Niveau;
 import com.yowyob.teachingeducation.catalogue.domain.RechercheCatalogue;
 import com.yowyob.teachingeducation.catalogue.domain.ResumeCours;
 import com.yowyob.teachingeducation.catalogue.domain.Section;
@@ -116,7 +120,8 @@ class CoursRepositoryAdapter implements CoursRepositoryPort {
 
     private static final String DEPUIS = " FROM catalogue_cours_version v JOIN catalogue_cours c ON c.id = v.cours_id ";
     private static final String CHAMPS = "SELECT c.id AS cours_id, c.auteur_id, c.institution_id, c.diffusion, "
-            + "v.numero, v.etat, v.titre, v.description, v.langue, v.cree_le, v.publiee_le";
+            + "v.numero, v.etat, v.titre, v.description, v.langue, v.cree_le, v.publiee_le, v.categorie, v.niveau, "
+            + "v.soumise_le";
     private static final String PUBLICS_PUBLIES = " WHERE v.etat = 'PUBLIE' AND c.diffusion <> 'PRIVE_CAMPUS' ";
     private static final String PUBLICS_EN_REVUE = " WHERE v.etat = 'EN_REVUE' AND c.diffusion <> 'PRIVE_CAMPUS' ";
     private static final String CAMPUS_EN_REVUE = " WHERE v.etat = 'EN_REVUE' AND c.institution_id = :institution ";
@@ -131,10 +136,13 @@ class CoursRepositoryAdapter implements CoursRepositoryPort {
      * Expression de la recherche plein texte : IDENTIQUE à celle de l'index
      * {@code ix_catalogue_version_recherche} (catalogue-001-schema), sinon l'index n'est pas utilisé.
      */
-    private static final String DOCUMENT = "to_tsvector('french', v.titre || ' ' || v.description)";
+    private static final String DOCUMENT =
+            "to_tsvector('french', v.titre || ' ' || v.description || ' ' || coalesce(v.categorie, ''))";
     private static final String REQUETE = "websearch_to_tsquery('french', :texte)";
     private static final String PLUS_RECENTS = " ORDER BY v.publiee_le DESC, v.id ";
     private static final String PAR_CREATION = " ORDER BY c.cree_le DESC, c.id ";
+    /** Files de revue : la plus ancienne soumission d'abord (TE-08-07). */
+    private static final String PAR_SOUMISSION = " ORDER BY v.soumise_le, v.id ";
 
     @Override
     public Flux<ResumeCours> publicsPublies(RechercheCatalogue criteres, PageDemandee page) {
@@ -150,7 +158,7 @@ class CoursRepositoryAdapter implements CoursRepositoryPort {
 
     @Override
     public Flux<ResumeCours> publicsEnRevue(PageDemandee page) {
-        return resumes(PUBLICS_EN_REVUE + " ORDER BY v.cree_le, v.id ", Map.of(), page);
+        return resumes(PUBLICS_EN_REVUE + PAR_SOUMISSION, Map.of(), page);
     }
 
     @Override
@@ -160,7 +168,7 @@ class CoursRepositoryAdapter implements CoursRepositoryPort {
 
     @Override
     public Flux<ResumeCours> enRevueDeInstitution(UUID institutionId, PageDemandee page) {
-        return resumes(CAMPUS_EN_REVUE + " ORDER BY v.cree_le, v.id ", Map.of("institution", institutionId), page);
+        return resumes(CAMPUS_EN_REVUE + PAR_SOUMISSION, Map.of("institution", institutionId), page);
     }
 
     @Override
@@ -169,24 +177,83 @@ class CoursRepositoryAdapter implements CoursRepositoryPort {
     }
 
     @Override
-    public Flux<ResumeCours> publicsDeAuteur(String auteurId, PageDemandee page) {
-        return resumes(PUBLICS_DE_AUTEUR + PAR_CREATION, Map.of("auteur", auteurId), page);
+    public Flux<ResumeCours> publicsDeAuteur(String auteurId, FiltreEdition filtre, PageDemandee page) {
+        Map<String, Object> parametres = parametresEdition(filtre);
+        parametres.put("auteur", auteurId);
+        return resumes(PUBLICS_DE_AUTEUR + filtreEdition(filtre) + PAR_CREATION, parametres, page);
     }
 
     @Override
-    public Mono<Long> compterPublicsDeAuteur(String auteurId) {
-        return compter(PUBLICS_DE_AUTEUR, Map.of("auteur", auteurId));
+    public Mono<Long> compterPublicsDeAuteur(String auteurId, FiltreEdition filtre) {
+        Map<String, Object> parametres = parametresEdition(filtre);
+        parametres.put("auteur", auteurId);
+        return compter(PUBLICS_DE_AUTEUR + filtreEdition(filtre), parametres);
     }
 
     @Override
-    public Flux<ResumeCours> deInstitution(UUID institutionId, String auteurId, PageDemandee page) {
-        return resumes(filtreInstitution(auteurId) + PAR_CREATION, parametresInstitution(institutionId, auteurId),
-                page);
+    public Flux<ResumeCours> deInstitution(UUID institutionId, String auteurId, FiltreEdition filtre,
+            PageDemandee page) {
+        Map<String, Object> parametres = parametresInstitution(institutionId, auteurId);
+        parametres.putAll(parametresEdition(filtre));
+        return resumes(filtreInstitution(auteurId) + filtreEdition(filtre) + PAR_CREATION, parametres, page);
     }
 
     @Override
-    public Mono<Long> compterDeInstitution(UUID institutionId, String auteurId) {
-        return compter(filtreInstitution(auteurId), parametresInstitution(institutionId, auteurId));
+    public Mono<Long> compterDeInstitution(UUID institutionId, String auteurId, FiltreEdition filtre) {
+        Map<String, Object> parametres = parametresInstitution(institutionId, auteurId);
+        parametres.putAll(parametresEdition(filtre));
+        return compter(filtreInstitution(auteurId) + filtreEdition(filtre), parametres);
+    }
+
+    private static String filtreEdition(FiltreEdition filtre) {
+        return (filtre.etat() == null ? "" : " AND v.etat = :etat ")
+                + (filtre.diffusion() == null ? "" : " AND c.diffusion = :diffusion ");
+    }
+
+    private static Map<String, Object> parametresEdition(FiltreEdition filtre) {
+        Map<String, Object> parametres = new LinkedHashMap<>();
+        if (filtre.etat() != null) {
+            parametres.put("etat", filtre.etat().name());
+        }
+        if (filtre.diffusion() != null) {
+            parametres.put("diffusion", filtre.diffusion().name());
+        }
+        return parametres;
+    }
+
+    @Override
+    public Flux<CategorieUtilisee> categoriesPubliques() {
+        // Regroupement sans tenir compte de la casse ; le libellé affiché est le plus fréquent.
+        return template.getDatabaseClient().sql("SELECT mode() WITHIN GROUP (ORDER BY v.categorie) AS categorie, "
+                        + "count(*) AS n" + DEPUIS + PUBLICS_PUBLIES + " AND v.categorie IS NOT NULL "
+                        + "GROUP BY lower(v.categorie) ORDER BY n DESC, categorie")
+                .map((row, meta) -> new CategorieUtilisee(row.get("categorie", String.class),
+                        row.get("n", Long.class)))
+                .all();
+    }
+
+    // ------------------------------------------------------------------ historique de revue
+
+    @Override
+    public Mono<Decision> enregistrerDecision(Decision d) {
+        return template.insert(new DecisionEntity(d.id(), d.coursId(), d.numero(), d.type().name(), d.motif(),
+                d.acteurId(), d.decideLe())).thenReturn(d);
+    }
+
+    @Override
+    public Flux<Decision> decisions(UUID coursId, PageDemandee page) {
+        return template.select(DecisionEntity.class)
+                .matching(query(where("cours_id").is(coursId))
+                        .sort(Sort.by(Sort.Order.desc("decide_le"), Sort.Order.desc("id")))
+                        .limit(page.taille()).offset(page.decalage()))
+                .all()
+                .map(e -> new Decision(e.id(), e.coursId(), e.numero(), Decision.Type.valueOf(e.decision()), e.motif(),
+                        e.acteurId(), e.decideLe()));
+    }
+
+    @Override
+    public Mono<Long> compterDecisions(UUID coursId) {
+        return template.count(query(where("cours_id").is(coursId)), DecisionEntity.class);
     }
 
     private static String filtreRecherche(RechercheCatalogue criteres) {
@@ -199,6 +266,15 @@ class CoursRepositoryAdapter implements CoursRepositoryPort {
         }
         if (criteres.diffusion() != null) {
             filtre.append(" AND c.diffusion = :diffusion ");
+        }
+        if (criteres.categorie() != null) {
+            filtre.append(" AND lower(v.categorie) = lower(:categorie) ");
+        }
+        if (criteres.niveau() != null) {
+            filtre.append(" AND v.niveau = :niveau ");
+        }
+        if (criteres.auteurId() != null) {
+            filtre.append(" AND c.auteur_id = :auteur ");
         }
         return filtre.toString();
     }
@@ -214,6 +290,15 @@ class CoursRepositoryAdapter implements CoursRepositoryPort {
         if (criteres.diffusion() != null) {
             parametres.put("diffusion", criteres.diffusion().name());
         }
+        if (criteres.categorie() != null) {
+            parametres.put("categorie", criteres.categorie());
+        }
+        if (criteres.niveau() != null) {
+            parametres.put("niveau", criteres.niveau().name());
+        }
+        if (criteres.auteurId() != null) {
+            parametres.put("auteur", criteres.auteurId());
+        }
         return parametres;
     }
 
@@ -221,6 +306,7 @@ class CoursRepositoryAdapter implements CoursRepositoryPort {
         return auteurId == null ? DE_INSTITUTION : DE_INSTITUTION + ET_AUTEUR;
     }
 
+    /** Modifiable : les appelants y ajoutent les paramètres des filtres. */
     private static Map<String, Object> parametresInstitution(UUID institutionId, String auteurId) {
         Map<String, Object> parametres = new LinkedHashMap<>();
         parametres.put("institution", institutionId);
@@ -260,7 +346,12 @@ class CoursRepositoryAdapter implements CoursRepositoryPort {
                 row.get("numero", Integer.class), EtatVersion.valueOf(row.get("etat", String.class)),
                 row.get("titre", String.class), row.get("description", String.class),
                 row.get("langue", String.class), row.get("cree_le", Instant.class),
-                row.get("publiee_le", Instant.class));
+                row.get("publiee_le", Instant.class), row.get("categorie", String.class),
+                niveau(row.get("niveau", String.class)), row.get("soumise_le", Instant.class));
+    }
+
+    private static Niveau niveau(String valeur) {
+        return valeur == null ? null : Niveau.valueOf(valeur);
     }
 
     // ------------------------------------------------------------------ structure
@@ -293,8 +384,8 @@ class CoursRepositoryAdapter implements CoursRepositoryPort {
                                 .map(CoursRepositoryAdapter::uniteDomaine).toList()))
                 .toList();
         return new VersionCours(v.id(), v.coursId(), v.numero(), EtatVersion.valueOf(v.etat()), v.titre(),
-                v.description(), v.langue(), domaine, v.motifDecision(), v.creeLe(), v.publieeLe(),
-                revision(v.revision()));
+                v.description(), v.langue(), domaine, v.motifDecision(), v.creeLe(), v.publieeLe(), v.categorie(),
+                niveau(v.niveau()), v.soumiseLe(), revision(v.revision()));
     }
 
     // ------------------------------------------------------------------ conversions
@@ -311,13 +402,15 @@ class CoursRepositoryAdapter implements CoursRepositoryPort {
 
     private static VersionEntity versEntite(VersionCours v) {
         return new VersionEntity(v.id(), v.coursId(), v.numero(), v.etat().name(), v.titre(), v.description(),
-                v.langue(), v.motifDecision(), v.creeLe(), v.publieeLe(), v.revision());
+                v.langue(), v.motifDecision(), v.creeLe(), v.publieeLe(), v.categorie(),
+                v.niveau() == null ? null : v.niveau().name(), v.soumiseLe(), v.revision());
     }
 
     /** La version du domaine, avec la révision que la base vient de lui attribuer. */
     private static VersionCours avecRevision(VersionCours v, VersionEntity enregistree) {
         return new VersionCours(v.id(), v.coursId(), v.numero(), v.etat(), v.titre(), v.description(), v.langue(),
-                v.sections(), v.motifDecision(), v.creeLe(), v.publieeLe(), revision(enregistree.revision()));
+                v.sections(), v.motifDecision(), v.creeLe(), v.publieeLe(), v.categorie(), v.niveau(), v.soumiseLe(),
+                revision(enregistree.revision()));
     }
 
     private static long revision(Long revision) {

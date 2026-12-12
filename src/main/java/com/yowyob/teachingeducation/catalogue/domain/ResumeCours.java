@@ -8,5 +8,13 @@ import java.util.UUID;
  * sections ni contenus.
  */
 public record ResumeCours(UUID coursId, String auteurId, UUID institutionId, ModeDiffusion diffusion, int numero,
-        EtatVersion etat, String titre, String description, String langue, Instant creeLe, Instant publieeLe) {
+        EtatVersion etat, String titre, String description, String langue, Instant creeLe, Instant publieeLe,
+        String categorie, Niveau niveau, Instant soumiseLe) {
+
+    /** Sans descriptif de recherche ni date de soumission. */
+    public ResumeCours(UUID coursId, String auteurId, UUID institutionId, ModeDiffusion diffusion, int numero,
+            EtatVersion etat, String titre, String description, String langue, Instant creeLe, Instant publieeLe) {
+        this(coursId, auteurId, institutionId, diffusion, numero, etat, titre, description, langue, creeLe, publieeLe,
+                null, null, null);
+    }
 }
