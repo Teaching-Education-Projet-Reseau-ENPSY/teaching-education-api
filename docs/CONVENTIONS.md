@@ -19,6 +19,7 @@ com.yowyob.teachingeducation
 │   ├── web/                 erreurs, pagination, corrélation
 │   ├── securite/            jetons, utilisateur courant, ContexteRequete
 │   ├── isolation/           institution courante, @PorteeGlobale
+│   ├── evenement/           événements entre modules (boîte d'envoi / de réception)
 │   └── autorisation/        rôles campus et plateforme, GET /api/moi
 ├── comptes/                 M2  comptes publics
 ├── institutions/            M3  institutions et abonnements
@@ -50,6 +51,9 @@ com.yowyob.teachingeducation
   son **port d'entrée** (`application.port.in`). Exemple : le module institutions appelle
   `GererAutorisationsUseCase`, pas `AutorisationRepositoryAdapter`.
 - Les classes d'adaptateurs (entités, dépôts) sont *package-private* quand c'est possible.
+- Quand un fait d'un module doit déclencher un effet dans un autre (paiement confirmé → droits),
+  on publie un **événement** (`PublicationEvenements`) et l'autre module s'y abonne
+  (`AbonneEvenement`). Mode d'emploi et catalogue : [`docs/evenements.md`](evenements.md).
 
 ## 2. Le module `exemple` : un modèle, pas un module à développer
 
@@ -171,6 +175,23 @@ Le `code` est stable, en MAJUSCULES_SOULIGNÉES : le frontend le teste. Les erre
 `@Valid` sont traduites automatiquement (400, `details` par champ). Une erreur inattendue renvoie
 500 sans détail ; la trace est dans les journaux, retrouvable par `correlationId`.
 
+**Doublons.** Vérifier qu'un enregistrement n'existe pas puis l'insérer ne suffit pas : deux requêtes
+simultanées passent la vérification, et la seconde insertion viole la contrainte d'unicité. Le socle
+traduit cette violation en **409** (au lieu de 500), avec le code `DEJA_EXISTANT`. Pour un code
+propre, déclarez la contrainte dans la configuration de votre module :
+
+```java
+@Bean
+ContrainteUnicite codeInstitutionUnique() {
+    return new ContrainteUnicite("uk_institutions_institution_code",   // nom exact dans le changelog
+            "CODE_INSTITUTION_DEJA_UTILISE", "Ce code d'institution est déjà utilisé.");
+}
+```
+
+Gardez la vérification préalable (message clair dans le cas courant) : la contrainte et cette
+déclaration couvrent le cas des requêtes simultanées. Nommez toujours vos contraintes d'unicité
+(`constraintName`) : sans nom, impossible de leur associer un code.
+
 ## 7. Pagination
 
 Toute liste est paginée : paramètres `page` (à partir de 0) et `taille` (défaut 20, max 100) ;
@@ -227,6 +248,10 @@ module : le service ne doit pas manipuler de JSON brut.
 
 FILE et NOTIFICATION ne sont appelés que par la façade du module plateforme.
 
+**Tâches planifiées (`@Scheduled`).** Tous les modules partagent 4 fils d'exécution
+(`spring.task.scheduling.pool.size`). Une tâche qui appelle le Kernel traite un lot limité et ne
+reprend pas toujours les mêmes lignes en tête : sinon elle occupe un fil et bloque les suivantes.
+
 ## 11. Journaux et corrélation (RNF-14)
 
 Chaque requête reçoit un `X-Correlation-Id` (repris du client s'il est fourni), renvoyé dans la
@@ -255,5 +280,6 @@ si Docker est absent ; la CI les exécute.
 
 - Branche par tâche : `<membre>/<sujet>` (ex. `m4/evaluations-qcm`), depuis `main`.
 - Commits en français, à l'impératif : « Ajoute la correction automatique des QCM ».
-- Pull request vers `main`, relue par un autre membre ; CI verte obligatoire.
+- Pull request vers `main`, **ouverte automatiquement** au premier push sur `mN/…`
+  (`pr-automatique.yml`) ; relue et approuvée par M1 (`.github/CODEOWNERS`) ; CI verte obligatoire.
 - Jamais de secret dans Git (`.env`, `KERNEL_API_KEY`) : uniquement `.env.example` sans valeur.

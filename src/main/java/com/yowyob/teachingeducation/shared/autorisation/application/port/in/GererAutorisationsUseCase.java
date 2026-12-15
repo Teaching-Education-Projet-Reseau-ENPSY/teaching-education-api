@@ -24,6 +24,9 @@ public interface GererAutorisationsUseCase {
 
     Mono<Set<RoleCampus>> rolesDans(String utilisateurId, UUID institutionId);
 
+    /** Identifiants Kernel des utilisateurs titulaires du rôle dans l'institution. */
+    Flux<String> utilisateursAyant(UUID institutionId, RoleCampus role);
+
     Flux<Appartenance> appartenancesDe(String utilisateurId);
 
     /** Sans effet si le rôle est déjà attribué. */

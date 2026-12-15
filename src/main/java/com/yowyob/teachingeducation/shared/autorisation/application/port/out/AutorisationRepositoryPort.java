@@ -21,6 +21,8 @@ public interface AutorisationRepositoryPort {
 
     Mono<Long> compter(UUID institutionId, RoleCampus role);
 
+    Flux<String> utilisateursAyant(UUID institutionId, RoleCampus role);
+
     Flux<RolePlateforme> rolesPlateforme(String utilisateurId);
 
     Mono<Boolean> existePlateforme(String utilisateurId, RolePlateforme role);

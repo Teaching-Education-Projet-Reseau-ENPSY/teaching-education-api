@@ -104,6 +104,11 @@ class AutorisationServiceTest {
             return Flux.fromIterable(campus).filter(l -> l.institutionId().equals(i) && l.role() == r).count();
         }
 
+        public Flux<String> utilisateursAyant(UUID i, RoleCampus r) {
+            return Flux.fromIterable(campus).filter(l -> l.institutionId().equals(i) && l.role() == r)
+                    .map(Ligne::utilisateurId);
+        }
+
         public Flux<RolePlateforme> rolesPlateforme(String u) {
             return Flux.fromIterable(plateforme).filter(l -> l.utilisateurId().equals(u)).map(LignePlateforme::role);
         }

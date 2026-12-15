@@ -1,4 +1,4 @@
-# Module socle (M1) : droits d'accès.
+# Module socle (M1) : droits d'accès, événements entre modules.
 # Convention : id « <module>-<NNN>-<description> », author « <code du membre> ».
 databaseChangeLog:
   - changeSet:
@@ -37,3 +37,45 @@ databaseChangeLog:
             tableName: autorisation_role_plateforme
             columnNames: utilisateur_id, role
             constraintName: uk_autorisation_role_plateforme
+
+  # Événements entre modules : boîte d'envoi (écrite dans la transaction du changement d'état) et
+  # boîte de réception (un accusé par événement et par abonné). Voir docs/evenements.md.
+  - changeSet:
+      id: socle-002-evenements
+      author: M1
+      changes:
+        - createTable:
+            tableName: socle_evenement_sortant
+            remarks: Boîte d'envoi des événements entre modules
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: type, type: varchar(100), constraints: { nullable: false } }
+              - column: { name: cle_idempotence, type: varchar(200), constraints: { nullable: false } }
+              - column: { name: institution_id, type: uuid }
+              - column: { name: charge, type: jsonb, constraints: { nullable: false } }
+              - column: { name: etat, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: tentatives, type: int, constraints: { nullable: false } }
+              - column: { name: prochaine_tentative, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: verrouille_jusqua, type: timestamp with time zone }
+              - column: { name: derniere_erreur, type: varchar(2000) }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: traite_le, type: timestamp with time zone }
+        - addUniqueConstraint:
+            tableName: socle_evenement_sortant
+            columnNames: cle_idempotence
+            constraintName: uk_socle_evenement_sortant_cle
+        - sql:
+            sql: ALTER TABLE socle_evenement_sortant ADD CONSTRAINT ck_socle_evenement_sortant_etat CHECK (etat IN ('EN_ATTENTE','TRAITE','ECHEC'))
+        - sql:
+            sql: CREATE INDEX ix_socle_evenement_sortant_dus ON socle_evenement_sortant (prochaine_tentative, cree_le) WHERE etat = 'EN_ATTENTE'
+        - createTable:
+            tableName: socle_evenement_traite
+            remarks: Boîte de réception — accusé de traitement par abonné (idempotence)
+            columns:
+              - column: { name: evenement_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: abonne, type: varchar(100), constraints: { nullable: false } }
+              - column: { name: traite_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - addPrimaryKey:
+            tableName: socle_evenement_traite
+            columnNames: evenement_id, abonne
+            constraintName: pk_socle_evenement_traite

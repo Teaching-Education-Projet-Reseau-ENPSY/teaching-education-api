@@ -1,2 +1,2 @@
-/** plateforme — Entités et dépôts R2DBC. Tables préfixées par le module, avec institution_id. */
+/** plateforme — Entités et dépôts R2DBC (tables plateforme_*). */
 package com.yowyob.teachingeducation.plateforme.adapter.out.persistence;

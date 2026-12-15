@@ -1,2 +1,2 @@
-/** plateforme — Implémentation des ports de sortie qui appellent le Kernel (clients du package kernel). */
+/** plateforme — Seuls adaptateurs autorisés à appeler FILE et NOTIFICATION. */
 package com.yowyob.teachingeducation.plateforme.adapter.out.kernel;

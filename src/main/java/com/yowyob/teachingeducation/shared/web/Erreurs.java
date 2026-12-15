@@ -38,7 +38,18 @@ public final class Erreurs {
         }
 
         public AccesRefuse(String message) {
-            super(HttpStatus.FORBIDDEN, "ACCES_REFUSE", message);
+            this("ACCES_REFUSE", message);
+        }
+
+        public AccesRefuse(String code, String message) {
+            super(HttpStatus.FORBIDDEN, code, message);
+        }
+    }
+
+    /** 403 : compte suspendu (CU51). */
+    public static class CompteSuspendu extends AccesRefuse {
+        public CompteSuspendu() {
+            super("COMPTE_SUSPENDU", "Votre compte est suspendu.");
         }
     }
 

@@ -1,10 +1,16 @@
 package com.yowyob.teachingeducation.shared.web;
 
 import com.yowyob.teachingeducation.kernel.KernelApiException;
+import io.r2dbc.postgresql.api.PostgresqlException;
+import io.r2dbc.spi.R2dbcDataIntegrityViolationException;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
@@ -28,6 +34,21 @@ import reactor.core.publisher.Mono;
 public class ApiExceptionHandler {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ApiExceptionHandler.class);
+
+    /** SQLSTATE de PostgreSQL pour une violation d'unicité. */
+    static final String VIOLATION_UNICITE = "23505";
+
+    static final ContrainteUnicite PAR_DEFAUT =
+            new ContrainteUnicite("*", "DEJA_EXISTANT", "Cette ressource existe déjà.");
+
+    /** Codes propres déclarés par les modules, par nom de contrainte. */
+    private final Map<String, ContrainteUnicite> contraintes;
+
+    public ApiExceptionHandler(ObjectProvider<ContrainteUnicite> contraintes) {
+        // Deux déclarations pour la même contrainte : erreur au démarrage plutôt qu'un code au hasard.
+        this.contraintes = contraintes.orderedStream()
+                .collect(Collectors.toUnmodifiableMap(ContrainteUnicite::contrainte, c -> c));
+    }
 
     private static Mono<ResponseEntity<ErreurApi>> reponse(ServerWebExchange exchange, HttpStatusCode statut,
             String code, String message, Map<String, String> details) {
@@ -71,6 +92,46 @@ public class ApiExceptionHandler {
     public Mono<ResponseEntity<ErreurApi>> statut(ResponseStatusException erreur, ServerWebExchange exchange) {
         String message = erreur.getReason() == null ? "La requête n'a pas pu aboutir." : erreur.getReason();
         return reponse(exchange, erreur.getStatusCode(), "ERREUR_HTTP", message, null);
+    }
+
+    /**
+     * Violation d'une contrainte d'unicité (doublon inséré par deux requêtes simultanées, ou
+     * vérification oubliée) : 409 avec le code déclaré pour la contrainte, sinon DEJA_EXISTANT.
+     */
+    @ExceptionHandler(DuplicateKeyException.class)
+    public Mono<ResponseEntity<ErreurApi>> doublon(DuplicateKeyException erreur, ServerWebExchange exchange) {
+        return conflitUnicite(erreur, exchange);
+    }
+
+    /**
+     * Même cas quand l'exception du pilote n'a pas été traduite par Spring (requête passée hors de
+     * {@code DatabaseClient}). Les autres violations d'intégrité restent des erreurs inattendues.
+     */
+    @ExceptionHandler(R2dbcDataIntegrityViolationException.class)
+    public Mono<ResponseEntity<ErreurApi>> integrite(R2dbcDataIntegrityViolationException erreur,
+            ServerWebExchange exchange) {
+        return VIOLATION_UNICITE.equals(erreur.getSqlState())
+                ? conflitUnicite(erreur, exchange)
+                : inattendue(erreur, exchange);
+    }
+
+    private Mono<ResponseEntity<ErreurApi>> conflitUnicite(Throwable erreur, ServerWebExchange exchange) {
+        Optional<String> nom = contrainteViolee(erreur);
+        ContrainteUnicite traduction = nom.map(contraintes::get).orElse(PAR_DEFAUT);
+        if (traduction == PAR_DEFAUT) {
+            LOGGER.info("Violation d'unicité sans code déclaré (contrainte {})", nom.orElse("inconnue"));
+        }
+        return reponse(exchange, HttpStatus.CONFLICT, traduction.code(), traduction.message(), null);
+    }
+
+    /** Nom de la contrainte violée, lu dans le détail de l'erreur PostgreSQL. */
+    static Optional<String> contrainteViolee(Throwable erreur) {
+        for (Throwable t = erreur; t != null; t = t.getCause() == t ? null : t.getCause()) {
+            if (t instanceof PostgresqlException pg) {
+                return pg.getErrorDetails().getConstraintName();
+            }
+        }
+        return Optional.empty();
     }
 
     /**

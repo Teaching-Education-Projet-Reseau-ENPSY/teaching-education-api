@@ -1,0 +1,41 @@
+name: PR automatique
+
+# Ouvre une pull request vers main dès qu'un membre pousse sur sa branche (m1/…, m2/…, m10/…).
+# - push sur une branche de membre : cette branche ;
+# - push sur main, toutes les heures ou à la main : toutes les branches de membre. Cela couvre les
+#   branches créées avant ce fichier, car GitHub lit le workflow dans la branche poussée.
+# Réglage nécessaire : « Allow GitHub Actions to create and approve pull requests ».
+on:
+  push:
+    branches: [main, "m[0-9]*/**"]
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+  actions: write # lancer ci.yml sur la PR créée
+
+concurrency:
+  group: pr-automatique-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ouvrir:
+    # Le dépôt est recopié dans un miroir : seul le dépôt de l'équipe ouvre des PR.
+    if: ${{ github.repository_owner == 'Teaching-Education-Projet-Reseau-ENPSY' && !github.event.deleted }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Ouvrir les pull requests manquantes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCHE: ${{ github.ref_name }}
+        run: |
+          if [ "$BRANCHE" = "main" ]; then
+            .github/scripts/ouvrir-pr.sh
+          else
+            .github/scripts/ouvrir-pr.sh "$BRANCHE"
+          fi

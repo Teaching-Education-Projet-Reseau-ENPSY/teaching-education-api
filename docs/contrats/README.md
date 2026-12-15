@@ -26,11 +26,11 @@ partagée entre le backend et le frontend.
 |---|---|---|---|
 | socle (`/api/moi`) | `socle.yaml` | M1 | implémenté |
 | exemple | `exemple.yaml` | M1 | implémenté (modèle) |
-| comptes | `comptes.yaml` | M2 | à rédiger |
+| comptes | `comptes.yaml` | M2 | validé (contrat), à implémenter |
 | institutions | `institutions.yaml` | M3 | implémenté (inscription, vérification, états) |
 | campus | `campus.yaml` | M4 | à rédiger |
 | evaluation | `evaluation.yaml` | M5 | à rédiger |
 | catalogue | `catalogue.yaml` | M6 | à rédiger |
-| vente | `vente.yaml` | M7 | à rédiger |
-| acces | `acces.yaml` | M8 | à rédiger |
-| plateforme | `plateforme.yaml` | M9 | à rédiger |
+| vente | `vente.yaml` | M7 | rédigé et implémenté, à valider (M1, M2) |
+| acces | `acces.yaml` | M8 | rédigé (à valider avec le frontend) | main
+| plateforme | `plateforme.yaml` | M9 | rédigé (façades + admin) |
