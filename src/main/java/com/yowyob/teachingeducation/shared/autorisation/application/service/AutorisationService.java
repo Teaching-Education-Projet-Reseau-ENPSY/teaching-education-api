@@ -74,7 +74,7 @@ public class AutorisationService implements GererAutorisationsUseCase {
                                     "L'institution doit garder au moins un administrateur."))
                             : Mono.<Void>empty())
                     : Mono.empty();
-            return verification.then(repository.supprimer(institutionId, utilisateurId, role));
+            return verification.then(Mono.defer(() -> repository.supprimer(institutionId, utilisateurId, role)));
         });
     }
 
@@ -93,6 +93,11 @@ public class AutorisationService implements GererAutorisationsUseCase {
             return Mono.just(Set.of());
         }
         return repository.rolesPlateforme(utilisateurId).collect(Collectors.toUnmodifiableSet());
+    }
+
+    @Override
+    public Flux<String> utilisateursPlateforme(RolePlateforme role) {
+        return role == null ? Flux.empty() : repository.utilisateursPlateforme(role);
     }
 
     @Override

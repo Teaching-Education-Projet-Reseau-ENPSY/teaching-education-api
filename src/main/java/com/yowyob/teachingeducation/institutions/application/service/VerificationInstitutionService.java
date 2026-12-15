@@ -1,19 +1,23 @@
 package com.yowyob.teachingeducation.institutions.application.service;
 
 import com.yowyob.teachingeducation.institutions.application.port.in.GererVerificationInstitutionUseCase;
+import com.yowyob.teachingeducation.institutions.application.port.out.EvenementInstitutionCharge;
 import com.yowyob.teachingeducation.institutions.application.port.out.InstitutionRepositoryPort;
-import com.yowyob.teachingeducation.institutions.application.port.out.OrganisationKernelPort;
 import com.yowyob.teachingeducation.institutions.domain.DecisionVerification;
 import com.yowyob.teachingeducation.institutions.domain.EtatInstitution;
 import com.yowyob.teachingeducation.institutions.domain.Institution;
 import com.yowyob.teachingeducation.institutions.domain.RegleInstitutionException;
 import com.yowyob.teachingeducation.institutions.domain.TransitionInstitution;
 import com.yowyob.teachingeducation.shared.autorisation.application.port.in.GererAutorisationsUseCase;
+import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RolePlateforme;
+import com.yowyob.teachingeducation.shared.evenement.EvenementAPublier;
+import com.yowyob.teachingeducation.shared.evenement.PublicationEvenements;
 import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
 import com.yowyob.teachingeducation.shared.web.Erreurs;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import com.yowyob.teachingeducation.shared.web.PageReponse;
+import java.time.Instant;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,17 +34,17 @@ public class VerificationInstitutionService implements GererVerificationInstitut
     private final ContexteRequete contexte;
     private final InstitutionRepositoryPort depot;
     private final GererAutorisationsUseCase autorisations;
-    private final OrganisationKernelPort organisationsKernel;
+    private final PublicationEvenements evenements;
 
     public VerificationInstitutionService(
             ContexteRequete contexte,
             InstitutionRepositoryPort depot,
             GererAutorisationsUseCase autorisations,
-            OrganisationKernelPort organisationsKernel) {
+            PublicationEvenements evenements) {
         this.contexte = contexte;
         this.depot = depot;
         this.autorisations = autorisations;
-        this.organisationsKernel = organisationsKernel;
+        this.evenements = evenements;
     }
 
     @Override
@@ -69,19 +73,21 @@ public class VerificationInstitutionService implements GererVerificationInstitut
                     String action = decision == DecisionVerification.ACCEPTER
                             ? "VERIFICATION_ACCEPTEE"
                             : "VERIFICATION_REFUSEE";
-                    Mono<Void> synchroKernel = decision == DecisionVerification.ACCEPTER
-                            ? organisationsKernel.approuver(suivante.organisationKernelId())
-                            : organisationsKernel.refuser(suivante.organisationKernelId(), suivante.motifDecision());
 
                     return depot.mettreAJour(suivante)
-                            .flatMap(sauvee -> depot.enregistrerTransition(TransitionInstitution.de(
-                                    sauvee.id(),
+                            .flatMap(sauvee -> enregistrerEtPublier(
+                                    sauvee,
                                     actuelle.etat(),
-                                    sauvee.etat(),
                                     action,
                                     sauvee.motifDecision(),
-                                    admin.id())).thenReturn(sauvee))
-                            .flatMap(sauvee -> synchroKernel.thenReturn(sauvee));
+                                    admin.id(),
+                                    decision == DecisionVerification.ACCEPTER
+                                            ? "institutions.institution.verifiee"
+                                            : "institutions.institution.refusee",
+                                    decision == DecisionVerification.ACCEPTER
+                                            ? "institution-verifiee:" + sauvee.id()
+                                            : "institution-refusee:" + sauvee.id() + ":" + sauvee.modifieeLe(),
+                                    sauvee.modifieeLe()));
                 }))
                 .onErrorMap(RegleInstitutionException.class, e -> new Erreurs.RegleMetier(e.code(), e.getMessage()));
     }
@@ -93,16 +99,11 @@ public class VerificationInstitutionService implements GererVerificationInstitut
                 .flatMap(admin -> trouverOu404(institutionId).flatMap(actuelle -> {
                     Institution suspendue = actuelle.suspendre(admin.id(), motif);
                     return depot.mettreAJour(suspendue)
-                            .flatMap(sauvee -> depot.enregistrerTransition(TransitionInstitution.de(
-                                    sauvee.id(),
-                                    actuelle.etat(),
-                                    sauvee.etat(),
-                                    "SUSPENSION",
-                                    sauvee.motifDecision(),
-                                    admin.id())).thenReturn(sauvee))
-                            .flatMap(sauvee -> organisationsKernel
-                                    .suspendre(sauvee.organisationKernelId(), sauvee.motifDecision())
-                                    .thenReturn(sauvee));
+                            .flatMap(sauvee -> enregistrerEtPublier(
+                                    sauvee, actuelle.etat(), "SUSPENSION", sauvee.motifDecision(), admin.id(),
+                                    "institutions.institution.suspendue",
+                                    "institution-suspendue:" + sauvee.id() + ":" + sauvee.modifieeLe(),
+                                    sauvee.modifieeLe()));
                 }))
                 .onErrorMap(RegleInstitutionException.class, e -> new Erreurs.RegleMetier(e.code(), e.getMessage()));
     }
@@ -114,16 +115,11 @@ public class VerificationInstitutionService implements GererVerificationInstitut
                 .flatMap(admin -> trouverOu404(institutionId).flatMap(actuelle -> {
                     Institution retablie = actuelle.retablir(admin.id());
                     return depot.mettreAJour(retablie)
-                            .flatMap(sauvee -> depot.enregistrerTransition(TransitionInstitution.de(
-                                    sauvee.id(),
-                                    actuelle.etat(),
-                                    sauvee.etat(),
-                                    "RETABLISSEMENT",
-                                    null,
-                                    admin.id())).thenReturn(sauvee))
-                            .flatMap(sauvee -> organisationsKernel
-                                    .retablir(sauvee.organisationKernelId())
-                                    .thenReturn(sauvee));
+                            .flatMap(sauvee -> enregistrerEtPublier(
+                                    sauvee, actuelle.etat(), "RETABLISSEMENT", null, admin.id(),
+                                    "institutions.institution.retablie",
+                                    "institution-retablie:" + sauvee.id() + ":" + sauvee.modifieeLe(),
+                                    sauvee.modifieeLe()));
                 }))
                 .onErrorMap(RegleInstitutionException.class, e -> new Erreurs.RegleMetier(e.code(), e.getMessage()));
     }
@@ -154,19 +150,21 @@ public class VerificationInstitutionService implements GererVerificationInstitut
                     Institution resultat = actuelle.confirmerRevocation(secondAdmin.id(), confirme);
                     String action = confirme ? "REVOCATION_CONFIRMEE" : "REVOCATION_REFUSEE_PAR_SECOND_ADMIN";
                     String motifJournal = confirme ? resultat.motifDecision() : actuelle.revocationMotif();
-                    Mono<Void> synchroKernel = confirme
-                            ? organisationsKernel.fermer(resultat.organisationKernelId(), resultat.motifDecision())
-                            : Mono.empty();
 
                     return depot.mettreAJour(resultat)
-                            .flatMap(sauvee -> depot.enregistrerTransition(TransitionInstitution.de(
-                                    sauvee.id(),
-                                    actuelle.etat(),
-                                    sauvee.etat(),
-                                    action,
-                                    motifJournal,
-                                    secondAdmin.id())).thenReturn(sauvee))
-                            .flatMap(sauvee -> synchroKernel.thenReturn(sauvee));
+                            .flatMap(sauvee -> {
+                                if (confirme) {
+                                    return enregistrerEtPublier(
+                                            sauvee, actuelle.etat(), action, motifJournal, secondAdmin.id(),
+                                            "institutions.institution.revoquee",
+                                            "institution-revoquee:" + sauvee.id(),
+                                            sauvee.modifieeLe());
+                                }
+                                return depot.enregistrerTransition(TransitionInstitution.de(
+                                                sauvee.id(), actuelle.etat(), sauvee.etat(), action, motifJournal,
+                                                secondAdmin.id()))
+                                        .thenReturn(sauvee);
+                            });
                 }))
                 .onErrorMap(RegleInstitutionException.class, e -> new Erreurs.RegleMetier(e.code(), e.getMessage()));
     }
@@ -179,7 +177,7 @@ public class VerificationInstitutionService implements GererVerificationInstitut
                         return Mono.empty();
                     }
                     return autorisations.rolesDans(moi.id(), institutionId)
-                            .flatMap(rolesCampus -> rolesCampus.isEmpty()
+                            .flatMap(rolesCampus -> !rolesCampus.contains(RoleCampus.ADMINISTRATEUR)
                                     ? Mono.error(new Erreurs.AccesRefuse())
                                     : Mono.empty());
                 })
@@ -190,5 +188,24 @@ public class VerificationInstitutionService implements GererVerificationInstitut
     private Mono<Institution> trouverOu404(UUID institutionId) {
         return depot.trouver(institutionId)
                 .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Institution introuvable.")));
+    }
+
+    private Mono<Institution> enregistrerEtPublier(
+            Institution institution,
+            EtatInstitution precedent,
+            String action,
+            String motif,
+            String auteurId,
+            String typeEvenement,
+            String cleIdempotence,
+            Instant depuis) {
+        return depot.enregistrerTransition(TransitionInstitution.de(
+                        institution.id(), precedent, institution.etat(), action, motif, auteurId))
+                .then(Mono.defer(() -> evenements.publier(EvenementAPublier.de(
+                        typeEvenement,
+                        cleIdempotence,
+                        institution.id(),
+                        new EvenementInstitutionCharge(institution.id(), motif, depuis)))))
+                .thenReturn(institution);
     }
 }

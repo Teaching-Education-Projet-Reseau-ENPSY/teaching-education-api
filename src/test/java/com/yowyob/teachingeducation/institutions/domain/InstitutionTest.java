@@ -75,7 +75,7 @@ class InstitutionTest {
     }
 
     @Test
-    void verificationRefuseeExigeUnMotifEtEstDefinitive() {
+    void verificationRefuseePeutEtreCorrigeeEtResoumise() {
         Institution enAttente = nouvelleSoumise();
 
         assertThatThrownBy(() -> enAttente.refuser("plat-admin-1", "   "))
@@ -90,9 +90,17 @@ class InstitutionTest {
         assertThatThrownBy(() -> refusee.accepter("plat-admin-1"))
                 .isInstanceOf(RegleInstitutionException.class)
                 .extracting("code").isEqualTo("TRANSITION_ETAT_INVALIDE");
-        assertThatThrownBy(() -> refusee.completerDossier("cni", List.of("a.pdf"), true))
+        assertThatThrownBy(() -> refusee.completerDossier("cni", List.of("a.pdf"), false))
                 .isInstanceOf(RegleInstitutionException.class)
-                .extracting("code").isEqualTo("TRANSITION_ETAT_INVALIDE");
+                .extracting("code").isEqualTo("RESOUMISSION_REQUISE");
+
+        Institution resoumise = refusee.completerDossier("cni-corrigee", List.of("a-corrige.pdf"), true);
+        assertThat(resoumise.etat()).isEqualTo(EtatInstitution.EN_ATTENTE);
+        assertThat(resoumise.dossierComplet()).isTrue();
+        assertThat(resoumise.motifDecision()).isNull();
+        assertThat(resoumise.decisionPar()).isNull();
+        assertThat(resoumise.pieceIdentiteRepresentantRef()).isEqualTo("cni-corrigee");
+        assertThat(resoumise.piecesReferences()).containsExactly("a-corrige.pdf");
     }
 
     @Test
@@ -156,6 +164,22 @@ class InstitutionTest {
         assertThatThrownBy(() -> revoquee.suspendre("plat-2", "test"))
                 .isInstanceOf(RegleInstitutionException.class)
                 .extracting("code").isEqualTo("TRANSITION_ETAT_INVALIDE");
+    }
+
+    @Test
+    void suspensionEtRetablissementPreserventUneDemandeDeRevocationEnAttente() {
+        Institution demande = nouvelleSoumise().accepter("plat-1")
+                .demanderRevocation("plat-1", "Dossier frauduleux");
+
+        Institution suspendue = demande.suspendre("plat-2", "Contrôle en cours");
+        assertThat(suspendue.revocationDemandeePar()).isEqualTo("plat-1");
+        assertThat(suspendue.revocationMotif()).isEqualTo("Dossier frauduleux");
+        assertThat(suspendue.revocationDemandeeLe()).isEqualTo(demande.revocationDemandeeLe());
+
+        Institution retablie = suspendue.retablir("plat-2");
+        assertThat(retablie.revocationDemandeePar()).isEqualTo("plat-1");
+        assertThat(retablie.revocationMotif()).isEqualTo("Dossier frauduleux");
+        assertThat(retablie.revocationDemandeeLe()).isEqualTo(demande.revocationDemandeeLe());
     }
 
     @Test

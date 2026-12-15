@@ -4,15 +4,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.yowyob.teachingeducation.institutions.application.port.in.InscrireInstitutionUseCase.CompleterDossierCommande;
 import com.yowyob.teachingeducation.institutions.application.port.in.InscrireInstitutionUseCase.InscrireInstitutionCommande;
+import com.yowyob.teachingeducation.institutions.application.port.in.ConsultationInstitution;
 import com.yowyob.teachingeducation.institutions.application.port.out.InstitutionRepositoryPort;
-import com.yowyob.teachingeducation.institutions.application.port.out.KycKernelPort;
-import com.yowyob.teachingeducation.institutions.application.port.out.OrganisationKernelPort;
+import com.yowyob.teachingeducation.institutions.application.port.out.PiecesInstitutionPort;
 import com.yowyob.teachingeducation.institutions.domain.DecisionVerification;
 import com.yowyob.teachingeducation.institutions.domain.EtatInstitution;
 import com.yowyob.teachingeducation.institutions.domain.Institution;
 import com.yowyob.teachingeducation.institutions.domain.TransitionInstitution;
 import com.yowyob.teachingeducation.institutions.domain.TypeInstitution;
-import com.yowyob.teachingeducation.kernel.KernelAppel;
+import com.yowyob.teachingeducation.shared.evenement.EvenementAPublier;
+import com.yowyob.teachingeducation.shared.evenement.PublicationEvenements;
 import com.yowyob.teachingeducation.shared.autorisation.application.port.out.AutorisationRepositoryPort;
 import com.yowyob.teachingeducation.shared.autorisation.application.service.AutorisationService;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
@@ -21,7 +22,6 @@ import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
 import com.yowyob.teachingeducation.shared.web.Erreurs;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -43,8 +43,8 @@ class InstitutionServiceTest {
     private FauxDepotInstitution depot;
     private FauxDepotAutorisation depotAutorisations;
     private AutorisationService autorisations;
-    private FauxOrganisationKernelPort kernelOrg;
-    private FauxKycKernelPort kernelKyc;
+    private FauxPiecesInstitutionPort pieces;
+    private FauxPublicationEvenements evenements;
     private InscriptionInstitutionService inscriptionService;
     private VerificationInstitutionService verificationService;
 
@@ -53,18 +53,18 @@ class InstitutionServiceTest {
         depot = new FauxDepotInstitution();
         depotAutorisations = new FauxDepotAutorisation();
         autorisations = new AutorisationService(depotAutorisations);
-        kernelOrg = new FauxOrganisationKernelPort();
-        kernelKyc = new FauxKycKernelPort();
+        pieces = new FauxPiecesInstitutionPort();
+        evenements = new FauxPublicationEvenements();
         ContexteRequete contexte = new ContexteRequete(autorisations);
-        inscriptionService = new InscriptionInstitutionService(contexte, depot, autorisations, kernelOrg, kernelKyc);
-        verificationService = new VerificationInstitutionService(contexte, depot, autorisations, kernelOrg);
+        inscriptionService = new InscriptionInstitutionService(contexte, depot, autorisations, pieces, evenements);
+        verificationService = new VerificationInstitutionService(contexte, depot, autorisations, evenements);
 
         autorisations.attribuerPlateforme("plat-1", RolePlateforme.ADMINISTRATEUR).block();
         autorisations.attribuerPlateforme("plat-2", RolePlateforme.ADMINISTRATEUR).block();
     }
 
     @Test
-    void inscriptionNominaleAttribueRoleAdminEtSynchroniseKernel() {
+    void inscriptionNominaleAttribueRoleAdminEtPublieLaSoumission() {
         InscrireInstitutionCommande cmd = new InscrireInstitutionCommande(
                 "Institut Supérieur du Littoral", "Cameroun", "isl-dla", TypeInstitution.ECOLE,
                 "Pr Aminatou", "contact@isl.cm", "cni-1", List.of("arrete.pdf"), true);
@@ -73,8 +73,8 @@ class InstitutionServiceTest {
                 .assertNext(inst -> {
                     assertThat(inst.etat()).isEqualTo(EtatInstitution.EN_ATTENTE);
                     assertThat(inst.dossierComplet()).isTrue();
-                    assertThat(inst.kycVerifie()).isTrue();
-                    assertThat(inst.organisationKernelId()).isEqualTo("org-kernel-1");
+                    assertThat(inst.kycVerifie()).isFalse();
+                    assertThat(inst.organisationKernelId()).isNull();
                 })
                 .verifyComplete();
 
@@ -82,6 +82,8 @@ class InstitutionServiceTest {
         assertThat(autorisations.rolesDans("admin-isl", id).block()).containsExactly(RoleCampus.ADMINISTRATEUR);
         assertThat(depot.transitions).hasSize(1);
         assertThat(depot.transitions.getFirst().action()).isEqualTo("INSCRIPTION_SOUMISE");
+        assertThat(evenements.evenements).extracting(EvenementAPublier::type)
+                .containsExactly("institutions.institution.soumise");
     }
 
     @Test
@@ -106,6 +108,7 @@ class InstitutionServiceTest {
                 .expectErrorSatisfies(e -> assertThat(((Erreurs.Conflit) e).code())
                         .isEqualTo("CODE_INSTITUTION_DEJA_UTILISE"))
                 .verify();
+        assertThat(depot.creerAppels).isEqualTo(1);
     }
 
     @Test
@@ -141,6 +144,33 @@ class InstitutionServiceTest {
     }
 
     @Test
+    void dossierRefusePeutEtreCorrigeEtResoumisDansLaMemeInstitution() {
+        Institution creee = avecUtilisateur("admin-isl", inscriptionService.inscrire(new InscrireInstitutionCommande(
+                "Institut Littoral", "Cameroun", "ISL-02", TypeInstitution.ECOLE,
+                "Pr A", "a@isl.cm", "cni-initiale", List.of("arrete-initial.pdf"), true))).block();
+
+        Institution refusee = avecUtilisateur("plat-1",
+                verificationService.verifier(creee.id(), DecisionVerification.REFUSER, "Pièce illisible")).block();
+        assertThat(refusee.etat()).isEqualTo(EtatInstitution.REFUSEE);
+
+        Institution resoumise = avecUtilisateur("admin-isl", inscriptionService.completerDossier(
+                new CompleterDossierCommande(
+                        creee.id(), "cni-corrigee", List.of("arrete-corrige.pdf"), true))).block();
+
+        assertThat(resoumise.id()).isEqualTo(creee.id());
+        assertThat(resoumise.etat()).isEqualTo(EtatInstitution.EN_ATTENTE);
+        assertThat(resoumise.motifDecision()).isNull();
+        assertThat(depot.transitions).extracting(TransitionInstitution::action).containsExactly(
+                "INSCRIPTION_SOUMISE", "VERIFICATION_REFUSEE", "DOSSIER_RESOUMIS");
+        assertThat(evenements.evenements).extracting(EvenementAPublier::type).containsExactly(
+                "institutions.institution.soumise",
+                "institutions.institution.refusee",
+                "institutions.institution.soumise");
+        assertThat(evenements.evenements.get(0).cleIdempotence())
+                .isNotEqualTo(evenements.evenements.get(2).cleIdempotence());
+    }
+
+    @Test
     void fileVerificationRefuseeAuxNonAdministrateursDePlateforme() {
         StepVerifier.create(avecUtilisateur("simple-user", verificationService.fileVerification(PageDemandee.de(0, 20))))
                 .expectError(Erreurs.AccesRefuse.class)
@@ -158,8 +188,6 @@ class InstitutionServiceTest {
         Institution verifiee = avecUtilisateur("plat-1",
                 verificationService.verifier(id, DecisionVerification.ACCEPTER, null)).block();
         assertThat(verifiee.etat()).isEqualTo(EtatInstitution.VERIFIEE);
-        assertThat(kernelOrg.actions).containsExactly("create:UT-01", "approve:org-kernel-1");
-
         // Suspendre (CU05)
         Institution suspendue = avecUtilisateur("plat-1",
                 verificationService.suspendre(id, "Maintenance sécurité")).block();
@@ -178,13 +206,18 @@ class InstitutionServiceTest {
 
         Institution revoquee = avecUtilisateur("plat-2", verificationService.confirmerRevocation(id, true)).block();
         assertThat(revoquee.etat()).isEqualTo(EtatInstitution.REVOQUEE);
-        assertThat(kernelOrg.actions).contains(
-                "suspend:org-kernel-1",
-                "reopen:org-kernel-1",
-                "close:org-kernel-1");
+        assertThat(evenements.evenements).extracting(EvenementAPublier::type).containsExactly(
+                "institutions.institution.soumise",
+                "institutions.institution.verifiee",
+                "institutions.institution.suspendue",
+                "institutions.institution.retablie",
+                "institutions.institution.revoquee");
 
         // Historique accessible à l'admin de l'institution, refusé à un tiers.
         StepVerifier.create(avecUtilisateur("intrus", verificationService.historique(id)))
+                .expectError(Erreurs.AccesRefuse.class)
+                .verify();
+        StepVerifier.create(avecUtilisateur("etudiant", verificationService.historique(id)))
                 .expectError(Erreurs.AccesRefuse.class)
                 .verify();
 
@@ -197,6 +230,24 @@ class InstitutionServiceTest {
                 "RETABLISSEMENT",
                 "DEMANDE_REVOCATION",
                 "REVOCATION_CONFIRMEE");
+    }
+
+    @Test
+    void etudiantObtientSeulementLeResumePublicDeLinstitution() {
+        Institution institution = avecUtilisateur("admin-ecole", inscriptionService.inscrire(new InscrireInstitutionCommande(
+                "Université Test", "Cameroun", "UT-02", TypeInstitution.UNIVERSITE,
+                "Recteur", "recteur@ut.cm", null, List.of(), false))).block();
+        autorisations.attribuer(institution.id(), "etudiant", RoleCampus.ETUDIANT).block();
+
+        StepVerifier.create(avecUtilisateur("etudiant", inscriptionService.consulter(institution.id())))
+                .assertNext(consultation -> {
+                    assertThat(consultation).isInstanceOf(ConsultationInstitution.Resume.class);
+                    ConsultationInstitution.Resume resume = (ConsultationInstitution.Resume) consultation;
+                    assertThat(resume.nom()).isEqualTo("Université Test");
+                    assertThat(resume.code()).isEqualTo("UT-02");
+                    assertThat(resume.badgeVerifie()).isFalse();
+                })
+                .verifyComplete();
     }
 
     @Test
@@ -232,9 +283,11 @@ class InstitutionServiceTest {
     static class FauxDepotInstitution implements InstitutionRepositoryPort {
         final Map<UUID, Institution> institutions = new ConcurrentHashMap<>();
         final List<TransitionInstitution> transitions = new CopyOnWriteArrayList<>();
+        int creerAppels;
 
         @Override
         public Mono<Institution> creer(Institution institution) {
+            creerAppels++;
             institutions.put(institution.id(), institution);
             return Mono.just(institution);
         }
@@ -312,54 +365,6 @@ class InstitutionServiceTest {
         }
     }
 
-    static class FauxOrganisationKernelPort implements OrganisationKernelPort {
-        final List<String> actions = new ArrayList<>();
-        private int compteur = 0;
-
-        @Override
-        public Mono<String> creerOrganisation(Institution institution, KernelAppel appel) {
-            actions.add("create:" + institution.code());
-            return Mono.just("org-kernel-" + (++compteur));
-        }
-
-        @Override
-        public Mono<Void> approuver(String organisationKernelId) {
-            actions.add("approve:" + organisationKernelId);
-            return Mono.empty();
-        }
-
-        @Override
-        public Mono<Void> refuser(String organisationKernelId, String motif) {
-            actions.add("reject:" + organisationKernelId);
-            return Mono.empty();
-        }
-
-        @Override
-        public Mono<Void> suspendre(String organisationKernelId, String motif) {
-            actions.add("suspend:" + organisationKernelId);
-            return Mono.empty();
-        }
-
-        @Override
-        public Mono<Void> retablir(String organisationKernelId) {
-            actions.add("reopen:" + organisationKernelId);
-            return Mono.empty();
-        }
-
-        @Override
-        public Mono<Void> fermer(String organisationKernelId, String motif) {
-            actions.add("close:" + organisationKernelId);
-            return Mono.empty();
-        }
-    }
-
-    static class FauxKycKernelPort implements KycKernelPort {
-        @Override
-        public Mono<Boolean> verifierIdentite(String representantLegal, String pieceIdentiteRef, KernelAppel appel) {
-            return Mono.just(pieceIdentiteRef != null && !pieceIdentiteRef.isBlank());
-        }
-    }
-
     static class FauxDepotAutorisation implements AutorisationRepositoryPort {
         record Ligne(UUID institutionId, String utilisateurId, RoleCampus role) {
         }
@@ -402,8 +407,22 @@ class InstitutionServiceTest {
         }
 
         @Override
+        public Flux<String> utilisateursAyant(UUID i, RoleCampus r) {
+            return Flux.fromIterable(campus)
+                    .filter(l -> l.institutionId().equals(i) && l.role() == r)
+                    .map(Ligne::utilisateurId);
+        }
+
+        @Override
         public Flux<RolePlateforme> rolesPlateforme(String u) {
             return Flux.fromIterable(plateforme).filter(l -> l.utilisateurId().equals(u)).map(LignePlateforme::role);
+        }
+
+        @Override
+        public Flux<String> utilisateursPlateforme(RolePlateforme role) {
+            return Flux.fromIterable(plateforme)
+                    .filter(l -> l.role() == role)
+                    .map(LignePlateforme::utilisateurId);
         }
 
         @Override
@@ -419,6 +438,25 @@ class InstitutionServiceTest {
         @Override
         public Mono<Void> supprimerPlateforme(String u, RolePlateforme r) {
             return Mono.fromRunnable(() -> plateforme.remove(new LignePlateforme(u, r)));
+        }
+    }
+
+    static class FauxPiecesInstitutionPort implements PiecesInstitutionPort {
+        @Override
+        public Mono<String> verifierEtRattacher(String reference, UUID institutionId) {
+            return Mono.just(reference);
+        }
+    }
+
+    static class FauxPublicationEvenements implements PublicationEvenements {
+        final List<EvenementAPublier> evenements = new CopyOnWriteArrayList<>();
+
+        @Override
+        public Mono<Boolean> publier(EvenementAPublier evenement) {
+            return Mono.fromSupplier(() -> {
+                evenements.add(evenement);
+                return true;
+            });
         }
     }
 }

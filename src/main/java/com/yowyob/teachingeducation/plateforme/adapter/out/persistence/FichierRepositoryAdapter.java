@@ -30,6 +30,11 @@ class FichierRepositoryAdapter implements FichierRepositoryPort {
     }
 
     @Override
+    public Mono<Fichier> rattacherInstitution(Fichier fichier) {
+        return template.update(versEntite(fichier)).map(FichierRepositoryAdapter::versDomaine);
+    }
+
+    @Override
     public Mono<Fichier> trouver(UUID fichierId, UUID institutionId) {
         return template.selectOne(query(where("institution_id").is(institutionId).and("id").is(fichierId)),
                 FichierEntity.class).map(FichierRepositoryAdapter::versDomaine);

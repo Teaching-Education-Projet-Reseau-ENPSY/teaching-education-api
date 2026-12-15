@@ -36,10 +36,9 @@ class KycKernelAdapter implements KycKernelPort {
                 "documentReference", pieceIdentiteRef);
         return kyc.post("/verify", corps, Map.class, appel)
                 .map(KycKernelAdapter::estVerifie)
-                .onErrorResume(erreur -> {
-                    LOGGER.warn("Vérification KYC Kernel indisponible pour {} : {}", representantLegal, erreur.getMessage());
-                    return Mono.just(false);
-                });
+                .doOnError(erreur -> LOGGER.warn(
+                        "Vérification KYC Kernel indisponible ({}).",
+                        erreur.getClass().getSimpleName()));
     }
 
     private static boolean estVerifie(Map<?, ?> reponse) {

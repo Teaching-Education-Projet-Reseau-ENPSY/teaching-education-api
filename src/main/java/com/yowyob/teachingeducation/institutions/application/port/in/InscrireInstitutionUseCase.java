@@ -15,7 +15,7 @@ public interface InscrireInstitutionUseCase {
 
     Mono<Institution> completerDossier(CompleterDossierCommande commande);
 
-    Mono<Institution> consulter(UUID institutionId);
+    Mono<ConsultationInstitution> consulter(UUID institutionId);
 
     record InscrireInstitutionCommande(
             String nom,

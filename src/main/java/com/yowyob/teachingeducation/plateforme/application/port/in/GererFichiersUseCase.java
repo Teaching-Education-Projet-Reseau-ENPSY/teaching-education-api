@@ -22,6 +22,9 @@ public interface GererFichiersUseCase {
     /** Fichier catalogue / public, sans institution. */
     Mono<Fichier> rattacherPublic(RattacherFichierCommande commande);
 
+    /** Vérifie le propriétaire et l'usage justificatif avant le rattachement au dossier M3. */
+    Mono<Fichier> verifierEtRattacherPieceInstitution(String kernelFileId, UUID institutionId);
+
     Mono<PageReponse<Fichier>> lister(PageDemandee page);
 
     Mono<PageReponse<Fichier>> listerPublics(PageDemandee page);

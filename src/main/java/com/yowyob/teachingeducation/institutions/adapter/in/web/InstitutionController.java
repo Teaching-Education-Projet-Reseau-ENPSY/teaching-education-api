@@ -1,6 +1,7 @@
 package com.yowyob.teachingeducation.institutions.adapter.in.web;
 
 import com.yowyob.teachingeducation.institutions.application.port.in.GererVerificationInstitutionUseCase;
+import com.yowyob.teachingeducation.institutions.application.port.in.ConsultationInstitution;
 import com.yowyob.teachingeducation.institutions.application.port.in.InscrireInstitutionUseCase;
 import com.yowyob.teachingeducation.institutions.domain.DecisionVerification;
 import com.yowyob.teachingeducation.institutions.domain.EtatInstitution;
@@ -10,6 +11,7 @@ import com.yowyob.teachingeducation.institutions.domain.TypeInstitution;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import com.yowyob.teachingeducation.shared.web.PageReponse;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
@@ -87,8 +89,14 @@ public class InstitutionController {
 
     @GetMapping("/{institutionId}")
     @Operation(summary = "Consulter le dossier et l'état d'une institution")
-    public Mono<InstitutionReponse> consulter(@PathVariable UUID institutionId) {
-        return inscription.consulter(institutionId).map(InstitutionReponse::de);
+    public Mono<InstitutionConsultationReponse> consulter(@PathVariable UUID institutionId) {
+        return inscription.consulter(institutionId).map(consultation -> {
+            if (consultation instanceof ConsultationInstitution.Dossier dossier) {
+                return (InstitutionConsultationReponse) InstitutionReponse.de(dossier.institution());
+            }
+            ConsultationInstitution.Resume resume = (ConsultationInstitution.Resume) consultation;
+            return new InstitutionResumeReponse(resume.nom(), resume.code(), resume.badgeVerifie());
+        });
     }
 
     @PutMapping("/{institutionId}/dossier")
@@ -157,14 +165,14 @@ public class InstitutionController {
             @NotNull(message = "Le type d'institution est obligatoire.") TypeInstitution type,
             @NotBlank(message = "Le représentant légal est obligatoire.") @Size(max = Institution.REPRESENTANT_MAX) String representantLegal,
             @NotBlank(message = "L'e-mail institutionnel est obligatoire.") @Email(message = "L'e-mail institutionnel est invalide.") @Size(max = Institution.EMAIL_MAX) String emailInstitutionnel,
-            @Size(max = 255) String pieceIdentiteRepresentantRef,
-            List<@Size(max = 255) String> piecesReferences,
+            @Size(max = 128) String pieceIdentiteRepresentantRef,
+            List<@Size(max = 128) String> piecesReferences,
             Boolean soumettre) {
     }
 
     public record CompleterDossierRequete(
-            @Size(max = 255) String pieceIdentiteRepresentantRef,
-            List<@Size(max = 255) String> piecesReferences,
+            @Size(max = 128) String pieceIdentiteRepresentantRef,
+            List<@Size(max = 128) String> piecesReferences,
             Boolean soumettre) {
     }
 
@@ -202,7 +210,7 @@ public class InstitutionController {
             Instant creeLe,
             Instant soumisLe,
             Instant verifieeLe,
-            Instant modifieeLe) {
+            Instant modifieeLe) implements InstitutionConsultationReponse {
 
         static InstitutionReponse de(Institution i) {
             return new InstitutionReponse(
@@ -228,6 +236,15 @@ public class InstitutionController {
                     i.verifieeLe(),
                     i.modifieeLe());
         }
+    }
+
+    @Schema(oneOf = {InstitutionReponse.class, InstitutionResumeReponse.class})
+    public sealed interface InstitutionConsultationReponse
+            permits InstitutionReponse, InstitutionResumeReponse {
+    }
+
+    public record InstitutionResumeReponse(String nom, String code, boolean badgeVerifie)
+            implements InstitutionConsultationReponse {
     }
 
     public record TransitionInstitutionReponse(

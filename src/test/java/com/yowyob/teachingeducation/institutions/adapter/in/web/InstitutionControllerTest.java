@@ -1,6 +1,7 @@
 package com.yowyob.teachingeducation.institutions.adapter.in.web;
 
 import com.yowyob.teachingeducation.institutions.application.port.in.GererVerificationInstitutionUseCase;
+import com.yowyob.teachingeducation.institutions.application.port.in.ConsultationInstitution;
 import com.yowyob.teachingeducation.institutions.application.port.in.InscrireInstitutionUseCase;
 import com.yowyob.teachingeducation.institutions.domain.DecisionVerification;
 import com.yowyob.teachingeducation.institutions.domain.EtatInstitution;
@@ -8,14 +9,17 @@ import com.yowyob.teachingeducation.institutions.domain.Institution;
 import com.yowyob.teachingeducation.institutions.domain.TransitionInstitution;
 import com.yowyob.teachingeducation.institutions.domain.TypeInstitution;
 import com.yowyob.teachingeducation.shared.web.ApiExceptionHandler;
+import com.yowyob.teachingeducation.shared.web.ContrainteUnicite;
 import com.yowyob.teachingeducation.shared.web.Erreurs;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import com.yowyob.teachingeducation.shared.web.PageReponse;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Flux;
@@ -28,12 +32,14 @@ class InstitutionControllerTest {
 
     private WebTestClient client;
     private Institution modele;
+    private AtomicReference<ConsultationInstitution> consultation;
 
     @BeforeEach
     void preparer() {
         modele = Institution.inscrire(
                 "ISL", "Cameroun", "ISL-DLA", TypeInstitution.ECOLE,
                 "Pr Aminatou", "contact@isl.cm", "cni-1", List.of("arrete.pdf"), true, "u1");
+        consultation = new AtomicReference<>(new ConsultationInstitution.Dossier(modele));
 
         InscrireInstitutionUseCase inscription = new InscrireInstitutionUseCase() {
             @Override
@@ -48,8 +54,8 @@ class InstitutionControllerTest {
             }
 
             @Override
-            public Mono<Institution> consulter(UUID institutionId) {
-                return Mono.just(modele);
+            public Mono<ConsultationInstitution> consulter(UUID institutionId) {
+                return Mono.just(consultation.get());
             }
         };
 
@@ -102,8 +108,9 @@ class InstitutionControllerTest {
             }
         };
 
+        DefaultListableBeanFactory beanFactory = new DefaultListableBeanFactory();
         client = WebTestClient.bindToController(new InstitutionController(inscription, verification))
-                .controllerAdvice(new ApiExceptionHandler())
+                .controllerAdvice(new ApiExceptionHandler(beanFactory.getBeanProvider(ContrainteUnicite.class)))
                 .build();
     }
 
@@ -126,6 +133,33 @@ class InstitutionControllerTest {
                 .jsonPath("$.etat").isEqualTo("EN_ATTENTE")
                 .jsonPath("$.dossierComplet").isEqualTo(true)
                 .jsonPath("$.badgeVerifie").isEqualTo(false);
+    }
+
+    @Test
+    void consultationPubliqueNeRetourneQueLeResume() {
+        consultation.set(new ConsultationInstitution.Resume("ISL", "ISL-DLA", false));
+
+        client.get().uri("/api/institutions/{id}", modele.id())
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.nom").isEqualTo("ISL")
+                .jsonPath("$.code").isEqualTo("ISL-DLA")
+                .jsonPath("$.badgeVerifie").isEqualTo(false)
+                .jsonPath("$.emailInstitutionnel").doesNotExist()
+                .jsonPath("$.representantLegal").doesNotExist()
+                .jsonPath("$.piecesReferences").doesNotExist();
+    }
+
+    @Test
+    void consultationAdminRetourneLeDossierComplet() {
+        client.get().uri("/api/institutions/{id}", modele.id())
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.emailInstitutionnel").isEqualTo("contact@isl.cm")
+                .jsonPath("$.pieceIdentiteRepresentantRef").isEqualTo("cni-1")
+                .jsonPath("$.piecesReferences[0]").isEqualTo("arrete.pdf");
     }
 
     @Test

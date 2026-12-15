@@ -113,6 +113,11 @@ class AutorisationServiceTest {
             return Flux.fromIterable(plateforme).filter(l -> l.utilisateurId().equals(u)).map(LignePlateforme::role);
         }
 
+        @Override
+        public Flux<String> utilisateursPlateforme(RolePlateforme role) {
+            return Flux.fromIterable(plateforme).filter(l -> l.role() == role).map(LignePlateforme::utilisateurId);
+        }
+
         public Mono<Boolean> existePlateforme(String u, RolePlateforme r) {
             return Mono.just(plateforme.contains(new LignePlateforme(u, r)));
         }

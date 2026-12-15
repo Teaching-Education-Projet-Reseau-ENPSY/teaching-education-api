@@ -14,8 +14,9 @@ paths:
       summary: Inscrire une institution (CU03)
       description: >
         Crée l'institution à l'état EN_ATTENTE (dossier complet soumis, ou incomplet enregistré
-        sans soumission), attribue le rôle ADMINISTRATEUR au demandeur et crée l'organisation
-        côté Kernel si le dossier est complet.
+        sans soumission), attribue le rôle ADMINISTRATEUR au demandeur et publie la soumission.
+        Chaque référence de pièce est un kernelFileId déjà rattaché dans M9 avec l'usage
+        JUSTIFICATIF et appartenant au demandeur.
       requestBody:
         required: true
         content:
@@ -29,6 +30,8 @@ paths:
               schema: { $ref: '#/components/schemas/InstitutionReponse' }
         '400': { $ref: 'exemple.yaml#/components/responses/RequeteInvalide' }
         '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
         '409':
           description: E-mail institutionnel ou code déjà rattaché à une institution
           content:
@@ -75,13 +78,18 @@ paths:
       - $ref: '#/components/parameters/InstitutionId'
     get:
       summary: Consulter le dossier et l'état d'une institution
-      description: Accessible à un membre de l'institution ou à l'administrateur de la plateforme.
+      description: >
+        Le dossier complet est réservé à un administrateur de l'institution ou de la plateforme.
+        Les autres membres de l'institution reçoivent uniquement le nom, le code et le badge vérifié.
       responses:
         '200':
-          description: Détails de l'institution
+          description: Dossier complet ou résumé selon le rôle du demandeur
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/InstitutionReponse' }
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/InstitutionReponse' }
+                  - { $ref: '#/components/schemas/InstitutionResumeReponse' }
         '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
         '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
         '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
@@ -90,7 +98,10 @@ paths:
     parameters:
       - $ref: '#/components/parameters/InstitutionId'
     put:
-      summary: Compléter ou soumettre le dossier de vérification d'une institution (CU03)
+      summary: Compléter ou soumettre à nouveau un dossier d'institution (CU03)
+      description: >
+        Un administrateur de l'institution peut corriger un dossier refusé et le soumettre de nouveau.
+        La resoumission replace l'institution en EN_ATTENTE et ajoute une entrée à l'historique.
       requestBody:
         required: true
         content:
@@ -220,6 +231,7 @@ paths:
       - $ref: '#/components/parameters/InstitutionId'
     get:
       summary: Consulter le journal des décisions et transitions d'état d'une institution
+      description: Réservé à un administrateur de l'institution ou de la plateforme.
       responses:
         '200':
           description: Liste chronologique des transitions
@@ -264,18 +276,28 @@ components:
         type: { $ref: '#/components/schemas/TypeInstitution' }
         representantLegal: { type: string, maxLength: 150 }
         emailInstitutionnel: { type: string, format: email, maxLength: 180 }
-        pieceIdentiteRepresentantRef: { type: string, nullable: true, maxLength: 255 }
+        pieceIdentiteRepresentantRef:
+          type: string
+          nullable: true
+          maxLength: 128
+          description: kernelFileId M9 appartenant au demandeur, usage JUSTIFICATIF
         piecesReferences:
           type: array
-          items: { type: string, maxLength: 255 }
+          description: kernelFileIds M9 appartenant au demandeur, usage JUSTIFICATIF
+          items: { type: string, maxLength: 128 }
         soumettre: { type: boolean, default: true }
     CompleterDossierRequete:
       type: object
       properties:
-        pieceIdentiteRepresentantRef: { type: string, nullable: true, maxLength: 255 }
+        pieceIdentiteRepresentantRef:
+          type: string
+          nullable: true
+          maxLength: 128
+          description: kernelFileId M9 appartenant au demandeur, usage JUSTIFICATIF
         piecesReferences:
           type: array
-          items: { type: string, maxLength: 255 }
+          description: kernelFileIds M9 appartenant au demandeur, usage JUSTIFICATIF
+          items: { type: string, maxLength: 128 }
         soumettre: { type: boolean, default: true }
     VerifierInstitutionRequete:
       type: object
@@ -319,6 +341,13 @@ components:
         soumisLe: { type: string, format: date-time, nullable: true }
         verifieeLe: { type: string, format: date-time, nullable: true }
         modifieeLe: { type: string, format: date-time }
+    InstitutionResumeReponse:
+      type: object
+      required: [nom, code, badgeVerifie]
+      properties:
+        nom: { type: string }
+        code: { type: string }
+        badgeVerifie: { type: boolean }
     TransitionInstitutionReponse:
       type: object
       properties:
@@ -342,7 +371,7 @@ components:
         pages: { type: integer }
   responses:
     RegleMetier:
-      description: Règle métier violée (TRANSITION_ETAT_INVALIDE, MOTIF_OBLIGATOIRE, SECOND_ADMINISTRATEUR_REQUIS…)
+      description: Règle métier violée (TRANSITION_ETAT_INVALIDE, MOTIF_OBLIGATOIRE, SECOND_ADMINISTRATEUR_REQUIS, RESOUMISSION_REQUISE…)
       content:
         application/json:
           schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }

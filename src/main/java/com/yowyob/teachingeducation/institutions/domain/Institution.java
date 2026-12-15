@@ -125,10 +125,16 @@ public record Institution(
             String nouvellePieceIdentiteRef,
             List<String> nouvellesPieces,
             boolean soumettre) {
-        if (etat != EtatInstitution.EN_ATTENTE) {
+        boolean resoumission = etat == EtatInstitution.REFUSEE;
+        if (etat != EtatInstitution.EN_ATTENTE && !resoumission) {
             throw new RegleInstitutionException(
                     "TRANSITION_ETAT_INVALIDE",
-                    "Seul un dossier en attente peut être complété.");
+                    "Seul un dossier en attente ou refusé peut être complété.");
+        }
+        if (resoumission && !soumettre) {
+            throw new RegleInstitutionException(
+                    "RESOUMISSION_REQUISE",
+                    "Après correction, le dossier refusé doit être soumis de nouveau.");
         }
         String refKyc = nouvellePieceIdentiteRef != null
                 ? nettoyerOptionnel(nouvellePieceIdentiteRef)
@@ -142,12 +148,15 @@ public record Institution(
         }
         Instant maintenant = Instant.now();
         boolean complet = soumettre && aDesPieces;
-        Instant dateSoumission = complet ? (soumisLe != null ? soumisLe : maintenant) : soumisLe;
+        Instant dateSoumission = complet ? (resoumission || soumisLe == null ? maintenant : soumisLe) : soumisLe;
+        EtatInstitution nouvelEtat = resoumission && complet ? EtatInstitution.EN_ATTENTE : etat;
 
         return new Institution(
                 id, nom, pays, code, type, representantLegal, emailInstitutionnel,
-                etat, complet, refKyc, pieces, kycVerifie, organisationKernelId,
-                motifDecision, decisionPar, revocationDemandeePar, revocationMotif, revocationDemandeeLe,
+                nouvelEtat, complet, refKyc, pieces, kycVerifie, organisationKernelId,
+                resoumission && complet ? null : motifDecision,
+                resoumission && complet ? null : decisionPar,
+                revocationDemandeePar, revocationMotif, revocationDemandeeLe,
                 creePar, creeLe, dateSoumission, verifieeLe, maintenant);
     }
 
@@ -161,6 +170,14 @@ public record Institution(
                 kycVerifie, kernelId.trim(), motifDecision, decisionPar,
                 revocationDemandeePar, revocationMotif, revocationDemandeeLe,
                 creePar, creeLe, soumisLe, verifieeLe, Instant.now());
+    }
+
+    public Institution avecPiecesValidees(String pieceIdentiteRef, List<String> pieces) {
+        return new Institution(
+                id, nom, pays, code, type, representantLegal, emailInstitutionnel,
+                etat, dossierComplet, pieceIdentiteRef, pieces, kycVerifie, organisationKernelId,
+                motifDecision, decisionPar, revocationDemandeePar, revocationMotif, revocationDemandeeLe,
+                creePar, creeLe, soumisLe, verifieeLe, modifieeLe);
     }
 
     public Institution marquerKycVerifie() {
@@ -216,7 +233,7 @@ public record Institution(
                 id, nom, pays, code, type, representantLegal, emailInstitutionnel,
                 EtatInstitution.SUSPENDUE, dossierComplet, pieceIdentiteRepresentantRef, piecesReferences,
                 kycVerifie, organisationKernelId, motifValide, exigerAuteur(administrateurId),
-                null, null, null,
+                revocationDemandeePar, revocationMotif, revocationDemandeeLe,
                 creePar, creeLe, soumisLe, verifieeLe, maintenant);
     }
 
@@ -234,7 +251,7 @@ public record Institution(
                 id, nom, pays, code, type, representantLegal, emailInstitutionnel,
                 EtatInstitution.VERIFIEE, dossierComplet, pieceIdentiteRepresentantRef, piecesReferences,
                 kycVerifie, organisationKernelId, null, exigerAuteur(administrateurId),
-                null, null, null,
+                revocationDemandeePar, revocationMotif, revocationDemandeeLe,
                 creePar, creeLe, soumisLe, verifieeLe, maintenant);
     }
 

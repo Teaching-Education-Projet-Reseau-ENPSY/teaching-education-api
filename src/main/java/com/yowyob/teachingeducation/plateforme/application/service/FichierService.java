@@ -46,12 +46,39 @@ public class FichierService implements GererFichiersUseCase {
 
     @Override
     public Mono<Fichier> rattacherPublic(RattacherFichierCommande commande) {
-        if (commande.usage() != UsageFichier.CONTENU && commande.usage() != UsageFichier.AVATAR) {
+        if (commande.usage() != UsageFichier.CONTENU && commande.usage() != UsageFichier.AVATAR
+                && commande.usage() != UsageFichier.JUSTIFICATIF) {
             return Mono.error(new Erreurs.RequeteInvalide("USAGE_PUBLIC_INTERDIT",
-                    "Un fichier public n'accepte que les usages CONTENU et AVATAR."));
+                    "Un fichier sans institution n'accepte que les usages CONTENU, AVATAR et JUSTIFICATIF."));
         }
         return contexte.utilisateur().flatMap(moi -> contexte.appelKernel()
                 .flatMap(appel -> rattacherApresKernel(commande, null, moi.id(), appel)));
+    }
+
+    @Override
+    public Mono<Fichier> verifierEtRattacherPieceInstitution(String kernelFileId, UUID institutionId) {
+        if (kernelFileId == null || kernelFileId.isBlank() || institutionId == null) {
+            return Mono.error(new Erreurs.RequeteInvalide("PIECE_INSTITUTION_INVALIDE",
+                    "La référence du fichier et l'institution sont obligatoires."));
+        }
+        return contexte.utilisateur().flatMap(moi -> fichiers.trouverParKernelFileId(kernelFileId)
+                .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Pièce justificative introuvable.")))
+                .flatMap(fichier -> {
+                    if (!fichier.estProprietaire(moi.id())) {
+                        return Mono.error(new Erreurs.AccesRefuse(
+                                "La pièce justificative n'appartient pas à l'utilisateur connecté."));
+                    }
+                    if (fichier.usage() != UsageFichier.JUSTIFICATIF) {
+                        return Mono.error(new Erreurs.RequeteInvalide("USAGE_FICHIER_INVALIDE",
+                                "Le fichier doit avoir l'usage JUSTIFICATIF."));
+                    }
+                    if (fichier.institutionId() != null && !fichier.institutionId().equals(institutionId)) {
+                        return Mono.error(new Erreurs.RessourceIntrouvable("Pièce justificative introuvable."));
+                    }
+                    return fichier.institutionId() != null
+                            ? Mono.just(fichier)
+                            : fichiers.rattacherInstitution(fichier.rattacherA(institutionId));
+                }));
     }
 
     private Mono<Fichier> rattacherApresKernel(RattacherFichierCommande commande, UUID institutionId,
@@ -63,7 +90,7 @@ public class FichierService implements GererFichiersUseCase {
                         .onErrorMap(e -> new Erreurs.RequeteInvalide("FICHIER_KERNEL_INTROUVABLE",
                                 "Le fichier n'existe pas auprès du core FILE."))
                         .flatMap(meta -> validerMeta(meta, proprietaireId)
-                                .then(creer(commande, institutionId, proprietaireId, meta))));
+                                .then(Mono.defer(() -> creer(commande, institutionId, proprietaireId, meta)))));
     }
 
     private Mono<Void> validerMeta(MetadonneesFichier meta, String proprietaireId) {
@@ -71,7 +98,7 @@ public class FichierService implements GererFichiersUseCase {
             return Mono.error(new Erreurs.RequeteInvalide("FICHIER_KERNEL_INTROUVABLE",
                     "Le fichier n'existe pas auprès du core FILE."));
         }
-        if (meta.proprietaireId() != null && !meta.proprietaireId().equals(proprietaireId)) {
+        if (meta.proprietaireId() == null || !meta.proprietaireId().equals(proprietaireId)) {
             return Mono.error(new Erreurs.AccesRefuse("Ce fichier Kernel n'appartient pas à l'utilisateur connecté."));
         }
         if (meta.tenantId() != null && kernel.tenantId() != null && !meta.tenantId().equals(kernel.tenantId())) {
