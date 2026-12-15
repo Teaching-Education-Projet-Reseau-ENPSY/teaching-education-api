@@ -32,10 +32,11 @@ abstract class CatalogueTestBase {
     final FausseAutorisation autorisations = new FausseAutorisation();
     final FauxEvenements evenements = new FauxEvenements();
     final FauxJournal journal = new FauxJournal();
+    final FauxFichiers fichiers = new FauxFichiers();
     private final ContexteRequete contexte = new ContexteRequete(autorisations);
-    final CoursService service = new CoursService(contexte, depot);
+    final CoursService service = new CoursService(contexte, depot, fichiers);
     final ModerationService moderation = new ModerationService(contexte, depot, evenements, journal);
-    final CatalogueService catalogue = new CatalogueService(depot, new FauxLiens());
+    final CatalogueService catalogue = new CatalogueService(depot, fichiers);
 
     CatalogueTestBase() {
         autorisations.donnerPlateforme("admin");
@@ -82,7 +83,8 @@ abstract class CatalogueTestBase {
         UUID section = connecte(service.ajouterSection(id, "Bases"), auteur).block().version().sections().get(0).id();
         CoursDetail d = connecte(service.ajouterUnite(id, section, video(false)), auteur).block();
         UUID unite = d.version().sections().get(0).unites().get(0).id();
-        connecte(service.definirContenu(id, unite, new ContenuCommande("fichier-1", null, null)), auteur).block();
+        connecte(service.definirContenu(id, unite, new ContenuCommande(fichiers.public_(auteur), null, null)), auteur)
+                .block();
         return id;
     }
 
@@ -107,8 +109,8 @@ abstract class CatalogueTestBase {
                 .version().sections().get(0).id();
         CoursDetail d = dans(service.ajouterUnite(id, section, video(false)), auteur, institutionA).block();
         UUID unite = d.version().sections().get(0).unites().get(0).id();
-        dans(service.definirContenu(id, unite, new ContenuCommande("fichier-1", null, null)), auteur, institutionA)
-                .block();
+        dans(service.definirContenu(id, unite,
+                new ContenuCommande(fichiers.campus(auteur, institutionA), null, null)), auteur, institutionA).block();
         dans(service.soumettre(id), auteur, institutionA).block();
         return id;
     }

@@ -1,3 +1,178 @@
 # Module catalogue (M6).
 # Convention : id « catalogue-<NNN>-<description> », author « M6 ». Ne jamais modifier un changeSet fusionné.
-databaseChangeLog: []
+#
+# Les noms des contraintes d'unicité sont repris dans CatalogueConfiguration (ContrainteUnicite) :
+# une violation (deux requêtes simultanées) devient un 409 avec un code propre, jamais un 500.
+databaseChangeLog:
+  - changeSet:
+      id: catalogue-001-schema
+      author: M6
+      changes:
+        # ---------------------------------------------------------------- cours
+        - createTable:
+            tableName: catalogue_cours
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              # Identifiant Kernel de l'auteur (claim sub).
+              - column: { name: auteur_id, type: varchar(64), constraints: { nullable: false } }
+              # Renseigné pour un cours PRIVE_CAMPUS seulement (voir ck_catalogue_cours_institution).
+              - column: { name: institution_id, type: uuid }
+              - column: { name: diffusion, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+              # Verrou optimiste (@Version) : détecte deux modifications simultanées.
+              - column: { name: revision, type: bigint, defaultValueNumeric: 0, constraints: { nullable: false } }
+        - sql:
+            sql: >-
+              ALTER TABLE catalogue_cours ADD CONSTRAINT ck_catalogue_cours_diffusion
+              CHECK (diffusion IN ('PRIVE_CAMPUS', 'PUBLIC_GRATUIT', 'PUBLIC_PAYANT'))
+        # Rempart de l'isolation (RNF-06) : un cours de campus a une institution, un cours public n'en a pas.
+        - sql:
+            sql: >-
+              ALTER TABLE catalogue_cours ADD CONSTRAINT ck_catalogue_cours_institution
+              CHECK ((diffusion = 'PRIVE_CAMPUS') = (institution_id IS NOT NULL))
+        - createIndex:
+            tableName: catalogue_cours
+            indexName: ix_catalogue_cours_institution
+            columns:
+              - column: { name: institution_id }
+        - createIndex:
+            tableName: catalogue_cours
+            indexName: ix_catalogue_cours_auteur
+            columns:
+              - column: { name: auteur_id }
+
+        # ---------------------------------------------------------------- versions
+        - createTable:
+            tableName: catalogue_cours_version
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column:
+                  name: cours_id
+                  type: uuid
+                  constraints: { nullable: false, foreignKeyName: fk_catalogue_version_cours, references: catalogue_cours(id) }
+              - column: { name: numero, type: int, constraints: { nullable: false } }
+              - column: { name: etat, type: varchar(12), constraints: { nullable: false } }
+              - column: { name: titre, type: varchar(200), constraints: { nullable: false } }
+              - column: { name: description, type: varchar(4000), constraints: { nullable: false } }
+              - column: { name: langue, type: varchar(2), constraints: { nullable: false } }
+              - column: { name: motif_decision, type: varchar(1000) }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: publiee_le, type: timestamp with time zone }
+              - column: { name: revision, type: bigint, defaultValueNumeric: 0, constraints: { nullable: false } }
+        - addUniqueConstraint:
+            tableName: catalogue_cours_version
+            columnNames: cours_id, numero
+            constraintName: uk_catalogue_version_numero
+        - sql:
+            sql: >-
+              ALTER TABLE catalogue_cours_version ADD CONSTRAINT ck_catalogue_version_etat
+              CHECK (etat IN ('BROUILLON', 'EN_REVUE', 'PUBLIE', 'REFUSE', 'RETIRE', 'REMPLACEE'))
+        - sql:
+            sql: ALTER TABLE catalogue_cours_version ADD CONSTRAINT ck_catalogue_version_numero CHECK (numero >= 1)
+        - sql:
+            sql: >-
+              ALTER TABLE catalogue_cours_version ADD CONSTRAINT ck_catalogue_version_motif
+              CHECK (etat NOT IN ('REFUSE', 'RETIRE') OR motif_decision IS NOT NULL)
+        - sql:
+            sql: >-
+              ALTER TABLE catalogue_cours_version ADD CONSTRAINT ck_catalogue_version_publication
+              CHECK (etat NOT IN ('PUBLIE', 'REMPLACEE', 'RETIRE') OR publiee_le IS NOT NULL)
+        # Une seule version PUBLIE par cours : sans cet index, deux publications simultanées
+        # laisseraient deux versions en ligne (et selectOne échouerait).
+        - sql:
+            sql: >-
+              CREATE UNIQUE INDEX ux_catalogue_version_publiee ON catalogue_cours_version (cours_id)
+              WHERE etat = 'PUBLIE'
+        # Une seule version de travail (BROUILLON, EN_REVUE ou REFUSE) par cours.
+        - sql:
+            sql: >-
+              CREATE UNIQUE INDEX ux_catalogue_version_ouverte ON catalogue_cours_version (cours_id)
+              WHERE etat IN ('BROUILLON', 'EN_REVUE', 'REFUSE')
+        # Files de modération (EN_REVUE) et catalogue public (PUBLIE).
+        - sql:
+            sql: CREATE INDEX ix_catalogue_version_etat ON catalogue_cours_version (etat, publiee_le DESC)
+        # Recherche plein texte du catalogue public (RF-APP-03). L'expression est reprise À L'IDENTIQUE
+        # par CoursRepositoryAdapter, sinon PostgreSQL n'utilise pas l'index.
+        - sql:
+            sql: >-
+              CREATE INDEX ix_catalogue_version_recherche ON catalogue_cours_version
+              USING gin (to_tsvector('french', titre || ' ' || description)) WHERE etat = 'PUBLIE'
+
+        # ---------------------------------------------------------------- sections
+        - createTable:
+            tableName: catalogue_section
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column:
+                  name: version_id
+                  type: uuid
+                  constraints: { nullable: false, foreignKeyName: fk_catalogue_section_version, references: catalogue_cours_version(id) }
+              - column: { name: titre, type: varchar(200), constraints: { nullable: false } }
+              - column: { name: ordre, type: int, constraints: { nullable: false } }
+        - addUniqueConstraint:
+            tableName: catalogue_section
+            columnNames: version_id, ordre
+            constraintName: uk_catalogue_section_ordre
+        - sql:
+            sql: ALTER TABLE catalogue_section ADD CONSTRAINT ck_catalogue_section_ordre CHECK (ordre >= 1)
+
+        # ---------------------------------------------------------------- unités
+        - createTable:
+            tableName: catalogue_unite
+            columns:
+              # Une ligne par (version, unité) ; unite_id est l'identifiant STABLE d'une version à l'autre.
+              - column: { name: ligne_id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: unite_id, type: uuid, constraints: { nullable: false } }
+              - column:
+                  name: version_id
+                  type: uuid
+                  constraints: { nullable: false, foreignKeyName: fk_catalogue_unite_version, references: catalogue_cours_version(id) }
+              - column:
+                  name: section_id
+                  type: uuid
+                  constraints: { nullable: false, foreignKeyName: fk_catalogue_unite_section, references: catalogue_section(id) }
+              - column: { name: titre, type: varchar(200), constraints: { nullable: false } }
+              - column: { name: ordre, type: int, constraints: { nullable: false } }
+              - column: { name: type, type: varchar(10), constraints: { nullable: false } }
+              - column: { name: obligatoire, type: boolean, constraints: { nullable: false } }
+              - column: { name: telechargeable, type: boolean, constraints: { nullable: false } }
+              - column: { name: apercu, type: boolean, constraints: { nullable: false } }
+              - column: { name: nombre_elements, type: int }
+              # Contenu : au plus une des trois valeurs (aucune tant que l'auteur ne l'a pas déposé).
+              # fichier_id : identifiant du fichier rattaché chez M9 (plateforme_fichier.id), pas l'identifiant Kernel.
+              - column: { name: fichier_id, type: uuid }
+              - column: { name: texte, type: text }
+              - column: { name: url, type: varchar(2048) }
+        - addUniqueConstraint:
+            tableName: catalogue_unite
+            columnNames: version_id, unite_id
+            constraintName: uk_catalogue_unite_version
+        - addUniqueConstraint:
+            tableName: catalogue_unite
+            columnNames: section_id, ordre
+            constraintName: uk_catalogue_unite_ordre
+        - sql:
+            sql: >-
+              ALTER TABLE catalogue_unite ADD CONSTRAINT ck_catalogue_unite_type
+              CHECK (type IN ('VIDEO', 'AUDIO', 'DOCUMENT', 'TEXTE', 'LIEN', 'QUIZ'))
+        - sql:
+            sql: >-
+              ALTER TABLE catalogue_unite ADD CONSTRAINT ck_catalogue_unite_contenu
+              CHECK (num_nonnulls(fichier_id, texte, url) <= 1)
+        - sql:
+            sql: ALTER TABLE catalogue_unite ADD CONSTRAINT ck_catalogue_unite_ordre CHECK (ordre >= 1)
+        - sql:
+            sql: >-
+              ALTER TABLE catalogue_unite ADD CONSTRAINT ck_catalogue_unite_elements
+              CHECK (nombre_elements IS NULL OR nombre_elements >= 1)
+        # Lecture d'une unité par son identifiant stable (droits d'accès, M8).
+        - createIndex:
+            tableName: catalogue_unite
+            indexName: ix_catalogue_unite_unite
+            columns:
+              - column: { name: unite_id }
+      rollback:
+        - dropTable: { tableName: catalogue_unite }
+        - dropTable: { tableName: catalogue_section }
+        - dropTable: { tableName: catalogue_cours_version }
+        - dropTable: { tableName: catalogue_cours }

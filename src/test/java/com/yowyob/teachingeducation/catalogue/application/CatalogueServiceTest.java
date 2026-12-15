@@ -8,6 +8,7 @@ import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseC
 import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseCase.CoursDetail;
 import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseCase.UniteCommande;
 import com.yowyob.teachingeducation.catalogue.domain.EtatVersion;
+import com.yowyob.teachingeducation.catalogue.domain.RechercheCatalogue;
 import com.yowyob.teachingeducation.catalogue.domain.TypeUnite;
 import com.yowyob.teachingeducation.shared.web.Erreurs;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
@@ -62,7 +63,7 @@ class CatalogueServiceTest extends CatalogueTestBase {
         UUID campus = coursCampus("formateur1").cours().id();
         depot.forcerEtat(campus, EtatVersion.PUBLIE);
 
-        var page = catalogue.publiees(PageDemandee.de(null, null)).block();
+        var page = catalogue.publiees(RechercheCatalogue.toutes(), PageDemandee.de(null, null)).block();
 
         assertThat(page.total()).isEqualTo(1);
         assertThat(page.elements()).extracting(r -> r.coursId()).containsExactly(publie);

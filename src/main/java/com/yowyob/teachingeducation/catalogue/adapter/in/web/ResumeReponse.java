@@ -20,6 +20,16 @@ public final class ResumeReponse {
         }
     }
 
+    /** « Mes cours » et cours du campus : la dernière version de chaque cours et son état. */
+    public record Edition(UUID id, String diffusion, UUID institutionId, int version, String etat, String titre,
+            String langue, Instant creeLe, Instant publieeLe) {
+
+        static Edition de(ResumeCours r) {
+            return new Edition(r.coursId(), r.diffusion().name(), r.institutionId(), r.numero(), r.etat().name(),
+                    r.titre(), r.langue(), r.creeLe(), r.publieeLe());
+        }
+    }
+
     /** File de modération ou de validation : réservée aux administrateurs. */
     public record Moderation(UUID id, String auteurId, UUID institutionId, String diffusion, int version, String etat,
             String titre, String langue, Instant creeLe) {

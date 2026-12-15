@@ -2,35 +2,33 @@ package com.yowyob.teachingeducation.catalogue.domain;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.UUID;
 
 /**
  * Contenu d'une unité : EXACTEMENT une des trois formes, selon le type de l'unité.
  *
  * <ul>
- *   <li>{@code fichierId} : identifiant du fichier dans le Kernel (VIDEO, AUDIO, DOCUMENT). Le
- *       fichier est téléversé par le navigateur vers le Kernel ; on ne stocke que sa référence.
+ *   <li>{@code fichierId} : identifiant (UUID) du fichier RATTACHÉ chez le module plateforme (M9),
+ *       jamais l'identifiant Kernel (VIDEO, AUDIO, DOCUMENT). Le navigateur téléverse vers le Kernel
+ *       puis rattache le fichier chez M9 ; le service vérifie, au dépôt, que le fichier appartient à
+ *       celui qui le dépose.
  *       Un fichier référencé par une version publiée ne doit JAMAIS être remplacé sur place :
  *       les acheteurs de cette version doivent retrouver ce qu'ils ont payé.</li>
  *   <li>{@code texte} : contenu rédigé (TEXTE) ou définition du quiz (QUIZ, format à fixer).</li>
  *   <li>{@code url} : lien externe (LIEN), http ou https uniquement.</li>
  * </ul>
  */
-public record Contenu(String fichierId, String texte, String url) {
+public record Contenu(UUID fichierId, String texte, String url) {
 
-    public static final int FICHIER_ID_MAX = 64;
     public static final int TEXTE_MAX = 50_000;
     public static final int URL_MAX = 2048;
 
     public Contenu {
-        fichierId = nettoyer(fichierId);
         texte = nettoyer(texte);
         url = nettoyer(url);
         int renseignes = (fichierId != null ? 1 : 0) + (texte != null ? 1 : 0) + (url != null ? 1 : 0);
         if (renseignes != 1) {
             throw new IllegalArgumentException("Un contenu porte exactement une valeur : un fichier, un texte ou un lien.");
-        }
-        if (fichierId != null && fichierId.length() > FICHIER_ID_MAX) {
-            throw new IllegalArgumentException("L'identifiant du fichier fait au plus " + FICHIER_ID_MAX + " caractères.");
         }
         if (texte != null && texte.length() > TEXTE_MAX) {
             throw new IllegalArgumentException("Le texte fait au plus " + TEXTE_MAX + " caractères.");
@@ -40,7 +38,7 @@ public record Contenu(String fichierId, String texte, String url) {
         }
     }
 
-    public static Contenu deFichier(String fichierId) {
+    public static Contenu deFichier(UUID fichierId) {
         return new Contenu(fichierId, null, null);
     }
 

@@ -22,9 +22,13 @@ import java.util.stream.IntStream;
  *
  * @param motifDecision motif du dernier refus ou retrait, sinon {@code null}
  * @param publieeLe     date de publication, sinon {@code null}
+ * @param revision      révision lue en base (verrou optimiste) : un enregistrement fondé sur une
+ *                      révision dépassée est refusé (409 {@code MODIFICATION_CONCURRENTE}) ; 0 pour
+ *                      une version pas encore enregistrée
  */
 public record VersionCours(UUID id, UUID coursId, int numero, EtatVersion etat, String titre, String description,
-        String langue, List<Section> sections, String motifDecision, Instant creeLe, Instant publieeLe) {
+        String langue, List<Section> sections, String motifDecision, Instant creeLe, Instant publieeLe,
+        long revision) {
 
     public static final int TITRE_MAX = 200;
     public static final int DESCRIPTION_MAX = 4000;
@@ -49,6 +53,12 @@ public record VersionCours(UUID id, UUID coursId, int numero, EtatVersion etat, 
         sections = List.copyOf(sections == null ? List.of() : sections);
     }
 
+    /** Version pas encore enregistrée (révision 0). */
+    public VersionCours(UUID id, UUID coursId, int numero, EtatVersion etat, String titre, String description,
+            String langue, List<Section> sections, String motifDecision, Instant creeLe, Instant publieeLe) {
+        this(id, coursId, numero, etat, titre, description, langue, sections, motifDecision, creeLe, publieeLe, 0L);
+    }
+
     /** Première version d'un nouveau cours : un brouillon vide. */
     public static VersionCours premiere(UUID coursId, String titre, String description, String langue) {
         return new VersionCours(UUID.randomUUID(), coursId, 1, EtatVersion.BROUILLON, titre, description, langue,
@@ -64,7 +74,7 @@ public record VersionCours(UUID id, UUID coursId, int numero, EtatVersion etat, 
     public VersionCours decrire(String nouveauTitre, String nouvelleDescription, String nouvelleLangue) {
         exigerModifiable();
         return new VersionCours(id, coursId, numero, etat, nouveauTitre, nouvelleDescription, nouvelleLangue, sections,
-                motifDecision, creeLe, publieeLe);
+                motifDecision, creeLe, publieeLe, revision);
     }
 
     // ------------------------------------------------------------------ sections
@@ -279,12 +289,12 @@ public record VersionCours(UUID id, UUID coursId, int numero, EtatVersion etat, 
 
     private VersionCours avecEtat(EtatVersion nouvelEtat, String motif, Instant publiee) {
         return new VersionCours(id, coursId, numero, nouvelEtat, titre, description, langue, sections, motif, creeLe,
-                publiee);
+                publiee, revision);
     }
 
     private VersionCours avecSections(List<Section> nouvelles) {
         return new VersionCours(id, coursId, numero, etat, titre, description, langue, nouvelles, motifDecision,
-                creeLe, publieeLe);
+                creeLe, publieeLe, revision);
     }
 
     private VersionCours remplacerSection(int index, Section section) {

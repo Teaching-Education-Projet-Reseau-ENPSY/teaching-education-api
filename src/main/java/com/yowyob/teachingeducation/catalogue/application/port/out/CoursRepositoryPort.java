@@ -1,6 +1,7 @@
 package com.yowyob.teachingeducation.catalogue.application.port.out;
 
 import com.yowyob.teachingeducation.catalogue.domain.Cours;
+import com.yowyob.teachingeducation.catalogue.domain.RechercheCatalogue;
 import com.yowyob.teachingeducation.catalogue.domain.ResumeCours;
 import com.yowyob.teachingeducation.catalogue.domain.VersionCours;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
@@ -18,6 +19,10 @@ import reactor.core.publisher.Mono;
  * renvoie jamais sans ce contrôle. Les versions, sections et unités ne sont atteintes qu'à partir
  * d'un cours déjà contrôlé. Les listes, elles, filtrent dans la requête : publiques sans
  * institution, ou limitées à UNE institution.
+ *
+ * <p>Verrou optimiste : {@link #modifierCours}, {@link #enregistrerVersion} et {@link #enregistrerEtat}
+ * échouent ({@code OptimisticLockingFailureException}) si la ligne a changé depuis sa lecture, et
+ * renvoient l'objet avec sa nouvelle révision.
  */
 public interface CoursRepositoryPort {
 
@@ -48,10 +53,27 @@ public interface CoursRepositoryPort {
     /** La version actuellement publiée, s'il y en a une. */
     Mono<VersionCours> versionPubliee(UUID coursId);
 
-    /** Cours publics (gratuits ou payants) dont une version est publiée, du plus récent au plus ancien. */
-    Flux<ResumeCours> publicsPublies(PageDemandee page);
+    /**
+     * Cours publics (gratuits ou payants) dont une version est publiée et qui répondent aux critères :
+     * les plus pertinents d'abord s'il y a des mots-clés, sinon du plus récent au plus ancien.
+     */
+    Flux<ResumeCours> publicsPublies(RechercheCatalogue criteres, PageDemandee page);
 
-    Mono<Long> compterPublicsPublies();
+    Mono<Long> compterPublicsPublies(RechercheCatalogue criteres);
+
+    /** Cours PUBLICS d'un auteur, avec leur dernière version, du plus récent au plus ancien. */
+    Flux<ResumeCours> publicsDeAuteur(String auteurId, PageDemandee page);
+
+    Mono<Long> compterPublicsDeAuteur(String auteurId);
+
+    /**
+     * Cours privés d'UNE institution, avec leur dernière version, du plus récent au plus ancien.
+     *
+     * @param auteurId {@code null} pour tous les cours de l'institution, sinon ceux de cet auteur
+     */
+    Flux<ResumeCours> deInstitution(UUID institutionId, String auteurId, PageDemandee page);
+
+    Mono<Long> compterDeInstitution(UUID institutionId, String auteurId);
 
     /** Cours publics dont la dernière version attend la modération, du plus ancien au plus récent. */
     Flux<ResumeCours> publicsEnRevue(PageDemandee page);

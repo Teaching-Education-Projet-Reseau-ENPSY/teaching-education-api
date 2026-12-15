@@ -2,8 +2,11 @@ package com.yowyob.teachingeducation.catalogue.application.port.in;
 
 import com.yowyob.teachingeducation.catalogue.domain.Cours;
 import com.yowyob.teachingeducation.catalogue.domain.ModeDiffusion;
+import com.yowyob.teachingeducation.catalogue.domain.ResumeCours;
 import com.yowyob.teachingeducation.catalogue.domain.TypeUnite;
 import com.yowyob.teachingeducation.catalogue.domain.VersionCours;
+import com.yowyob.teachingeducation.shared.web.PageDemandee;
+import com.yowyob.teachingeducation.shared.web.PageReponse;
 import java.util.UUID;
 import reactor.core.publisher.Mono;
 
@@ -27,6 +30,15 @@ public interface GererCoursUseCase {
 
     /** Crée le cours et sa version 1 (brouillon). */
     Mono<CoursDetail> creer(CreerCoursCommande commande);
+
+    /** « Mes cours » : les cours PUBLICS de l'utilisateur courant, chacun avec sa dernière version. */
+    Mono<PageReponse<ResumeCours>> mesCours(PageDemandee page);
+
+    /**
+     * Cours privés de l'institution courante ({@code X-Institution-Id}), chacun avec sa dernière
+     * version : tous pour un administrateur, les siens pour un formateur.
+     */
+    Mono<PageReponse<ResumeCours>> coursDuCampus(PageDemandee page);
 
     /** @param numeroVersion version voulue, ou {@code null} pour la dernière */
     Mono<CoursDetail> consulter(UUID coursId, Integer numeroVersion);
@@ -52,7 +64,11 @@ public interface GererCoursUseCase {
 
     Mono<CoursDetail> supprimerUnite(UUID coursId, UUID uniteId);
 
-    /** Dépose (ou remplace) le contenu d'une unité : fichier, texte ou lien selon son type. */
+    /**
+     * Dépose (ou remplace) le contenu d'une unité : fichier, texte ou lien selon son type. Un fichier
+     * est désigné par son identifiant chez M9 ; il doit appartenir à celui qui le dépose (422
+     * {@code FICHIER_REFUSE} sinon) et au périmètre du cours (public, ou l'institution du cours).
+     */
     Mono<CoursDetail> definirContenu(UUID coursId, UUID uniteId, ContenuCommande commande);
 
     Mono<CoursDetail> retirerContenu(UUID coursId, UUID uniteId);
@@ -80,6 +96,6 @@ public interface GererCoursUseCase {
     }
 
     /** Exactement une des trois valeurs, selon le type de l'unité. */
-    record ContenuCommande(String fichierId, String texte, String url) {
+    record ContenuCommande(UUID fichierId, String texte, String url) {
     }
 }

@@ -4,9 +4,11 @@ import static com.yowyob.teachingeducation.catalogue.application.service.Traduct
 
 import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseCase;
 import com.yowyob.teachingeducation.catalogue.application.port.out.CoursRepositoryPort;
+import com.yowyob.teachingeducation.catalogue.application.port.out.FichiersPort;
 import com.yowyob.teachingeducation.catalogue.domain.Contenu;
 import com.yowyob.teachingeducation.catalogue.domain.Cours;
 import com.yowyob.teachingeducation.catalogue.domain.ModeDiffusion;
+import com.yowyob.teachingeducation.catalogue.domain.ResumeCours;
 import com.yowyob.teachingeducation.catalogue.domain.Unite;
 import com.yowyob.teachingeducation.catalogue.domain.ViolationRegle;
 import com.yowyob.teachingeducation.catalogue.domain.VersionCours;
@@ -14,6 +16,8 @@ import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
 import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
 import com.yowyob.teachingeducation.shared.web.ErreurApplication;
 import com.yowyob.teachingeducation.shared.web.Erreurs;
+import com.yowyob.teachingeducation.shared.web.PageDemandee;
+import com.yowyob.teachingeducation.shared.web.PageReponse;
 import java.util.UUID;
 import java.util.function.BiFunction;
 import org.springframework.stereotype.Service;
@@ -37,10 +41,12 @@ public class CoursService implements GererCoursUseCase {
 
     private final ContexteRequete contexte;
     private final CoursRepositoryPort depot;
+    private final FichiersPort fichiers;
 
-    public CoursService(ContexteRequete contexte, CoursRepositoryPort depot) {
+    public CoursService(ContexteRequete contexte, CoursRepositoryPort depot, FichiersPort fichiers) {
         this.contexte = contexte;
         this.depot = depot;
+        this.fichiers = fichiers;
     }
 
     // ------------------------------------------------------------------ création et lecture
@@ -63,8 +69,25 @@ public class CoursService implements GererCoursUseCase {
 
     @Override
     @Transactional(readOnly = true)
+    public Mono<PageReponse<ResumeCours>> mesCours(PageDemandee page) {
+        return contexte.utilisateur().flatMap(moi -> PageReponse.de(depot.publicsDeAuteur(moi.id(), page),
+                depot.compterPublicsDeAuteur(moi.id()), page));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Mono<PageReponse<ResumeCours>> coursDuCampus(PageDemandee page) {
+        return contexte.institution(RoleCampus.FORMATEUR, RoleCampus.ADMINISTRATEUR).flatMap(ctx -> {
+            String auteur = ctx.a(RoleCampus.ADMINISTRATEUR) ? null : ctx.utilisateurId();
+            return PageReponse.de(depot.deInstitution(ctx.institutionId(), auteur, page),
+                    depot.compterDeInstitution(ctx.institutionId(), auteur), page);
+        });
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public Mono<CoursDetail> consulter(UUID coursId, Integer numeroVersion) {
-        return traduire(habilite(coursId).flatMap(cours -> (numeroVersion == null
+        return traduire(habilite(coursId).map(Habilite::cours).flatMap(cours -> (numeroVersion == null
                 ? depot.derniereVersion(coursId)
                 : depot.version(coursId, numeroVersion))
                 .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Version introuvable.")))
@@ -80,7 +103,7 @@ public class CoursService implements GererCoursUseCase {
 
     @Override
     public Mono<CoursDetail> changerDiffusion(UUID coursId, ModeDiffusion diffusion) {
-        return traduire(habilite(coursId).flatMap(cours -> derniere(coursId).flatMap(version -> {
+        return traduire(habilite(coursId).map(Habilite::cours).flatMap(cours -> derniere(coursId).flatMap(version -> {
             // Le mode se choisit avant la première publication : ensuite des apprenants peuvent
             // avoir acheté ou obtenu le cours sous le mode actuel.
             if (version.numero() != 1 || !version.modifiable()) {
@@ -138,7 +161,14 @@ public class CoursService implements GererCoursUseCase {
 
     @Override
     public Mono<CoursDetail> definirContenu(UUID coursId, UUID uniteId, ContenuCommande c) {
-        return modifier(coursId, (cours, v) -> v.definirContenu(uniteId, new Contenu(c.fichierId(), c.texte(), c.url())));
+        return traduire(Mono.fromCallable(() -> new Contenu(c.fichierId(), c.texte(), c.url()))
+                .flatMap(contenu -> habilite(coursId).flatMap(h -> {
+                    // Un fichier n'est accepté que s'il appartient à celui qui le dépose, dans le périmètre
+                    // du cours : sinon on publierait en aperçu le fichier de quelqu'un d'autre.
+                    Mono<Void> controle = contenu.fichierId() == null ? Mono.empty()
+                            : fichiers.verifierDepot(contenu.fichierId(), h.acteurId(), h.cours().institutionId());
+                    return controle.then(enregistrer(h.cours(), v -> v.definirContenu(uniteId, contenu)));
+                })));
     }
 
     @Override
@@ -153,7 +183,7 @@ public class CoursService implements GererCoursUseCase {
         // BROUILLON ou REFUSE -> EN_REVUE, si la version est complète. La décision revient ensuite à
         // l'administrateur de la plateforme (cours public) ou de l'institution (cours de campus) :
         // voir ModerationService. Seul l'ÉTAT est enregistré, jamais la structure.
-        return traduire(habilite(coursId).flatMap(cours -> derniere(coursId)
+        return traduire(habilite(coursId).map(Habilite::cours).flatMap(cours -> derniere(coursId)
                 .map(VersionCours::soumettre)
                 .flatMap(depot::enregistrerEtat)
                 .map(version -> new CoursDetail(cours, version))));
@@ -163,7 +193,7 @@ public class CoursService implements GererCoursUseCase {
 
     @Override
     public Mono<CoursDetail> creerNouvelleVersion(UUID coursId) {
-        return traduire(habilite(coursId).flatMap(cours -> derniere(coursId)
+        return traduire(habilite(coursId).map(Habilite::cours).flatMap(cours -> derniere(coursId)
                 .map(VersionCours::nouvelleVersion)
                 .flatMap(depot::insererVersion)
                 .map(version -> new CoursDetail(cours, version))));
@@ -173,10 +203,15 @@ public class CoursService implements GererCoursUseCase {
 
     /** Charge la dernière version, applique la modification du domaine, l'enregistre. */
     private Mono<CoursDetail> modifier(UUID coursId, BiFunction<Cours, VersionCours, VersionCours> modification) {
-        return traduire(habilite(coursId).flatMap(cours -> derniere(coursId)
-                .map(version -> modification.apply(cours, version))
+        return traduire(habilite(coursId)
+                .flatMap(h -> enregistrer(h.cours(), version -> modification.apply(h.cours(), version))));
+    }
+
+    private Mono<CoursDetail> enregistrer(Cours cours, java.util.function.UnaryOperator<VersionCours> modification) {
+        return derniere(cours.id())
+                .map(modification)
                 .flatMap(depot::enregistrerVersion)
-                .map(version -> new CoursDetail(cours, version))));
+                .map(version -> new CoursDetail(cours, version));
     }
 
     private Mono<VersionCours> derniere(UUID coursId) {
@@ -197,18 +232,19 @@ public class CoursService implements GererCoursUseCase {
      * Le cours existe ET l'utilisateur courant peut le modifier. Un cours qu'il n'a pas le droit de
      * voir est « introuvable » (404), jamais « interdit » : on ne révèle pas son existence.
      */
-    private Mono<Cours> habilite(UUID coursId) {
+    private Mono<Habilite> habilite(UUID coursId) {
         return depot.trouverCours(coursId)
                 .switchIfEmpty(Mono.error(CoursService::introuvable))
                 .flatMap(cours -> cours.estDuCampus() ? habiliteCampus(cours) : habilitePublic(cours));
     }
 
-    private Mono<Cours> habilitePublic(Cours cours) {
+    private Mono<Habilite> habilitePublic(Cours cours) {
         return contexte.utilisateur()
-                .flatMap(moi -> cours.estDe(moi.id()) ? Mono.just(cours) : Mono.error(introuvable()));
+                .flatMap(moi -> cours.estDe(moi.id()) ? Mono.just(new Habilite(cours, moi.id()))
+                        : Mono.error(introuvable()));
     }
 
-    private Mono<Cours> habiliteCampus(Cours cours) {
+    private Mono<Habilite> habiliteCampus(Cours cours) {
         return contexte.institution(RoleCampus.FORMATEUR, RoleCampus.ADMINISTRATEUR)
                 // en-tête absent, non-membre ou rôle insuffisant : le cours reste introuvable
                 .onErrorMap(ErreurApplication.class, e -> introuvable())
@@ -217,7 +253,7 @@ public class CoursService implements GererCoursUseCase {
                         return Mono.error(introuvable());
                     }
                     if (cours.estDe(ctx.utilisateurId()) || ctx.a(RoleCampus.ADMINISTRATEUR)) {
-                        return Mono.just(cours);
+                        return Mono.just(new Habilite(cours, ctx.utilisateurId()));
                     }
                     return Mono.error(new Erreurs.AccesRefuse("Seul l'auteur ou un administrateur peut modifier ce cours."));
                 });
@@ -228,5 +264,9 @@ public class CoursService implements GererCoursUseCase {
     }
 
     private record Auteur(String utilisateurId, UUID institutionId) {
+    }
+
+    /** Cours contrôlé et utilisateur qui agit dessus (l'auteur, ou un administrateur du campus). */
+    private record Habilite(Cours cours, String acteurId) {
     }
 }

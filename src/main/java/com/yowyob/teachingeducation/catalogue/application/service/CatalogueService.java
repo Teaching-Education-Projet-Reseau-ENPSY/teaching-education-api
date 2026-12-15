@@ -2,8 +2,9 @@ package com.yowyob.teachingeducation.catalogue.application.service;
 
 import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterCatalogueUseCase;
 import com.yowyob.teachingeducation.catalogue.application.port.out.CoursRepositoryPort;
-import com.yowyob.teachingeducation.catalogue.application.port.out.LienLecturePort;
+import com.yowyob.teachingeducation.catalogue.application.port.out.FichiersPort;
 import com.yowyob.teachingeducation.catalogue.domain.Contenu;
+import com.yowyob.teachingeducation.catalogue.domain.RechercheCatalogue;
 import com.yowyob.teachingeducation.catalogue.domain.ResumeCours;
 import com.yowyob.teachingeducation.catalogue.domain.Unite;
 import com.yowyob.teachingeducation.shared.web.Erreurs;
@@ -23,17 +24,18 @@ import reactor.core.publisher.Mono;
 public class CatalogueService implements ConsulterCatalogueUseCase {
 
     private final CoursRepositoryPort depot;
-    private final LienLecturePort liens;
+    private final FichiersPort fichiers;
 
-    public CatalogueService(CoursRepositoryPort depot, LienLecturePort liens) {
+    public CatalogueService(CoursRepositoryPort depot, FichiersPort fichiers) {
         this.depot = depot;
-        this.liens = liens;
+        this.fichiers = fichiers;
     }
 
     @Override
     @Transactional(readOnly = true)
-    public Mono<PageReponse<ResumeCours>> publiees(PageDemandee page) {
-        return PageReponse.de(depot.publicsPublies(page), depot.compterPublicsPublies(), page);
+    public Mono<PageReponse<ResumeCours>> publiees(RechercheCatalogue criteres, PageDemandee page) {
+        RechercheCatalogue c = criteres == null ? RechercheCatalogue.toutes() : criteres;
+        return PageReponse.de(depot.publicsPublies(c, page), depot.compterPublicsPublies(c), page);
     }
 
     @Override
@@ -58,7 +60,7 @@ public class CatalogueService implements ConsulterCatalogueUseCase {
             Contenu contenu = u.contenu();
             Mono<Optional<String>> lien = contenu.fichierId() == null
                     ? Mono.just(Optional.<String>empty())
-                    : liens.lienSigne(contenu.fichierId()).map(Optional::of).defaultIfEmpty(Optional.<String>empty());
+                    : fichiers.lienPublic(contenu.fichierId()).map(Optional::of).defaultIfEmpty(Optional.<String>empty());
             return lien.map(l -> new ApercuUnite(u.id(), u.titre(), u.type(), contenu.texte(), contenu.url(),
                     l.orElse(null)));
         });
