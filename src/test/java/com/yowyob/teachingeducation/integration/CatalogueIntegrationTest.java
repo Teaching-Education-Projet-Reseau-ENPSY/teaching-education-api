@@ -220,6 +220,99 @@ class CatalogueIntegrationTest {
                 .expectStatus().isEqualTo(422).expectBody().jsonPath("$.code").isEqualTo("FICHIER_REFUSE");
     }
 
+    // ------------------------------------------------------------------ modération et recherche
+
+    @Test
+    void laRevueSuitLOrdreDeSoumissionRefuseUneRevisionDepasseeEtSeTrace() {
+        String categorie = "Cat-" + UUID.randomUUID().toString().substring(0, 8);
+        String premier = creerCoursCompletAvecApercu(vendeur, "Premier " + UUID.randomUUID(), categorie, "AVANCE");
+        String second = creerCoursCompletAvecApercu(vendeur, "Second " + UUID.randomUUID(), categorie, "AVANCE");
+        post(vendeur, "/api/catalogue/cours/" + second + "/soumission", null).expectStatus().isOk()
+                .expectBody().jsonPath("$.version.soumiseLe").exists();
+        post(vendeur, "/api/catalogue/cours/" + premier + "/soumission", null).expectStatus().isOk();
+        assertThat(base.sql("SELECT count(*) AS n FROM socle_evenement_sortant WHERE type = 'catalogue.revue.demandee' "
+                        + "AND charge->>'coursId' = :c").bind("c", second)
+                .map((row, meta) -> row.get("n", Long.class)).one().block()).isEqualTo(1L);
+
+        // « mes cours » filtrés par état
+        client.get().uri(u -> u.path("/api/catalogue/cours").queryParam("etat", "EN_REVUE").build())
+                .headers(h -> h.setBearerAuth(jeton(vendeur))).exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$.total").isEqualTo(2);
+        client.get().uri(u -> u.path("/api/catalogue/cours").queryParam("etat", "BROUILLON").build())
+                .headers(h -> h.setBearerAuth(jeton(vendeur))).exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$.total").isEqualTo(0);
+
+        // la file suit l'ordre de soumission
+        Map<?, ?> file = client.get().uri(u -> u.path("/api/catalogue/moderation/cours").queryParam("taille", 100).build())
+                .headers(h -> h.setBearerAuth(jeton("admin-p"))).exchange().expectStatus().isOk()
+                .expectBody(Map.class).returnResult().getResponseBody();
+        List<?> ids = ((List<?>) file.get("elements")).stream().map(e -> ((Map<?, ?>) e).get("id")).toList();
+        assertThat(ids.indexOf(second)).isLessThan(ids.indexOf(premier)).isNotNegative();
+
+        // révision examinée dépassée : 409, rien n'est décidé
+        Number revision = (Number) ((Map<?, ?>) client.get().uri("/api/catalogue/moderation/cours/{id}", premier)
+                .headers(h -> h.setBearerAuth(jeton("admin-p"))).exchange().expectStatus().isOk()
+                .expectBody(Map.class).returnResult().getResponseBody().get("version")).get("revision");
+        post("admin-p", "/api/catalogue/moderation/cours/" + premier + "/refus",
+                Map.of("motif", "Trop court", "revision", revision.longValue() + 1))
+                .expectStatus().isEqualTo(409).expectBody().jsonPath("$.code").isEqualTo("REVISION_DEPASSEE");
+        post("admin-p", "/api/catalogue/moderation/cours/" + premier + "/refus",
+                Map.of("motif", "Trop court", "revision", revision.longValue()))
+                .expectStatus().isOk().expectBody().jsonPath("$.version.etat").isEqualTo("REFUSE")
+                .jsonPath("$.version.soumiseLe").doesNotExist();
+        post("admin-p", "/api/catalogue/moderation/cours/" + second + "/publication",
+                Map.of("revision", revision.longValue() + 1000)).expectStatus().isEqualTo(409);
+        post("admin-p", "/api/catalogue/moderation/cours/" + second + "/publication", null).expectStatus().isOk();
+
+        // historique, du plus récent au plus ancien ; introuvable pour un tiers
+        client.get().uri("/api/catalogue/cours/{id}/decisions", premier).headers(h -> h.setBearerAuth(jeton(vendeur)))
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.total").isEqualTo(2)
+                .jsonPath("$.elements[0].decision").isEqualTo("REFUSEE")
+                .jsonPath("$.elements[0].motif").isEqualTo("Trop court")
+                .jsonPath("$.elements[0].acteurId").isEqualTo("admin-p")
+                .jsonPath("$.elements[1].decision").isEqualTo("SOUMISE");
+        client.get().uri("/api/catalogue/cours/{id}/decisions", premier).headers(h -> h.setBearerAuth(jeton("intrus")))
+                .exchange().expectStatus().isNotFound();
+
+        // recherche par catégorie (sans la casse) et niveau, profil de l'auteur, catégories
+        client.get().uri(u -> u.path("/api/public/catalogue/cours").queryParam("categorie", categorie.toUpperCase())
+                        .queryParam("niveau", "AVANCE").build())
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.total").isEqualTo(1)
+                .jsonPath("$.elements[0].id").isEqualTo(second)
+                .jsonPath("$.elements[0].categorie").isEqualTo(categorie)
+                .jsonPath("$.elements[0].niveau").isEqualTo("AVANCE");
+        client.get().uri(u -> u.path("/api/public/catalogue/cours").queryParam("categorie", categorie)
+                        .queryParam("niveau", "DEBUTANT").build())
+                .exchange().expectStatus().isOk().expectBody().jsonPath("$.total").isEqualTo(0);
+        client.get().uri(u -> u.path("/api/public/catalogue/cours").queryParam("q", categorie).build())
+                .exchange().expectStatus().isOk().expectBody().jsonPath("$.elements[0].id").isEqualTo(second);
+        client.get().uri("/api/public/catalogue/auteurs/{a}/cours", vendeur).exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$.total").isEqualTo(1).jsonPath("$.elements[0].id").isEqualTo(second);
+        client.get().uri("/api/public/catalogue/categories").exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$[?(@.categorie == '" + categorie + "')].formations").isEqualTo(List.of(1));
+        client.get().uri(u -> u.path("/api/public/catalogue/cours").queryParam("niveau", "EXPERT").build())
+                .exchange().expectStatus().isBadRequest();
+    }
+
+    @Test
+    void unCoursPublicSansCategorieNePeutPasEtreSoumis() {
+        String coursId = post(vendeur, "/api/catalogue/cours", Map.of("titre", "Sans catégorie", "diffusion",
+                "PUBLIC_GRATUIT")).expectStatus().isCreated()
+                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+        String[] su = sectionEtVideo(vendeur, coursId);
+        put(vendeur, "/api/catalogue/cours/" + coursId + "/unites/" + su[1] + "/contenu",
+                Map.of("fichierId", rattacherFichierPublic(vendeur))).expectStatus().isOk();
+
+        post(vendeur, "/api/catalogue/cours/" + coursId + "/soumission", null)
+                .expectStatus().isEqualTo(422).expectBody().jsonPath("$.code").isEqualTo("COURS_INCOMPLET");
+        put(vendeur, "/api/catalogue/cours/" + coursId + "/descriptif", Map.of("titre", "Avec catégorie",
+                "categorie", "Réseaux", "niveau", "INTERMEDIAIRE")).expectStatus().isOk()
+                .expectBody().jsonPath("$.version.categorie").isEqualTo("Réseaux");
+        post(vendeur, "/api/catalogue/cours/" + coursId + "/soumission", null).expectStatus().isOk();
+    }
+
     // ------------------------------------------------------------------ campus
 
     @Test
@@ -271,7 +364,11 @@ class CatalogueIntegrationTest {
     // ------------------------------------------------------------------ aides
 
     private String creerCoursCompletAvecApercu(String auteur, String titre) {
-        String coursId = creerCours(auteur, titre, "PUBLIC_PAYANT");
+        return creerCoursCompletAvecApercu(auteur, titre, "Informatique", "DEBUTANT");
+    }
+
+    private String creerCoursCompletAvecApercu(String auteur, String titre, String categorie, String niveau) {
+        String coursId = creerCours(auteur, titre, "PUBLIC_PAYANT", categorie, niveau);
         String[] su = sectionEtVideo(auteur, coursId);
         String fichier = rattacherFichierPublic(auteur);
         put(auteur, "/api/catalogue/cours/" + coursId + "/unites/" + su[1] + "/contenu", Map.of("fichierId", fichier))
@@ -280,8 +377,13 @@ class CatalogueIntegrationTest {
     }
 
     private String creerCours(String auteur, String titre, String diffusion) {
+        return creerCours(auteur, titre, diffusion, "Informatique", "DEBUTANT");
+    }
+
+    private String creerCours(String auteur, String titre, String diffusion, String categorie, String niveau) {
         return post(auteur, "/api/catalogue/cours", Map.of("titre", titre, "description",
-                "Adressage et routage", "langue", "fr", "diffusion", diffusion))
+                "Adressage et routage", "langue", "fr", "diffusion", diffusion, "categorie", categorie,
+                "niveau", niveau))
                 .expectStatus().isCreated()
                 .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
     }

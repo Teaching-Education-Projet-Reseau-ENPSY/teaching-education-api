@@ -5,7 +5,10 @@ import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseC
 import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseCase.CreerCoursCommande;
 import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseCase.DescriptifCommande;
 import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseCase.UniteCommande;
+import com.yowyob.teachingeducation.catalogue.domain.EtatVersion;
+import com.yowyob.teachingeducation.catalogue.domain.FiltreEdition;
 import com.yowyob.teachingeducation.catalogue.domain.ModeDiffusion;
+import com.yowyob.teachingeducation.catalogue.domain.Niveau;
 import com.yowyob.teachingeducation.catalogue.domain.Section;
 import com.yowyob.teachingeducation.catalogue.domain.TypeUnite;
 import com.yowyob.teachingeducation.catalogue.domain.Unite;
@@ -56,15 +59,28 @@ public class CoursController {
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "Créer un cours (version 1, brouillon). PRIVE_CAMPUS : formateur ou administrateur + X-Institution-Id")
     public Mono<CoursReponse> creer(@Valid @RequestBody CreerCoursRequete r) {
-        return cours.creer(new CreerCoursCommande(r.titre(), r.description(), langue(r.langue()), r.diffusion()))
+        return cours.creer(new CreerCoursCommande(r.titre(), r.description(), langue(r.langue()), r.diffusion(),
+                        r.categorie(), r.niveau()))
                 .map(CoursReponse::de);
     }
 
     @GetMapping
-    @Operation(summary = "Mes cours publics, chacun avec sa dernière version (cours de campus : /api/catalogue/campus/cours)")
-    public Mono<PageReponse<ResumeReponse.Edition>> mesCours(@RequestParam(required = false) Integer page,
+    @Operation(summary = "Mes cours publics, chacun avec sa dernière version, filtrables par état et diffusion "
+            + "(cours de campus : /api/catalogue/campus/cours)")
+    public Mono<PageReponse<ResumeReponse.Edition>> mesCours(@RequestParam(required = false) EtatVersion etat,
+            @RequestParam(required = false) ModeDiffusion diffusion,
+            @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer taille) {
-        return cours.mesCours(PageDemandee.de(page, taille)).map(p -> p.map(ResumeReponse.Edition::de));
+        return cours.mesCours(new FiltreEdition(etat, diffusion), PageDemandee.de(page, taille))
+                .map(p -> p.map(ResumeReponse.Edition::de));
+    }
+
+    @GetMapping("/{coursId}/decisions")
+    @Operation(summary = "Historique de revue du cours (soumissions, publications, refus, retraits), le plus récent d'abord")
+    public Mono<PageReponse<DecisionReponse>> decisions(@PathVariable UUID coursId,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer taille) {
+        return cours.decisions(coursId, PageDemandee.de(page, taille)).map(p -> p.map(DecisionReponse::de));
     }
 
     @GetMapping("/{coursId}")
@@ -74,9 +90,10 @@ public class CoursController {
     }
 
     @PutMapping("/{coursId}/descriptif")
-    @Operation(summary = "Modifier titre, description et langue de la version en cours d'édition")
+    @Operation(summary = "Modifier titre, description, langue, catégorie et niveau de la version en cours d'édition")
     public Mono<CoursReponse> decrire(@PathVariable UUID coursId, @Valid @RequestBody DescriptifRequete r) {
-        return cours.decrire(coursId, new DescriptifCommande(r.titre(), r.description(), langue(r.langue())))
+        return cours.decrire(coursId, new DescriptifCommande(r.titre(), r.description(), langue(r.langue()),
+                r.categorie(), r.niveau()))
                 .map(CoursReponse::de);
     }
 
@@ -87,7 +104,8 @@ public class CoursController {
     }
 
     @PostMapping("/{coursId}/soumission")
-    @Operation(summary = "Soumettre la dernière version à la revue (elle doit être complète) ; elle n'est plus modifiable ensuite")
+    @Operation(summary = "Soumettre la dernière version à la revue (elle doit être complète ; cours public : catégorie "
+            + "et niveau exigés) ; elle n'est plus modifiable ensuite ; publie catalogue.revue.demandee")
     public Mono<CoursReponse> soumettre(@PathVariable UUID coursId) {
         return cours.soumettre(coursId).map(CoursReponse::de);
     }
@@ -182,13 +200,17 @@ public class CoursController {
             @NotBlank(message = "Le titre est obligatoire.") @Size(max = VersionCours.TITRE_MAX) String titre,
             @Size(max = VersionCours.DESCRIPTION_MAX) String description,
             @Pattern(regexp = "[a-z]{2}", message = "La langue est un code de deux lettres minuscules (fr, en).") String langue,
-            @NotNull(message = "Le mode de diffusion est obligatoire.") ModeDiffusion diffusion) {
+            @NotNull(message = "Le mode de diffusion est obligatoire.") ModeDiffusion diffusion,
+            @Size(max = VersionCours.CATEGORIE_MAX) String categorie,
+            Niveau niveau) {
     }
 
     public record DescriptifRequete(
             @NotBlank(message = "Le titre est obligatoire.") @Size(max = VersionCours.TITRE_MAX) String titre,
             @Size(max = VersionCours.DESCRIPTION_MAX) String description,
-            @Pattern(regexp = "[a-z]{2}", message = "La langue est un code de deux lettres minuscules (fr, en).") String langue) {
+            @Pattern(regexp = "[a-z]{2}", message = "La langue est un code de deux lettres minuscules (fr, en).") String langue,
+            @Size(max = VersionCours.CATEGORIE_MAX) String categorie,
+            Niveau niveau) {
     }
 
     public record DiffusionRequete(@NotNull(message = "Le mode de diffusion est obligatoire.") ModeDiffusion diffusion) {

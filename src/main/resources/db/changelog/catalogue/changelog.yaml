@@ -176,3 +176,88 @@ databaseChangeLog:
         - dropTable: { tableName: catalogue_section }
         - dropTable: { tableName: catalogue_cours_version }
         - dropTable: { tableName: catalogue_cours }
+
+  - changeSet:
+      id: catalogue-002-moderation-recherche
+      author: M6
+      changes:
+        # ---------------------------------------------------------------- descriptif et revue
+        - addColumn:
+            tableName: catalogue_cours_version
+            columns:
+              - column: { name: categorie, type: varchar(60) }
+              - column: { name: niveau, type: varchar(14) }
+              # Date de la dernière soumission : ordre des files de revue (TE-08-07).
+              - column: { name: soumise_le, type: timestamp with time zone }
+        - sql:
+            sql: >-
+              ALTER TABLE catalogue_cours_version ADD CONSTRAINT ck_catalogue_version_niveau
+              CHECK (niveau IS NULL OR niveau IN ('DEBUTANT', 'INTERMEDIAIRE', 'AVANCE'))
+        # Versions déjà en revue avant ce changeSet : date de soumission inconnue, on reprend leur création.
+        - sql:
+            sql: UPDATE catalogue_cours_version SET soumise_le = cree_le WHERE etat = 'EN_REVUE'
+        - sql:
+            sql: >-
+              ALTER TABLE catalogue_cours_version ADD CONSTRAINT ck_catalogue_version_soumission
+              CHECK (etat <> 'EN_REVUE' OR soumise_le IS NOT NULL)
+        - sql:
+            sql: >-
+              CREATE INDEX ix_catalogue_version_revue ON catalogue_cours_version (soumise_le)
+              WHERE etat = 'EN_REVUE'
+        - sql:
+            sql: >-
+              CREATE INDEX ix_catalogue_version_categorie ON catalogue_cours_version (lower(categorie))
+              WHERE etat = 'PUBLIE'
+        # Recherche : la catégorie entre dans le document. Expression reprise À L'IDENTIQUE par
+        # CoursRepositoryAdapter.
+        - sql:
+            sql: DROP INDEX ix_catalogue_version_recherche
+        - sql:
+            sql: >-
+              CREATE INDEX ix_catalogue_version_recherche ON catalogue_cours_version
+              USING gin (to_tsvector('french', titre || ' ' || description || ' ' || coalesce(categorie, '')))
+              WHERE etat = 'PUBLIE'
+
+        # ---------------------------------------------------------------- historique des décisions
+        - createTable:
+            tableName: catalogue_decision
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column:
+                  name: cours_id
+                  type: uuid
+                  constraints: { nullable: false, foreignKeyName: fk_catalogue_decision_cours, references: catalogue_cours(id) }
+              - column: { name: numero, type: int, constraints: { nullable: false } }
+              - column: { name: decision, type: varchar(10), constraints: { nullable: false } }
+              - column: { name: motif, type: varchar(1000) }
+              - column: { name: acteur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: decide_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - sql:
+            sql: >-
+              ALTER TABLE catalogue_decision ADD CONSTRAINT ck_catalogue_decision_type
+              CHECK (decision IN ('SOUMISE', 'PUBLIEE', 'REFUSEE', 'RETIREE'))
+        - sql:
+            sql: >-
+              ALTER TABLE catalogue_decision ADD CONSTRAINT ck_catalogue_decision_motif
+              CHECK (decision NOT IN ('REFUSEE', 'RETIREE') OR motif IS NOT NULL)
+        - createIndex:
+            tableName: catalogue_decision
+            indexName: ix_catalogue_decision_cours
+            columns:
+              - column: { name: cours_id }
+              - column: { name: decide_le, descending: true }
+      rollback:
+        - dropTable: { tableName: catalogue_decision }
+        - sql:
+            sql: DROP INDEX IF EXISTS ix_catalogue_version_recherche
+        - sql:
+            sql: >-
+              CREATE INDEX ix_catalogue_version_recherche ON catalogue_cours_version
+              USING gin (to_tsvector('french', titre || ' ' || description)) WHERE etat = 'PUBLIE'
+        - sql:
+            sql: DROP INDEX IF EXISTS ix_catalogue_version_categorie
+        - sql:
+            sql: DROP INDEX IF EXISTS ix_catalogue_version_revue
+        - dropColumn: { tableName: catalogue_cours_version, columnName: soumise_le }
+        - dropColumn: { tableName: catalogue_cours_version, columnName: niveau }
+        - dropColumn: { tableName: catalogue_cours_version, columnName: categorie }

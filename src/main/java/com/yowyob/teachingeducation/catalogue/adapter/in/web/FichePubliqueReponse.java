@@ -13,11 +13,12 @@ import java.util.UUID;
  * et sans identité de l'auteur. Le prix est fourni par le module vente.
  */
 public record FichePubliqueReponse(UUID id, String diffusion, int version, String titre, String description,
-        String langue, Instant publieeLe, List<SectionPublique> sections) {
+        String langue, String categorie, String niveau, Instant publieeLe, List<SectionPublique> sections) {
 
     static FichePubliqueReponse de(FichePublique f) {
         return new FichePubliqueReponse(f.cours().id(), f.cours().diffusion().name(), f.version().numero(),
-                f.version().titre(), f.version().description(), f.version().langue(), f.version().publieeLe(),
+                f.version().titre(), f.version().description(), f.version().langue(), f.version().categorie(),
+                f.version().niveau() == null ? null : f.version().niveau().name(), f.version().publieeLe(),
                 f.version().sections().stream().map(SectionPublique::de).toList());
     }
 

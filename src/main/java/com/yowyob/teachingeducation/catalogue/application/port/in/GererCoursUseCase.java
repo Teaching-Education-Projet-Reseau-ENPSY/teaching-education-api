@@ -1,7 +1,10 @@
 package com.yowyob.teachingeducation.catalogue.application.port.in;
 
 import com.yowyob.teachingeducation.catalogue.domain.Cours;
+import com.yowyob.teachingeducation.catalogue.domain.Decision;
+import com.yowyob.teachingeducation.catalogue.domain.FiltreEdition;
 import com.yowyob.teachingeducation.catalogue.domain.ModeDiffusion;
+import com.yowyob.teachingeducation.catalogue.domain.Niveau;
 import com.yowyob.teachingeducation.catalogue.domain.ResumeCours;
 import com.yowyob.teachingeducation.catalogue.domain.TypeUnite;
 import com.yowyob.teachingeducation.catalogue.domain.VersionCours;
@@ -32,13 +35,19 @@ public interface GererCoursUseCase {
     Mono<CoursDetail> creer(CreerCoursCommande commande);
 
     /** « Mes cours » : les cours PUBLICS de l'utilisateur courant, chacun avec sa dernière version. */
-    Mono<PageReponse<ResumeCours>> mesCours(PageDemandee page);
+    Mono<PageReponse<ResumeCours>> mesCours(FiltreEdition filtre, PageDemandee page);
 
     /**
      * Cours privés de l'institution courante ({@code X-Institution-Id}), chacun avec sa dernière
      * version : tous pour un administrateur, les siens pour un formateur.
      */
-    Mono<PageReponse<ResumeCours>> coursDuCampus(PageDemandee page);
+    Mono<PageReponse<ResumeCours>> coursDuCampus(FiltreEdition filtre, PageDemandee page);
+
+    /**
+     * Historique de revue du cours (soumissions et décisions), du plus récent au plus ancien : pour
+     * l'auteur, ou un administrateur du campus pour un cours de campus.
+     */
+    Mono<PageReponse<Decision>> decisions(UUID coursId, PageDemandee page);
 
     /** @param numeroVersion version voulue, ou {@code null} pour la dernière */
     Mono<CoursDetail> consulter(UUID coursId, Integer numeroVersion);
@@ -85,10 +94,20 @@ public interface GererCoursUseCase {
     record CoursDetail(Cours cours, VersionCours version) {
     }
 
-    record CreerCoursCommande(String titre, String description, String langue, ModeDiffusion diffusion) {
+    /** {@code categorie} et {@code niveau} : facultatifs au brouillon, exigés à la soumission d'un cours public. */
+    record CreerCoursCommande(String titre, String description, String langue, ModeDiffusion diffusion,
+            String categorie, Niveau niveau) {
+
+        public CreerCoursCommande(String titre, String description, String langue, ModeDiffusion diffusion) {
+            this(titre, description, langue, diffusion, null, null);
+        }
     }
 
-    record DescriptifCommande(String titre, String description, String langue) {
+    record DescriptifCommande(String titre, String description, String langue, String categorie, Niveau niveau) {
+
+        public DescriptifCommande(String titre, String description, String langue) {
+            this(titre, description, langue, null, null);
+        }
     }
 
     record UniteCommande(String titre, TypeUnite type, boolean obligatoire, boolean telechargeable, boolean apercu,

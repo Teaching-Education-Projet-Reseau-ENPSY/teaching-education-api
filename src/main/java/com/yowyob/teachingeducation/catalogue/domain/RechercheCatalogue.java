@@ -8,8 +8,12 @@ package com.yowyob.teachingeducation.catalogue.domain;
  * @param texte     mots-clés, cherchés en plein texte (français) dans le titre et la description
  * @param langue    code de deux lettres
  * @param diffusion PUBLIC_GRATUIT ou PUBLIC_PAYANT
+ * @param categorie égalité sans tenir compte de la casse (TE-09-05)
+ * @param niveau    niveau de la formation (TE-09-05)
+ * @param auteurId  formations d'un auteur : son profil public (TE-09-09)
  */
-public record RechercheCatalogue(String texte, String langue, ModeDiffusion diffusion) {
+public record RechercheCatalogue(String texte, String langue, ModeDiffusion diffusion, String categorie,
+        Niveau niveau, String auteurId) {
 
     public static final int TEXTE_MAX = 200;
 
@@ -25,9 +29,27 @@ public record RechercheCatalogue(String texte, String langue, ModeDiffusion diff
         if (diffusion == ModeDiffusion.PRIVE_CAMPUS) {
             throw new IllegalArgumentException("Le catalogue public ne contient que des formations publiques.");
         }
+        categorie = categorie == null || categorie.isBlank() ? null : categorie.strip().replaceAll("\\s+", " ");
+        if (categorie != null && categorie.length() > VersionCours.CATEGORIE_MAX) {
+            throw new IllegalArgumentException("La catégorie fait au plus " + VersionCours.CATEGORIE_MAX + " caractères.");
+        }
+        auteurId = auteurId == null || auteurId.isBlank() ? null : auteurId.strip();
+        if (auteurId != null && auteurId.length() > 64) {
+            throw new IllegalArgumentException("Identifiant d'auteur invalide.");
+        }
+    }
+
+    /** Texte, langue et diffusion seulement. */
+    public RechercheCatalogue(String texte, String langue, ModeDiffusion diffusion) {
+        this(texte, langue, diffusion, null, null, null);
     }
 
     public static RechercheCatalogue toutes() {
         return new RechercheCatalogue(null, null, null);
+    }
+
+    /** Les mêmes critères, limités à un auteur. */
+    public RechercheCatalogue deAuteur(String auteur) {
+        return new RechercheCatalogue(texte, langue, diffusion, categorie, niveau, auteur);
     }
 }

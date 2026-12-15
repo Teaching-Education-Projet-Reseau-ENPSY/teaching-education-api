@@ -1,8 +1,11 @@
 package com.yowyob.teachingeducation.catalogue.application;
 
 import com.yowyob.teachingeducation.catalogue.application.port.out.CoursRepositoryPort;
+import com.yowyob.teachingeducation.catalogue.domain.CategorieUtilisee;
 import com.yowyob.teachingeducation.catalogue.domain.Cours;
+import com.yowyob.teachingeducation.catalogue.domain.Decision;
 import com.yowyob.teachingeducation.catalogue.domain.EtatVersion;
+import com.yowyob.teachingeducation.catalogue.domain.FiltreEdition;
 import com.yowyob.teachingeducation.catalogue.domain.RechercheCatalogue;
 import com.yowyob.teachingeducation.catalogue.domain.ResumeCours;
 import com.yowyob.teachingeducation.catalogue.domain.VersionCours;
@@ -15,7 +18,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.springframework.dao.OptimisticLockingFailureException;
 import reactor.core.publisher.Flux;
@@ -29,6 +34,7 @@ final class FauxDepot implements CoursRepositoryPort {
 
     private final Map<UUID, Cours> cours = new HashMap<>();
     private final Map<UUID, List<VersionCours>> versions = new HashMap<>();
+    private final List<Decision> decisions = new ArrayList<>();
 
     @Override
     public Mono<Cours> enregistrerCours(Cours c) {
@@ -75,7 +81,8 @@ final class FauxDepot implements CoursRepositoryPort {
 
     private static VersionCours avecRevision(VersionCours v, long revision) {
         return new VersionCours(v.id(), v.coursId(), v.numero(), v.etat(), v.titre(), v.description(), v.langue(),
-                v.sections(), v.motifDecision(), v.creeLe(), v.publieeLe(), revision);
+                v.sections(), v.motifDecision(), v.creeLe(), v.publieeLe(), v.categorie(), v.niveau(), v.soumiseLe(),
+                revision);
     }
 
     @Override
@@ -103,15 +110,23 @@ final class FauxDepot implements CoursRepositoryPort {
 
     // ------------------------------------------------------------------ listes
 
-    /** Approximation de la recherche plein texte : chaque mot doit figurer dans le titre ou la description. */
+    /** Approximation de la recherche plein texte : chaque mot doit figurer dans le titre, la description ou la catégorie. */
     private static Predicate<ResumeCours> repond(RechercheCatalogue r) {
         return resume -> {
-            String document = (resume.titre() + " " + resume.description()).toLowerCase(Locale.ROOT);
+            String document = (resume.titre() + " " + resume.description() + " " + resume.categorie())
+                    .toLowerCase(Locale.ROOT);
             boolean texte = r.texte() == null || Stream.of(r.texte().toLowerCase(Locale.ROOT).split("\\s+"))
                     .allMatch(document::contains);
             return texte && (r.langue() == null || r.langue().equals(resume.langue()))
-                    && (r.diffusion() == null || r.diffusion() == resume.diffusion());
+                    && (r.diffusion() == null || r.diffusion() == resume.diffusion())
+                    && (r.categorie() == null || r.categorie().equalsIgnoreCase(resume.categorie()))
+                    && (r.niveau() == null || r.niveau() == resume.niveau())
+                    && (r.auteurId() == null || r.auteurId().equals(resume.auteurId()));
         };
+    }
+
+    private static Predicate<ResumeCours> filtre(FiltreEdition f) {
+        return r -> (f.etat() == null || f.etat() == r.etat()) && (f.diffusion() == null || f.diffusion() == r.diffusion());
     }
 
     @Override
@@ -126,25 +141,54 @@ final class FauxDepot implements CoursRepositoryPort {
     }
 
     @Override
-    public Flux<ResumeCours> publicsDeAuteur(String auteurId, PageDemandee page) {
-        return page(dernieres(c -> !c.estDuCampus() && c.estDe(auteurId)),
+    public Flux<ResumeCours> publicsDeAuteur(String auteurId, FiltreEdition f, PageDemandee page) {
+        return page(dernieres(c -> !c.estDuCampus() && c.estDe(auteurId)).stream().filter(filtre(f)).toList(),
                 Comparator.comparing(ResumeCours::creeLe).reversed(), page);
     }
 
     @Override
-    public Mono<Long> compterPublicsDeAuteur(String auteurId) {
-        return Mono.just((long) dernieres(c -> !c.estDuCampus() && c.estDe(auteurId)).size());
+    public Mono<Long> compterPublicsDeAuteur(String auteurId, FiltreEdition f) {
+        return Mono.just(dernieres(c -> !c.estDuCampus() && c.estDe(auteurId)).stream().filter(filtre(f)).count());
     }
 
     @Override
-    public Flux<ResumeCours> deInstitution(UUID institutionId, String auteurId, PageDemandee page) {
-        return page(dernieres(campusDe(institutionId, auteurId)), Comparator.comparing(ResumeCours::creeLe).reversed(),
-                page);
+    public Flux<ResumeCours> deInstitution(UUID institutionId, String auteurId, FiltreEdition f, PageDemandee page) {
+        return page(dernieres(campusDe(institutionId, auteurId)).stream().filter(filtre(f)).toList(),
+                Comparator.comparing(ResumeCours::creeLe).reversed(), page);
     }
 
     @Override
-    public Mono<Long> compterDeInstitution(UUID institutionId, String auteurId) {
-        return Mono.just((long) dernieres(campusDe(institutionId, auteurId)).size());
+    public Mono<Long> compterDeInstitution(UUID institutionId, String auteurId, FiltreEdition f) {
+        return Mono.just(dernieres(campusDe(institutionId, auteurId)).stream().filter(filtre(f)).count());
+    }
+
+    @Override
+    public Flux<CategorieUtilisee> categoriesPubliques() {
+        Map<String, List<ResumeCours>> parCle = resumes(c -> !c.estDuCampus(), EtatVersion.PUBLIE).stream()
+                .filter(r -> r.categorie() != null)
+                .collect(Collectors.groupingBy(r -> r.categorie().toLowerCase(Locale.ROOT)));
+        return Flux.fromStream(parCle.values().stream()
+                .map(l -> new CategorieUtilisee(l.get(0).categorie(), l.size()))
+                .sorted(Comparator.comparingLong(CategorieUtilisee::formations).reversed()
+                        .thenComparing(CategorieUtilisee::categorie)));
+    }
+
+    @Override
+    public Mono<Decision> enregistrerDecision(Decision decision) {
+        decisions.add(decision);
+        return Mono.just(decision);
+    }
+
+    @Override
+    public Flux<Decision> decisions(UUID coursId, PageDemandee page) {
+        List<Decision> du = new ArrayList<>(decisions.stream().filter(d -> d.coursId().equals(coursId)).toList());
+        java.util.Collections.reverse(du);
+        return Flux.fromStream(du.stream().skip(page.decalage()).limit(page.taille()));
+    }
+
+    @Override
+    public Mono<Long> compterDecisions(UUID coursId) {
+        return Mono.just(decisions.stream().filter(d -> d.coursId().equals(coursId)).count());
     }
 
     private static Predicate<Cours> campusDe(UUID institutionId, String auteurId) {
@@ -156,14 +200,13 @@ final class FauxDepot implements CoursRepositoryPort {
         return versions.entrySet().stream().filter(e -> filtre.test(cours.get(e.getKey()))).map(e -> {
             Cours c = cours.get(e.getKey());
             VersionCours v = e.getValue().stream().max(Comparator.comparingInt(VersionCours::numero)).orElseThrow();
-            return new ResumeCours(c.id(), c.auteurId(), c.institutionId(), c.diffusion(), v.numero(), v.etat(),
-                    v.titre(), v.description(), v.langue(), c.creeLe(), v.publieeLe());
+            return resume(c, v, c.creeLe());
         }).toList();
     }
 
     @Override
     public Flux<ResumeCours> publicsEnRevue(PageDemandee page) {
-        return page(resumes(c -> !c.estDuCampus(), EtatVersion.EN_REVUE), Comparator.comparing(ResumeCours::creeLe),
+        return page(resumes(c -> !c.estDuCampus(), EtatVersion.EN_REVUE), Comparator.comparing(ResumeCours::soumiseLe),
                 page);
     }
 
@@ -175,7 +218,7 @@ final class FauxDepot implements CoursRepositoryPort {
     @Override
     public Flux<ResumeCours> enRevueDeInstitution(UUID institutionId, PageDemandee page) {
         return page(resumes(c -> institutionId.equals(c.institutionId()), EtatVersion.EN_REVUE),
-                Comparator.comparing(ResumeCours::creeLe), page);
+                Comparator.comparing(ResumeCours::soumiseLe), page);
     }
 
     @Override
@@ -190,9 +233,13 @@ final class FauxDepot implements CoursRepositoryPort {
                 return Stream.<ResumeCours>empty();
             }
             return e.getValue().stream().filter(v -> v.etat() == etat)
-                    .map(v -> new ResumeCours(c.id(), c.auteurId(), c.institutionId(), c.diffusion(), v.numero(),
-                            v.etat(), v.titre(), v.description(), v.langue(), v.creeLe(), v.publieeLe()));
+                    .map(v -> resume(c, v, v.creeLe()));
         }).toList();
+    }
+
+    private static ResumeCours resume(Cours c, VersionCours v, Instant creeLe) {
+        return new ResumeCours(c.id(), c.auteurId(), c.institutionId(), c.diffusion(), v.numero(), v.etat(), v.titre(),
+                v.description(), v.langue(), creeLe, v.publieeLe(), v.categorie(), v.niveau(), v.soumiseLe());
     }
 
     private static Flux<ResumeCours> page(List<ResumeCours> tous, Comparator<ResumeCours> ordre, PageDemandee page) {
@@ -211,7 +258,8 @@ final class FauxDepot implements CoursRepositoryPort {
         VersionCours v = derniereVersion(coursId).block();
         remplacer(new VersionCours(v.id(), v.coursId(), v.numero(), etat, v.titre(), v.description(),
                 v.langue(), v.sections(), v.motifDecision(), v.creeLe(),
-                etat == EtatVersion.PUBLIE ? Instant.now() : v.publieeLe(), v.revision()));
+                etat == EtatVersion.PUBLIE ? Instant.now() : v.publieeLe(), v.categorie(), v.niveau(),
+                etat == EtatVersion.EN_REVUE && v.soumiseLe() == null ? Instant.now() : v.soumiseLe(), v.revision()));
     }
 
     List<VersionCours> versionsDe(UUID coursId) {

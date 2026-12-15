@@ -1,5 +1,6 @@
 package com.yowyob.teachingeducation.catalogue.application.port.in;
 
+import com.yowyob.teachingeducation.catalogue.domain.CategorieUtilisee;
 import com.yowyob.teachingeducation.catalogue.domain.Cours;
 import com.yowyob.teachingeducation.catalogue.domain.RechercheCatalogue;
 import com.yowyob.teachingeducation.catalogue.domain.ResumeCours;
@@ -8,6 +9,7 @@ import com.yowyob.teachingeducation.catalogue.domain.VersionCours;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import com.yowyob.teachingeducation.shared.web.PageReponse;
 import java.util.UUID;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
@@ -23,6 +25,9 @@ public interface ConsulterCatalogueUseCase {
      * y a des mots-clés, sinon les plus récentes.
      */
     Mono<PageReponse<ResumeCours>> publiees(RechercheCatalogue criteres, PageDemandee page);
+
+    /** Catégories utilisées par les formations publiques publiées, avec leur nombre de formations. */
+    Flux<CategorieUtilisee> categories();
 
     /** Fiche : descriptif et plan (sections, unités). Aucun contenu n'y figure. */
     Mono<FichePublique> fiche(UUID coursId);

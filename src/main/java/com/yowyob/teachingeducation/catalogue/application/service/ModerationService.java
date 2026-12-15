@@ -4,11 +4,13 @@ import static com.yowyob.teachingeducation.catalogue.application.service.Traduct
 
 import com.yowyob.teachingeducation.catalogue.application.evenement.CoursPublie;
 import com.yowyob.teachingeducation.catalogue.application.evenement.CoursRetire;
+import com.yowyob.teachingeducation.catalogue.application.evenement.RevueDecidee;
 import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseCase.CoursDetail;
 import com.yowyob.teachingeducation.catalogue.application.port.in.ModererCoursUseCase;
 import com.yowyob.teachingeducation.catalogue.application.port.out.CoursRepositoryPort;
 import com.yowyob.teachingeducation.catalogue.application.port.out.JournalPort;
 import com.yowyob.teachingeducation.catalogue.domain.Cours;
+import com.yowyob.teachingeducation.catalogue.domain.Decision;
 import com.yowyob.teachingeducation.catalogue.domain.EtatVersion;
 import com.yowyob.teachingeducation.catalogue.domain.ResumeCours;
 import com.yowyob.teachingeducation.catalogue.domain.VersionCours;
@@ -44,6 +46,7 @@ public class ModerationService implements ModererCoursUseCase {
 
     static final String PUBLIE = "catalogue.cours.publie";
     static final String RETIRE = "catalogue.cours.retire";
+    static final String REVUE_DECIDEE = "catalogue.revue.decidee";
 
     private final ContexteRequete contexte;
     private final CoursRepositoryPort depot;
@@ -88,7 +91,12 @@ public class ModerationService implements ModererCoursUseCase {
 
     @Override
     public Mono<CoursDetail> publier(UUID coursId) {
-        return traduire(decideur(coursId).flatMap(d -> derniere(coursId).flatMap(enRevue -> {
+        return publier(coursId, null);
+    }
+
+    @Override
+    public Mono<CoursDetail> publier(UUID coursId, Long revision) {
+        return traduire(decideur(coursId).flatMap(d -> derniere(coursId, revision).flatMap(enRevue -> {
             VersionCours publiee = enRevue.publier(Instant.now()); // exige l'état EN_REVUE
             Cours cours = d.cours();
             return remplacerLAncienne(coursId)
@@ -96,6 +104,7 @@ public class ModerationService implements ModererCoursUseCase {
                     .flatMap(p -> annoncer(cours, EvenementAPublier.de(PUBLIE,
                             "cours-publie:" + coursId + ":v" + p.numero(), cours.institutionId(),
                             CoursPublie.de(cours, p))).thenReturn(p))
+                    .flatMap(p -> tracer(d, p, Decision.Type.PUBLIEE).thenReturn(p))
                     .flatMap(p -> journal.journaliser(d.acteurId(), "CATALOGUE_COURS_PUBLIE", coursId,
                             "version " + p.numero()).thenReturn(p))
                     .map(p -> new CoursDetail(cours, p));
@@ -104,9 +113,15 @@ public class ModerationService implements ModererCoursUseCase {
 
     @Override
     public Mono<CoursDetail> refuser(UUID coursId, String motif) {
-        return traduire(decideur(coursId).flatMap(d -> derniere(coursId).flatMap(enRevue -> {
+        return refuser(coursId, motif, null);
+    }
+
+    @Override
+    public Mono<CoursDetail> refuser(UUID coursId, String motif, Long revision) {
+        return traduire(decideur(coursId).flatMap(d -> derniere(coursId, revision).flatMap(enRevue -> {
             VersionCours refusee = enRevue.refuser(motif); // exige EN_REVUE et un motif
             return depot.enregistrerEtat(refusee)
+                    .flatMap(r -> tracer(d, r, Decision.Type.REFUSEE).thenReturn(r))
                     .flatMap(r -> journal.journaliser(d.acteurId(), "CATALOGUE_COURS_REFUSE", coursId,
                             "version " + r.numero() + " : " + r.motifDecision()).thenReturn(r))
                     .map(r -> new CoursDetail(d.cours(), r));
@@ -121,6 +136,7 @@ public class ModerationService implements ModererCoursUseCase {
                     VersionCours retiree = publiee.retirer(motif); // exige PUBLIE et un motif
                     Cours cours = d.cours();
                     return depot.enregistrerEtat(retiree)
+                            .flatMap(r -> tracer(d, r, Decision.Type.RETIREE).thenReturn(r))
                             .flatMap(r -> annoncer(cours, EvenementAPublier.de(RETIRE,
                                     "cours-retire:" + coursId + ":v" + r.numero(), cours.institutionId(),
                                     new CoursRetire(coursId, r.numero(), r.motifDecision(), cours.diffusion().name(),
@@ -146,6 +162,28 @@ public class ModerationService implements ModererCoursUseCase {
     private Mono<VersionCours> derniere(UUID coursId) {
         return depot.derniereVersion(coursId)
                 .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Version introuvable.")));
+    }
+
+    /** La dernière version, si elle est encore à la révision examinée par le modérateur (TE-08-08). */
+    private Mono<VersionCours> derniere(UUID coursId, Long revision) {
+        return derniere(coursId).flatMap(v -> revision == null || revision == v.revision() ? Mono.just(v)
+                : Mono.error(new Erreurs.Conflit("REVISION_DEPASSEE",
+                        "La version a changé depuis votre examen : rechargez-la avant de décider.")));
+    }
+
+    /**
+     * Historique de revue et événement {@code catalogue.revue.decidee} (notification de l'auteur), dans
+     * la transaction de la décision, pour tous les cours.
+     */
+    private Mono<Void> tracer(Decideur d, VersionCours v, Decision.Type type) {
+        Cours cours = d.cours();
+        return depot.enregistrerDecision(Decision.de(v, type, d.acteurId()))
+                .flatMap(decision -> evenements.publier(EvenementAPublier.de(REVUE_DECIDEE,
+                        "revue-decidee:" + decision.id(),
+                        cours.institutionId(),
+                        new RevueDecidee(cours.id(), v.numero(), type.name(), decision.motif(), cours.auteurId(),
+                                cours.institutionId(), v.titre(), decision.decideLe()))))
+                .then();
     }
 
     /**

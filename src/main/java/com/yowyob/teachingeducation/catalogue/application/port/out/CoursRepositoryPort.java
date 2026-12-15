@@ -1,6 +1,9 @@
 package com.yowyob.teachingeducation.catalogue.application.port.out;
 
+import com.yowyob.teachingeducation.catalogue.domain.CategorieUtilisee;
 import com.yowyob.teachingeducation.catalogue.domain.Cours;
+import com.yowyob.teachingeducation.catalogue.domain.Decision;
+import com.yowyob.teachingeducation.catalogue.domain.FiltreEdition;
 import com.yowyob.teachingeducation.catalogue.domain.RechercheCatalogue;
 import com.yowyob.teachingeducation.catalogue.domain.ResumeCours;
 import com.yowyob.teachingeducation.catalogue.domain.VersionCours;
@@ -62,20 +65,31 @@ public interface CoursRepositoryPort {
     Mono<Long> compterPublicsPublies(RechercheCatalogue criteres);
 
     /** Cours PUBLICS d'un auteur, avec leur dernière version, du plus récent au plus ancien. */
-    Flux<ResumeCours> publicsDeAuteur(String auteurId, PageDemandee page);
+    Flux<ResumeCours> publicsDeAuteur(String auteurId, FiltreEdition filtre, PageDemandee page);
 
-    Mono<Long> compterPublicsDeAuteur(String auteurId);
+    Mono<Long> compterPublicsDeAuteur(String auteurId, FiltreEdition filtre);
 
     /**
      * Cours privés d'UNE institution, avec leur dernière version, du plus récent au plus ancien.
      *
      * @param auteurId {@code null} pour tous les cours de l'institution, sinon ceux de cet auteur
      */
-    Flux<ResumeCours> deInstitution(UUID institutionId, String auteurId, PageDemandee page);
+    Flux<ResumeCours> deInstitution(UUID institutionId, String auteurId, FiltreEdition filtre, PageDemandee page);
 
-    Mono<Long> compterDeInstitution(UUID institutionId, String auteurId);
+    Mono<Long> compterDeInstitution(UUID institutionId, String auteurId, FiltreEdition filtre);
 
-    /** Cours publics dont la dernière version attend la modération, du plus ancien au plus récent. */
+    /** Catégories des formations publiques publiées, de la plus fournie à la moins fournie. */
+    Flux<CategorieUtilisee> categoriesPubliques();
+
+    /** Ajoute une ligne à l'historique de revue (jamais modifiée ensuite). */
+    Mono<Decision> enregistrerDecision(Decision decision);
+
+    /** Historique de revue d'un cours, du plus récent au plus ancien. */
+    Flux<Decision> decisions(UUID coursId, PageDemandee page);
+
+    Mono<Long> compterDecisions(UUID coursId);
+
+    /** Cours publics dont la dernière version attend la modération, de la plus ancienne soumission à la plus récente. */
     Flux<ResumeCours> publicsEnRevue(PageDemandee page);
 
     Mono<Long> compterPublicsEnRevue();

@@ -8,6 +8,7 @@ import com.yowyob.teachingeducation.catalogue.application.service.CatalogueServi
 import com.yowyob.teachingeducation.catalogue.application.service.CoursService;
 import com.yowyob.teachingeducation.catalogue.application.service.ModerationService;
 import com.yowyob.teachingeducation.catalogue.domain.ModeDiffusion;
+import com.yowyob.teachingeducation.catalogue.domain.Niveau;
 import com.yowyob.teachingeducation.catalogue.domain.TypeUnite;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
 import com.yowyob.teachingeducation.shared.isolation.InstitutionCouranteFilter;
@@ -34,7 +35,7 @@ abstract class CatalogueTestBase {
     final FauxJournal journal = new FauxJournal();
     final FauxFichiers fichiers = new FauxFichiers();
     private final ContexteRequete contexte = new ContexteRequete(autorisations);
-    final CoursService service = new CoursService(contexte, depot, fichiers);
+    final CoursService service = new CoursService(contexte, depot, fichiers, evenements);
     final ModerationService moderation = new ModerationService(contexte, depot, evenements, journal);
     final CatalogueService catalogue = new CatalogueService(depot, fichiers);
 
@@ -59,7 +60,7 @@ abstract class CatalogueTestBase {
     // ------------------------------------------------------------------ commandes
 
     static CreerCoursCommande creation(ModeDiffusion diffusion) {
-        return new CreerCoursCommande("Réseaux IP", "Intro", "fr", diffusion);
+        return new CreerCoursCommande("Réseaux IP", "Intro", "fr", diffusion, "Informatique", Niveau.DEBUTANT);
     }
 
     static UniteCommande video(boolean apercu) {

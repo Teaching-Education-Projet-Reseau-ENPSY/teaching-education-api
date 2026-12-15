@@ -36,8 +36,19 @@ public interface ModererCoursUseCase {
      */
     Mono<CoursDetail> publier(UUID coursId);
 
+    /**
+     * Comme {@link #publier(UUID)}, sur la révision examinée (TE-08-08) : si la version a changé depuis
+     * (refusée puis corrigée et resoumise par exemple), 409 {@code REVISION_DEPASSEE} et rien n'est décidé.
+     *
+     * @param revision {@code null} pour ne pas contrôler
+     */
+    Mono<CoursDetail> publier(UUID coursId, Long revision);
+
     /** Refuse la version en revue, avec motif obligatoire ; l'auteur la corrige puis la soumet de nouveau. */
     Mono<CoursDetail> refuser(UUID coursId, String motif);
+
+    /** Comme {@link #refuser(UUID, String)}, sur la révision examinée ; {@code null} pour ne pas contrôler. */
+    Mono<CoursDetail> refuser(UUID coursId, String motif, Long revision);
 
     /**
      * Retire la version publiée, avec motif obligatoire : le cours quitte le catalogue, ses

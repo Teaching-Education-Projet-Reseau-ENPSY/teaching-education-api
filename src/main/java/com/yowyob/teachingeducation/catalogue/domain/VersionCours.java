@@ -22,17 +22,22 @@ import java.util.stream.IntStream;
  *
  * @param motifDecision motif du dernier refus ou retrait, sinon {@code null}
  * @param publieeLe     date de publication, sinon {@code null}
+ * @param categorie     catégorie libre (filtre du catalogue), {@code null} tant que l'auteur ne l'a pas
+ *                      donnée ; obligatoire pour soumettre un cours public
+ * @param niveau        niveau de la formation ; obligatoire pour soumettre un cours public
+ * @param soumiseLe     date de la dernière soumission (ordre des files de revue), effacée au refus
  * @param revision      révision lue en base (verrou optimiste) : un enregistrement fondé sur une
  *                      révision dépassée est refusé (409 {@code MODIFICATION_CONCURRENTE}) ; 0 pour
  *                      une version pas encore enregistrée
  */
 public record VersionCours(UUID id, UUID coursId, int numero, EtatVersion etat, String titre, String description,
         String langue, List<Section> sections, String motifDecision, Instant creeLe, Instant publieeLe,
-        long revision) {
+        String categorie, Niveau niveau, Instant soumiseLe, long revision) {
 
     public static final int TITRE_MAX = 200;
     public static final int DESCRIPTION_MAX = 4000;
     public static final int MOTIF_MAX = 1000;
+    public static final int CATEGORIE_MAX = 60;
     // Bornes techniques proposées (borner les réponses et la mémoire) ; à ajuster avec l'équipe.
     public static final int SECTIONS_MAX = 100;
     public static final int UNITES_PAR_SECTION_MAX = 100;
@@ -51,18 +56,28 @@ public record VersionCours(UUID id, UUID coursId, int numero, EtatVersion etat, 
             throw new IllegalArgumentException("La langue est un code de deux lettres minuscules (fr, en…).");
         }
         sections = List.copyOf(sections == null ? List.of() : sections);
+        categorie = categorie == null || categorie.isBlank() ? null : categorie.strip().replaceAll("\\s+", " ");
+        if (categorie != null && categorie.length() > CATEGORIE_MAX) {
+            throw new IllegalArgumentException("La catégorie fait au plus " + CATEGORIE_MAX + " caractères.");
+        }
     }
 
     /** Version pas encore enregistrée (révision 0). */
     public VersionCours(UUID id, UUID coursId, int numero, EtatVersion etat, String titre, String description,
             String langue, List<Section> sections, String motifDecision, Instant creeLe, Instant publieeLe) {
-        this(id, coursId, numero, etat, titre, description, langue, sections, motifDecision, creeLe, publieeLe, 0L);
+        this(id, coursId, numero, etat, titre, description, langue, sections, motifDecision, creeLe, publieeLe, null,
+                null, null, 0L);
     }
 
     /** Première version d'un nouveau cours : un brouillon vide. */
     public static VersionCours premiere(UUID coursId, String titre, String description, String langue) {
+        return premiere(coursId, titre, description, langue, null, null);
+    }
+
+    public static VersionCours premiere(UUID coursId, String titre, String description, String langue,
+            String categorie, Niveau niveau) {
         return new VersionCours(UUID.randomUUID(), coursId, 1, EtatVersion.BROUILLON, titre, description, langue,
-                List.of(), null, Instant.now(), null);
+                List.of(), null, Instant.now(), null, categorie, niveau, null, 0L);
     }
 
     public boolean modifiable() {
@@ -72,9 +87,14 @@ public record VersionCours(UUID id, UUID coursId, int numero, EtatVersion etat, 
     // ------------------------------------------------------------------ descriptif
 
     public VersionCours decrire(String nouveauTitre, String nouvelleDescription, String nouvelleLangue) {
+        return decrire(nouveauTitre, nouvelleDescription, nouvelleLangue, categorie, niveau);
+    }
+
+    public VersionCours decrire(String nouveauTitre, String nouvelleDescription, String nouvelleLangue,
+            String nouvelleCategorie, Niveau nouveauNiveau) {
         exigerModifiable();
         return new VersionCours(id, coursId, numero, etat, nouveauTitre, nouvelleDescription, nouvelleLangue, sections,
-                motifDecision, creeLe, publieeLe, revision);
+                motifDecision, creeLe, publieeLe, nouvelleCategorie, nouveauNiveau, soumiseLe, revision);
     }
 
     // ------------------------------------------------------------------ sections
@@ -225,43 +245,57 @@ public record VersionCours(UUID id, UUID coursId, int numero, EtatVersion etat, 
         List<Section> copie = sections.stream()
                 .map(s -> new Section(UUID.randomUUID(), s.titre(), s.ordre(), s.unites())).toList();
         return new VersionCours(UUID.randomUUID(), coursId, numero + 1, EtatVersion.BROUILLON, titre, description,
-                langue, copie, null, Instant.now(), null);
+                langue, copie, null, Instant.now(), null, categorie, niveau, null, 0L);
     }
 
     // ------------------------------------------------------------------ transitions (cycle de publication)
 
-    /** BROUILLON ou REFUSE → EN_REVUE, si la version est complète. */
+    /** BROUILLON ou REFUSE → EN_REVUE, si la version est complète (descriptif non exigé). */
     public VersionCours soumettre() {
+        return soumettre(false, Instant.now());
+    }
+
+    /**
+     * BROUILLON ou REFUSE → EN_REVUE, si la version est complète. Un cours public doit aussi avoir sa
+     * catégorie et son niveau : ce sont les filtres du catalogue (TE-09-05).
+     */
+    public VersionCours soumettre(boolean descriptifExige, Instant maintenant) {
         exigerModifiable();
-        List<String> manquants = elementsManquants();
+        List<String> manquants = new ArrayList<>(elementsManquants());
+        if (descriptifExige && categorie == null) {
+            manquants.add("La catégorie est requise pour un cours public.");
+        }
+        if (descriptifExige && niveau == null) {
+            manquants.add("Le niveau est requis pour un cours public.");
+        }
         if (!manquants.isEmpty()) {
             throw new ViolationRegle("COURS_INCOMPLET", "Le cours est incomplet : " + String.join(" ", manquants));
         }
-        return avecEtat(EtatVersion.EN_REVUE, null, null);
+        return avecEtat(EtatVersion.EN_REVUE, null, null, maintenant);
     }
 
     /** EN_REVUE → PUBLIE. */
     public VersionCours publier(Instant maintenant) {
         exigerEtat(EtatVersion.EN_REVUE);
-        return avecEtat(EtatVersion.PUBLIE, null, maintenant);
+        return avecEtat(EtatVersion.PUBLIE, null, maintenant, soumiseLe);
     }
 
     /** EN_REVUE → REFUSE, avec motif ; l'auteur corrige puis soumet de nouveau. */
     public VersionCours refuser(String motif) {
         exigerEtat(EtatVersion.EN_REVUE);
-        return avecEtat(EtatVersion.REFUSE, motifObligatoire(motif), null);
+        return avecEtat(EtatVersion.REFUSE, motifObligatoire(motif), null, null);
     }
 
     /** PUBLIE → RETIRE, avec motif ; les détenteurs gardent la version qu'ils ont payée. */
     public VersionCours retirer(String motif) {
         exigerEtat(EtatVersion.PUBLIE);
-        return avecEtat(EtatVersion.RETIRE, motifObligatoire(motif), publieeLe);
+        return avecEtat(EtatVersion.RETIRE, motifObligatoire(motif), publieeLe, soumiseLe);
     }
 
     /** PUBLIE → REMPLACEE : une version plus récente vient d'être publiée. */
     public VersionCours remplacer() {
         exigerEtat(EtatVersion.PUBLIE);
-        return avecEtat(EtatVersion.REMPLACEE, null, publieeLe);
+        return avecEtat(EtatVersion.REMPLACEE, null, publieeLe, soumiseLe);
     }
 
     // ------------------------------------------------------------------ interne
@@ -287,14 +321,14 @@ public record VersionCours(UUID id, UUID coursId, int numero, EtatVersion etat, 
         return Textes.obligatoire(motif, MOTIF_MAX, "Le motif");
     }
 
-    private VersionCours avecEtat(EtatVersion nouvelEtat, String motif, Instant publiee) {
+    private VersionCours avecEtat(EtatVersion nouvelEtat, String motif, Instant publiee, Instant soumise) {
         return new VersionCours(id, coursId, numero, nouvelEtat, titre, description, langue, sections, motif, creeLe,
-                publiee, revision);
+                publiee, categorie, niveau, soumise, revision);
     }
 
     private VersionCours avecSections(List<Section> nouvelles) {
         return new VersionCours(id, coursId, numero, etat, titre, description, langue, nouvelles, motifDecision,
-                creeLe, publieeLe, revision);
+                creeLe, publieeLe, categorie, niveau, soumiseLe, revision);
     }
 
     private VersionCours remplacerSection(int index, Section section) {

@@ -12,5 +12,6 @@ import org.springframework.data.relational.core.mapping.Table;
 @PorteeGlobale(raison = "Rattachée à un cours ; l'institution éventuelle est portée par catalogue_cours et le service "
         + "contrôle le cours avant tout accès à ses versions.")
 record VersionEntity(@Id UUID id, UUID coursId, int numero, String etat, String titre, String description,
-        String langue, String motifDecision, Instant creeLe, Instant publieeLe, @Version Long revision) {
+        String langue, String motifDecision, Instant creeLe, Instant publieeLe, String categorie, String niveau,
+        Instant soumiseLe, @Version Long revision) {
 }
