@@ -54,7 +54,7 @@ class InstitutionRepositoryAdapter implements InstitutionRepositoryPort {
     @Override
     public Mono<Institution> mettreAJourSiEtat(
             Institution institution, EtatInstitution etatLu, Instant modifieeLeLue) {
-        Map<String, Object> valeurs = valeursMaj(institution);
+        Map<SqlIdentifier, Object> valeurs = valeursMaj(institution);
         Criteria critere = where("id").is(institution.id())
                 .and("etat").is(etatLu.name())
                 .and("modifiee_le").is(modifieeLeLue);

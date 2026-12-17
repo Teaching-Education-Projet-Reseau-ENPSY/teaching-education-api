@@ -274,8 +274,8 @@ class InstitutionsIntegrationTest {
         assertThat(resultats.stream().filter(Signal::isOnError))
                 .singleElement()
                 .satisfies(signal -> assertThat(signal.getThrowable())
-                        .isInstanceOf(Erreurs.Conflit.class)
-                        .hasMessageContaining("ETAT_MODIFIE"));
+                        .isInstanceOfSatisfying(Erreurs.Conflit.class, conflit ->
+                                assertThat(conflit.code()).isEqualTo("ETAT_MODIFIE")));
         assertThat(depot.trouver(enAttente.id()).block().etat())
                 .isIn(EtatInstitution.VERIFIEE, EtatInstitution.REFUSEE);
     }
@@ -302,8 +302,8 @@ class InstitutionsIntegrationTest {
         assertThat(resultats.stream().filter(Signal::isOnError))
                 .singleElement()
                 .satisfies(signal -> assertThat(signal.getThrowable())
-                        .isInstanceOf(Erreurs.Conflit.class)
-                        .hasMessageContaining("FICHIER_DEJA_RATTACHE"));
+                        .isInstanceOfSatisfying(Erreurs.Conflit.class, conflit ->
+                                assertThat(conflit.code()).isEqualTo("FICHIER_DEJA_RATTACHE")));
     }
 
     @Test
