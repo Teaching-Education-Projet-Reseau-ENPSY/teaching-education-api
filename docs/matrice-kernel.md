@@ -5,10 +5,14 @@ du Kernel et le point d'API qui y répondent, si le besoin est couvert, s'il est
 de repli.
 
 - **Source** : `API_USAGE.md` (points d'API extraits des contrôleurs du Kernel, commit `51a08ae140ae`),
-  cahier des charges v3, répartition du développement.
+  cahier des charges v3, répartition du développement ; guides Yowyob reçus le 17/12/2026, résumés dans
+  `docs/kernel/connexion-sso.md` (connexion) et `docs/kernel/caisse-yowyob.md` (paiement).
 - **Version 1 (9 décembre 2026)** : établie sur la documentation. La colonne « Testé » se remplit en
   lançant la sonde `SondeCapacitesKernelTest` (lecture seule, voir § 3), puis par les tests de chaque
   membre sur son parcours.
+- **Version 1.1 (17 décembre 2026)** : connexion par SSO YowAuth (K01, K04, K01b, K01c) et paiement par
+  la caisse YowYob Payment (K27 à K31), d'après les guides Yowyob. Questions 1 et 2 du § 2 tranchées,
+  questions 8 à 11 ajoutées.
 
 **Couvert** : **Oui** — le point d'API existe et répond au besoin ; **Partiel** — il existe mais une
 partie du besoin reste chez nous ou est à confirmer ; **Non** — aucun point d'API ; **Chez nous** —
@@ -24,10 +28,12 @@ responsable.
 
 | Id | Besoin (exigence) | Membre | Point d'API | Couvert | Testé | Repli |
 |---|---|---|---|---|---|---|
-| K01 | Connexion publique et campus, renouvellement, déconnexion (RF-CPT-01) | M2 | `POST /api/auth/login`, `/refresh`, `/logout`, `/register` ; découverte `/.well-known/openid-configuration` | Oui | Sonde, Parcours | — |
+| K01 | Connexion publique et campus, renouvellement, déconnexion (RF-CPT-01) | M2 | **SSO YowAuth** : `GET {YOWAUTH_URL}/authorize` (code d'autorisation + PKCE), `POST /oauth2/token`, puis `/api/auth/refresh`, `/api/auth/logout` et `GET {YOWAUTH_URL}/logout`. Yowyob interdit désormais aux fronts de gérer eux-mêmes la connexion : `POST /api/auth/login` n'est plus à utiliser par le web | Oui | Parcours | — |
+| K01b | Adresse de retour du web déclarée chez Yowyob | M1 | `PUT /api/client-applications/{id}/redirect-uris` (administrateur de la plateforme Yowyob) | Oui | Parcours | — (sans elle, pas de SSO) |
+| K01c | Passer d'une application Yowyob à l'autre, changer d'organisation | M2 | `GET /api/auth/me/contexts`, `POST /api/auth/switch-context` ; lanceur d'applications | Oui (facultatif pour nous) | — | Lien `/api/auth/sso/start?prompt=select_account` |
 | K02 | Validation des jetons par l'API à chaque requête (RF-CPT-02) | M1 | `GET /.well-known/jwks.json` (signature, émetteur, expiration, tenant) | Oui | Code (clé de test), Sonde | Introspection `POST /oauth2/introspect` |
 | K03 | Profil de l'utilisateur connecté | M2 | `GET /api/users/me` | Oui | Sonde (jeton requis), Parcours | — |
-| K04 | Vérification de l'e-mail, mot de passe oublié (RF-CPT-01) | M2 | `/api/auth/email-verification/*`, `/forgot-password`, `/reset-password` | Oui | Parcours | — |
+| K04 | Création de compte, vérification de l'e-mail, MFA, mot de passe oublié (RF-CPT-01) | M2 | **faits par YowAuth** : bouton « Créer un compte » vers `/api/auth/sso/start?prompt=create` ; le web n'a plus d'écrans pour cela | Oui | Parcours | — |
 | K05 | Création des comptes campus à l'import CSV (RF-INS-02) | M3 | `POST /api/auth/register` | **Partiel** : création au nom de l'application, en masse, et envoi de l'invitation à confirmer | Parcours | Invitation par ORGANIZATION (`/api/employees/invite`) ; sinon inscription de l'étudiant par lien d'invitation chez nous |
 | K05b | Fermer les sessions d'un utilisateur suspendu (CU51) | M9 | aucun ; seul `POST /api/auth/logout` (session courante) | **Non** | — | **En place** : `SuspensionFilter` refuse toute requête (403 `COMPTE_SUSPENDU`), les jetons expirent d'eux-mêmes |
 | K05c | Supprimer le compte d'un utilisateur (CU02, RGPD ; contrat `comptes.yaml`) | M2 | aucun : la spécification (vérifiée le 10/12/2026) n'expose pas de suppression de compte. `DELETE /api/auth/me/spaces/{tenantId}` (après `POST …/deletion-challenge`) supprime un *espace* possédé, pas un compte | **Non** | — | Suppression chez nous : droits clos, données anonymisées, événement `comptes.compte.supprime` ; demande consignée pour le Kernel ; le jeton reste valide jusqu'à son expiration, l'API doit donc refuser les jetons d'un compte supprimé (même mécanisme que K05b) |
@@ -89,11 +95,11 @@ responsable.
 
 | Id | Besoin | Membre | Point d'API | Couvert | Testé | Repli |
 |---|---|---|---|---|---|---|
-| K27 | Session de paiement d'une commande (RF-VTE-03) | M7 | `POST /api/payments/checkout-sessions`, `GET /{id}`, `/cancel` | Oui | Sonde, Parcours | — |
-| K28 | Paiement **Mobile Money** MTN et Orange (RF-VTE-03) | M7 | `POST /api/payments/guest-checkout/{sessionId}/mobile-money` | **Partiel** : opérateurs pris en charge **à confirmer en premier** | Sonde, Parcours | Paiement de test pour le jalon |
-| K29 | Confirmation du paiement et rapprochement (RNF-03) | M7 | `POST /api/payments/orders/callbacks/{provider}` (reçu par le **Kernel**) ; `GET /checkout-sessions/{id}` | **Partiel** : notre API n'est pas appelée par le Kernel | Parcours | **Interrogation** de `GET /checkout-sessions/{id}` (au retour de l'utilisateur, puis toutes les 15 min) ; un état confirmé publie `vente.paiement.confirme` (une seule fois, voir `docs/evenements.md`) |
-| K30 | Portefeuille de chaque vendeur | M8 | `POST /api/payments/wallets`, `GET /wallets/owner/{ownerId}`, `/wallets/visible` | Oui | Sonde | Solde tenu dans notre registre |
-| K31 | Versement au vendeur au-dessus du seuil (RF-VTE-05) | M8 | `/wallets/{id}/payout-numbers/{n}/withdrawals` (+ `/challenge`) | **Partiel** : défi (MFA) à faire par l'utilisateur | Parcours | Versement manuel avec preuve du prestataire (prévu par la conception) |
+| K27 | Session de paiement d'une commande (RF-VTE-03) | M7 | `POST /api/payments/checkout-sessions` avec `merchantOrganizationId` et `items[]` (le Kernel calcule le total, `XAF` seulement) ; réponse `data.session.id` et `data.checkoutUrl` ; `GET /checkout-sessions/{id}` | Oui | Sonde, Parcours | — |
+| K28 | Règlement par l'acheteur (RF-VTE-03) | M7 | page **YowYob Payment** (`checkoutUrl`, en popup ou redirection) : l'acheteur paie **avec son portefeuille** ; le mobile money (MyCoolPay) ne sert qu'à recharger ce portefeuille. Le débit direct `guest-checkout/{id}/mobile-money` n'est pas dans le guide | Oui | Parcours | Paiement simulé (`VENTE_MODE_PAIEMENT=SIMULE`) pour le développement |
+| K29 | Confirmation du paiement et rapprochement (RNF-03) | M7 | rappel `webhookUrl` (`checkout.session.paid` / `cancelled`, **non signé**, https public) et message navigateur `yowyob-checkout` ; puis **relecture obligatoire** `GET /checkout-sessions/{id}` | Oui | Parcours | Interrogation de `GET /checkout-sessions/{id}` (au retour de l'utilisateur, puis toutes les 15 min) ; seul un état `PAID` relu, avec montant, devise, référence et vendeur attendus, publie `vente.paiement.confirme` (une seule fois, voir `docs/evenements.md`) |
+| K30 | Encaissement par le vendeur | M8 | aucun appel : le Kernel **transfère directement** le montant au portefeuille de l'organisation vendeuse (`merchantOrganizationId`) | Oui | Parcours | — ; notre registre ne fait que constater les ventes (voir question 10) |
+| K31 | Versement au vendeur au-dessus du seuil (RF-VTE-05) | M8 | retrait par le vendeur depuis son portefeuille Yowyob | **Partiel** : le vendeur encaisse déjà tout, la commission de la plateforme n'est pas prélevée (question 10) | Parcours | Commission facturée à part au vendeur |
 | K32 | Séquestre éventuel | M8 | `/api/payments/escrows` | Oui (facultatif) | Sonde | — |
 | K33 | Tarification dégressive de nos cours | M7 | (`/api/admin/commerce/bundle-discounts` vise les services Yowyob, pas nos cours) | **Chez nous** | Code (tests de propriétés T1–T6) | — |
 | K33b | Remboursement | — | — | **Sans objet** : paiement définitif | — | Conversion en avoir (M8) |
@@ -118,9 +124,10 @@ responsable.
 
 ## 2. Points à faire trancher (titulaire du compte Yowyob ou équipe du Kernel)
 
-1. **Mobile Money (K28)** : MTN et Orange Money sont-ils pris en charge, et en mode test ?
-2. **Confirmation des paiements (K29)** : le Kernel peut-il appeler notre API (webhook) à la
-   confirmation, ou faut-il interroger l'état ?
+1. ~~**Mobile Money (K28)**~~ **Tranché (17/12)** : l'acheteur paie avec son portefeuille Yowyob sur
+   la page de caisse ; le mobile money sert à recharger ce portefeuille (`docs/kernel/caisse-yowyob.md`).
+2. ~~**Confirmation des paiements (K29)**~~ **Tranché (17/12)** : oui, par `webhookUrl` (non signé), à
+   doubler d'une relecture de la session ; l'interrogation reste le filet de sécurité.
 3. **Comptes campus en masse (K05)** : une application peut-elle créer des comptes et envoyer
    l'invitation, sans mot de passe saisi par nous ?
 4. **Droits à demander** : `KYC`, `ORGANIZATION`, `NOTIFICATION` pour la ClientApplication
@@ -131,6 +138,17 @@ responsable.
 7. **Suppression d'un compte (K05c)** : comment supprimer, ou au moins désactiver, le compte Kernel
    d'un utilisateur qui exerce son droit à l'effacement (RGPD) ? Faut-il le demander à l'équipe du
    Kernel au cas par cas ? Et peut-on révoquer toutes ses sessions ?
+8. **Validation des applications (K01, K27)** : nos deux applications (`teaching-education-web-…` et
+   `teaching-education-api-…`) reçoivent un 401 sans corps, comme une clé inventée, avec ou sans tenant
+   (essai de M1, décembre 2026). Le guide de paiement l'explique par une application « pas encore validée » :
+   sont-elles validées, et quel tenant utiliser ?
+9. **Adresses de retour (K01b)** : déclarer `http://localhost:3000/auth/callback` (développement) et
+   l'adresse https de production du web.
+10. **Vendeur et commission (K30, K31)** : l'argent va entièrement à l'organisation désignée
+    (`merchantOrganizationId`), jamais à la plateforme. Quelle organisation désigner pour un **formateur
+    indépendant**, qui n'en a pas ? Et comment la plateforme prélève-t-elle sa commission (RF-VTE-05) ?
+11. **Tenant de l'acheteur (K28)** : l'acheteur doit être connecté dans le tenant de la session. Un
+    apprenant inscrit par YowAuth est-il dans le même tenant que notre application ?
 
 ## 3. Remplir la colonne « Testé »
 
