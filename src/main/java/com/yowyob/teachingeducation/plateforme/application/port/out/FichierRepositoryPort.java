@@ -10,6 +10,8 @@ public interface FichierRepositoryPort {
 
     Mono<Fichier> enregistrer(Fichier fichier);
 
+    Mono<Fichier> rattacherInstitution(Fichier fichier);
+
     Mono<Fichier> trouver(UUID fichierId, UUID institutionId);
 
     Mono<Fichier> trouverPublic(UUID fichierId);

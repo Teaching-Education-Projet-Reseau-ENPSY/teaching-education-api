@@ -235,6 +235,11 @@ class DonneesPersonnellesServiceTest {
         }
 
         @Override
+        public Flux<String> utilisateursPlateforme(RolePlateforme role) {
+            return Flux.empty();
+        }
+
+        @Override
         public Mono<Void> attribuerPlateforme(String utilisateurId, RolePlateforme role) {
             return Mono.error(new UnsupportedOperationException());
         }

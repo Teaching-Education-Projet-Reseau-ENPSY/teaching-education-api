@@ -47,4 +47,11 @@ public record Fichier(UUID id, String kernelFileId, UUID institutionId, String p
     public boolean estProprietaire(String utilisateurId) {
         return proprietaireId.equals(utilisateurId);
     }
+
+    public Fichier rattacherA(UUID institution) {
+        if (institution == null) {
+            throw new IllegalArgumentException("L'institution de rattachement est obligatoire.");
+        }
+        return new Fichier(id, kernelFileId, institution, proprietaireId, usage, nom, typeMime, tailleOctets, creeLe);
+    }
 }
