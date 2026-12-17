@@ -218,7 +218,7 @@ class EvaluationIntegrationTest extends EvaluationTestBase {
                 .expectStatus().isEqualTo(422)
                 .expectBody().jsonPath("$.code").isEqualTo("SEMESTRE_NON_CLOTURE");
 
-        appeler("POST", "/api/evaluation/referentiel/semestres/" + s.semestre() + "/cloturer", "formateur-a",
+        appeler("POST", "/api/evaluation/referentiel/semestres/" + s.semestre() + "/cloturer", "admin-a",
                 institutionA, null).expectStatus().isOk();
         String bulletinId = id(appeler("POST", "/api/evaluation/bulletins", "formateur-a", institutionA, demande)
                 .expectStatus().isCreated());
@@ -243,12 +243,12 @@ class EvaluationIntegrationTest extends EvaluationTestBase {
                 .expectStatus().isOk();
         assertThat(evenementsPublies()).isZero();   // semestre ouvert : pas d'événement
 
-        appeler("POST", "/api/evaluation/referentiel/semestres/" + s.semestre() + "/cloturer", "formateur-a",
+        appeler("POST", "/api/evaluation/referentiel/semestres/" + s.semestre() + "/cloturer", "admin-a",
                 institutionA, null).expectStatus().isOk();
         assertThat(evenementsPublies()).isEqualTo(1);
 
         // la clôture rejouée ne publie rien de plus : même calcul, même clé d'idempotence
-        appeler("POST", "/api/evaluation/referentiel/semestres/" + s.semestre() + "/cloturer", "formateur-a",
+        appeler("POST", "/api/evaluation/referentiel/semestres/" + s.semestre() + "/cloturer", "admin-a",
                 institutionA, null).expectStatus().isOk();
         assertThat(evenementsPublies()).isEqualTo(1);
     }
@@ -266,7 +266,7 @@ class EvaluationIntegrationTest extends EvaluationTestBase {
     void plusieursVersionsDeReglementDeNoteEtDeuxPublicationsNeLeventPas500() {
         Semestre s = publierSemestre(false);
         for (int i = 0; i < 3; i++) {
-            appeler("POST", "/api/evaluation/reglements", "formateur-a", institutionA,
+            appeler("POST", "/api/evaluation/reglements", "admin-a", institutionA,
                     Map.of("programmeVersionId", s.programme(), "seuilValidation", 10))
                     .expectStatus().isCreated();
         }
@@ -285,7 +285,7 @@ class EvaluationIntegrationTest extends EvaluationTestBase {
                 .expectBody().jsonPath("$.versionCourante").isEqualTo(3);
 
         appeler("POST", "/api/evaluation/referentiel/semestres/" + s.semestre() + "/cloturer",
-                "formateur-a", institutionA, null).expectStatus().isOk();
+                "admin-a", institutionA, null).expectStatus().isOk();
 
         var certif = certification.consulterPourCertification(institutionA, "etudiant-a", s.programme(), s.semestre()).block();
         assertThat(certif.moyenneSemestre()).isEqualByComparingTo("14.00");
@@ -308,7 +308,7 @@ class EvaluationIntegrationTest extends EvaluationTestBase {
                 .expectStatus().isOk();
 
         appeler("POST", "/api/evaluation/referentiel/semestres/" + s.semestre() + "/cloturer",
-                "formateur-a", institutionA, null).expectStatus().isOk();
+                "admin-a", institutionA, null).expectStatus().isOk();
 
         var certif = certification.consulterPourCertification(institutionA, "etudiant-a", s.programme(), s.semestre()).block();
         assertThat(certif.moyenneSemestre()).isEqualByComparingTo("7.50");

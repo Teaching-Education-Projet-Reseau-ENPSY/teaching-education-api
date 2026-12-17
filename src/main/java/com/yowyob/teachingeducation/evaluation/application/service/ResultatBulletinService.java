@@ -212,9 +212,12 @@ public class ResultatBulletinService implements GererResultatsBulletinsUseCase, 
     }
 
     private Mono<Boolean> publierResultats(CalculateurMoyennes.ResultatSemestre resultat) {
+        String cleIdempotence = "resultats-publies:" + resultat.institutionId() + ":"
+                + resultat.semestreId() + ":" + resultat.etudiantId() + ":"
+                + sha256Hex(signatureCalcul(resultat).getBytes(StandardCharsets.UTF_8));
         return evenements.publier(EvenementAPublier.de(
                 ResultatsPublies.TYPE,
-                "resultats-publies:" + resultat.calculId(),
+                cleIdempotence,
                 resultat.institutionId(),
                 ResultatsPublies.de(resultat)));
     }

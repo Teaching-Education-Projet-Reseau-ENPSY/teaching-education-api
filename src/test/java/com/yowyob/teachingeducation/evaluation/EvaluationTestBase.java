@@ -140,6 +140,7 @@ abstract class EvaluationTestBase {
         campus.reinitialiser();
         institutionA = UUID.randomUUID();
         institutionB = UUID.randomUUID();
+        autorisations.attribuer(institutionA, "admin-a", RoleCampus.ADMINISTRATEUR).block();
         autorisations.attribuer(institutionA, "formateur-a", RoleCampus.FORMATEUR).block();
         autorisations.attribuer(institutionA, "etudiant-a", RoleCampus.ETUDIANT).block();
         autorisations.attribuer(institutionA, "etudiant-b", RoleCampus.ETUDIANT).block();

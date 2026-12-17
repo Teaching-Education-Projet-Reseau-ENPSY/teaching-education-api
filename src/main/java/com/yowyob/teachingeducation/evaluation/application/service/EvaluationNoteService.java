@@ -95,7 +95,10 @@ public class EvaluationNoteService implements GererEvaluationsNotesUseCase {
     @Override
     public Mono<Evaluation> consulterEvaluation(UUID evaluationId) {
         return contexte.institution()
-                .flatMap(ctx -> trouverEvaluationOu404(evaluationId, ctx.institutionId()));
+                .flatMap(ctx -> trouverEvaluationOu404(evaluationId, ctx.institutionId())
+                        .filter(eval -> estFormateurOuAdmin(ctx)
+                                || eval.statut() != Evaluation.StatutEvaluation.BROUILLON)
+                        .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Évaluation introuvable."))));
     }
 
     @Override

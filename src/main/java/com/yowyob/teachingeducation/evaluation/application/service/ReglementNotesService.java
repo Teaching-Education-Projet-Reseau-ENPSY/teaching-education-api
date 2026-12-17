@@ -25,7 +25,7 @@ public class ReglementNotesService implements GererReglementsNotesUseCase {
 
     @Override
     public Mono<ReglementNotes> creerVersion(CreerReglementCommande commande) {
-        return contexte.institution(RoleCampus.FORMATEUR, RoleCampus.ADMINISTRATEUR)
+        return contexte.institution(RoleCampus.ADMINISTRATEUR)
                 .flatMap(ctx -> reglements.trouverDernier(commande.programmeVersionId(), ctx.institutionId())
                         .map(dernier -> dernier.version() + 1)
                         .defaultIfEmpty(1)

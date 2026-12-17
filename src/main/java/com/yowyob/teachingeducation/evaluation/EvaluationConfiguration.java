@@ -42,4 +42,16 @@ class EvaluationConfiguration {
         return new ContrainteUnicite("uk_eval_quiz_tentative_numero", "TENTATIVE_QUIZ_CONCURRENTE",
                 "Une tentative de quiz simultanée a déjà été enregistrée.");
     }
+
+    @Bean
+    ContrainteUnicite depotTentativeUnique() {
+        return new ContrainteUnicite("uk_eval_depot_tentative", "DEPOT_TENTATIVE_CONCURRENTE",
+                "Un dépôt simultané a déjà été enregistré pour cette tentative.");
+    }
+
+    @Bean
+    ContrainteUnicite depotCourantUnique() {
+        return new ContrainteUnicite("uk_eval_depot_courant", "DEPOT_COURANT_CONCURRENT",
+                "Un autre dépôt courant est déjà en cours d'enregistrement.");
+    }
 }

@@ -376,3 +376,14 @@ databaseChangeLog:
             tableName: evaluation_quiz_tentative
             columnNames: institution_id, evaluation_id, etudiant_id, numero_tentative
             constraintName: uk_eval_quiz_tentative_numero
+
+  - changeSet:
+      id: evaluation-003-depot-contraintes
+      author: M5
+      changes:
+        - addUniqueConstraint:
+            tableName: evaluation_depot
+            columnNames: institution_id, devoir_id, etudiant_id, numero_tentative
+            constraintName: uk_eval_depot_tentative
+        - sql:
+            sql: CREATE UNIQUE INDEX uk_eval_depot_courant ON evaluation_depot (institution_id, devoir_id, etudiant_id) WHERE est_courant = true
