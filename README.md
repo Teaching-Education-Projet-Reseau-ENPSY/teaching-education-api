@@ -13,11 +13,51 @@ Projet généré par Yowyob Initializr.
 
 ## Démarrer
 
+Prérequis : Docker, et **Java 21 avec Maven 3.9** pour les options 1 et 2. Sans Java 21 ni Maven,
+utilisez l'option 3, qui ne demande que Docker.
+
 ```bash
-cp .env.example .env
-mvn test
+cp .env.example .env    # puis renseigner KERNEL_API_KEY (jamais commitée)
+```
+
+Si un port est déjà pris sur votre machine, changez-le dans `.env` :
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `APP_PORT` | `8080` | port de l'API |
+| `DB_PORT` | `5432` | port de la base locale (par exemple `5434` si un PostgreSQL tourne déjà) |
+
+Le frontend doit alors pointer vers le bon port (`TE_API_URL` dans son `.env`).
+
+**Option 1 — tout dans Docker :**
+
+```bash
+docker compose up -d --build    # ou docker-compose up -d --build (Compose v1)
+```
+
+**Option 2 — base dans Docker, API avec Maven :**
+
+```bash
+docker compose up -d postgres
+set -a; . ./.env; set +a
 mvn spring-boot:run
 ```
+
+**Option 3 — base dans Docker, API avec Maven dans un conteneur Java 21 :**
+
+```bash
+docker compose up -d postgres
+docker run --rm -it --network host -v "$PWD":/w -w /w -v "$HOME/.m2":/root/.m2 --env-file .env \
+  maven:3.9-eclipse-temurin-21 mvn -B spring-boot:run
+```
+
+Vérification : `curl localhost:8080/actuator/health` répond `"status":"UP"` (remplacez 8080 par
+votre `APP_PORT`).
+
+Si la construction de l'image échoue avec `Temporary failure in name resolution`, les conteneurs ne
+résolvent pas les noms de domaine. L'option 3 contourne le problème (`--network host`). Pour le
+corriger durablement, ajoutez des serveurs DNS dans `/etc/docker/daemon.json`
+(`{"dns": ["1.1.1.1", "8.8.8.8"]}`), puis redémarrez Docker.
 
 ## Pour les développeurs de l'équipe
 
@@ -35,8 +75,9 @@ Ce que fournit le socle (`shared/`, `kernel/`) :
 
 Documentation interactive : `http://localhost:8080/swagger-ui.html`.
 
-Tests : `mvn test`. Les tests d'intégration démarrent PostgreSQL avec Testcontainers (Docker
-requis, sinon ils sont ignorés).
+Tests : `mvn verify`. Les tests d'intégration démarrent PostgreSQL avec Testcontainers (Docker
+requis, sinon ils sont ignorés). Sans Maven : la commande de l'option 3, avec `mvn -B verify`, en
+ajoutant `-v /var/run/docker.sock:/var/run/docker.sock -e TESTCONTAINERS_HOST_OVERRIDE=localhost`.
 
 ## Kernel
 
