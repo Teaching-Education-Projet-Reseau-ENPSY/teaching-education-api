@@ -150,8 +150,10 @@ public class ResultatBulletinService implements GererResultatsBulletinsUseCase, 
                 .filter(StructureSemestre::cloture)
                 .switchIfEmpty(Mono.error(() -> new Erreurs.RegleMetier("SEMESTRE_NON_CLOTURE",
                         "Les résultats ne sont définitifs qu'une fois le semestre clôturé.")))
-                .then(resultatsBulletins.trouverDernierResultat(institutionId, etudiantId, programmeVersionId, semestreId))
-                .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Résultats introuvables.")))
+                .flatMap(structure -> resultatsBulletins
+                        .trouverDernierResultat(institutionId, etudiantId, programmeVersionId, semestreId)
+                        .filter(res -> structure.clotureLe() == null || !res.calculeLe().isBefore(structure.clotureLe())))
+                .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Résultats définitifs introuvables.")))
                 .map(res -> new ResultatCertification(
                         etudiantId,
                         programmeVersionId,
@@ -165,13 +167,16 @@ public class ResultatBulletinService implements GererResultatsBulletinsUseCase, 
     }
 
     /**
-     * À la clôture d'un semestre, les derniers résultats de chaque étudiant deviennent définitifs :
-     * un événement est publié pour chacun (M6). Rejouée, la clôture ne publie rien de plus.
+     * À la clôture d'un semestre, recalcule chaque étudiant avec le semestre clôturé (les absences
+     * non justifiées valent alors 0), enregistre le résultat définitif, puis publie l'événement
+     * pour M6. Rejouée, la clôture ne publie rien de plus.
      */
     Mono<Void> publierResultatsDuSemestre(StructureSemestre structure) {
         return resultatsBulletins.listerDerniersResultatsSemestre(
                         structure.institutionId(), structure.programmeVersionId(), structure.semestreId())
-                .concatMap(this::publierResultats)
+                .concatMap(ancien -> calculerAvecStructure(structure.institutionId(), ancien.etudiantId(), structure)
+                        .flatMap(resultatsBulletins::enregistrerResultat)
+                        .flatMap(recalcule -> publierResultats(recalcule).thenReturn(recalcule)))
                 .then();
     }
 

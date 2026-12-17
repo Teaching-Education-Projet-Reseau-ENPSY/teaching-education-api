@@ -83,7 +83,7 @@ class ResultatBulletinRepositoryAdapter implements ResultatBulletinRepositoryPor
                         .and("semestre_id").is(semestreId))
                         .sort(Sort.by(Sort.Order.desc("calcule_le")))
                         .limit(1))
-                .one()
+                .first()
                 .map(this::versDomaine);
     }
 
@@ -125,7 +125,7 @@ class ResultatBulletinRepositoryAdapter implements ResultatBulletinRepositoryPor
                         .and("statut").is(Bulletin.StatutBulletin.ACTIF.name()))
                         .sort(Sort.by(Sort.Order.desc("version")))
                         .limit(1))
-                .one()
+                .first()
                 .map(ResultatBulletinRepositoryAdapter::versDomaine);
     }
 

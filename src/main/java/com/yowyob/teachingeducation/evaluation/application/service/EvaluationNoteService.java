@@ -137,16 +137,16 @@ public class EvaluationNoteService implements GererEvaluationsNotesUseCase {
                 .flatMap(ctx -> trouverEvaluationOu404(evaluationId, ctx.institutionId())
                         .flatMap(eval -> verifierQuizOuvertAuxEtudiants(ctx, eval)
                                 .then(verifierTentativesRestantes(eval, ctx))
-                                .then(depot.listerQuestionsQuiz(evaluationId, ctx.institutionId()).collectList())
-                                .flatMap(questions -> EvaluationErreurs.executer(() -> {
-                                    Map<UUID, Set<Integer>> map = reponses.stream()
-                                            .collect(Collectors.toMap(
-                                                    ReponseQuizCommande::questionId,
-                                                    r -> r.choixIndices() == null ? Set.of() : r.choixIndices(),
-                                                    (a, b) -> b));
-                                    return TentativeQuiz.autocorriger(
-                                            eval, ctx.utilisateurId(), questions, map, Instant.now());
-                                }))
+                                .flatMap(nbTentatives -> depot.listerQuestionsQuiz(evaluationId, ctx.institutionId()).collectList()
+                                        .flatMap(questions -> EvaluationErreurs.executer(() -> {
+                                            Map<UUID, Set<Integer>> map = reponses.stream()
+                                                    .collect(Collectors.toMap(
+                                                            ReponseQuizCommande::questionId,
+                                                            r -> r.choixIndices() == null ? Set.of() : r.choixIndices(),
+                                                            (a, b) -> b));
+                                            return TentativeQuiz.autocorriger(
+                                                    eval, ctx.utilisateurId(), nbTentatives + 1, questions, map, Instant.now());
+                                        })))
                                 .flatMap(depot::enregistrerTentativeQuiz)
                                 .flatMap(tentative -> enregistrerNoteQuizPubliee(eval, tentative, ctx.utilisateurId())
                                         .thenReturn(tentative))));
@@ -352,7 +352,7 @@ public class EvaluationNoteService implements GererEvaluationsNotesUseCase {
         return verifierInscrit(ctx, eval.matiereId());
     }
 
-    private Mono<Void> verifierTentativesRestantes(Evaluation eval, ContexteInstitution ctx) {
+    private Mono<Integer> verifierTentativesRestantes(Evaluation eval, ContexteInstitution ctx) {
         if (eval.statut() != Evaluation.StatutEvaluation.PUBLIEE) {
             return Mono.error(new Erreurs.Conflit("EVALUATION_NON_OUVERTE",
                     "Ce quiz n'est pas ouvert aux réponses."));
@@ -363,9 +363,9 @@ public class EvaluationNoteService implements GererEvaluationsNotesUseCase {
         }
         return depot.compterTentativesQuiz(eval.id(), ctx.utilisateurId(), ctx.institutionId())
                 .flatMap(nb -> nb >= eval.nombreMaximalTentatives()
-                        ? Mono.<Void>error(new Erreurs.Conflit("TENTATIVES_EPUISEES",
+                        ? Mono.<Integer>error(new Erreurs.Conflit("TENTATIVES_EPUISEES",
                                 "Le nombre maximal de tentatives (" + eval.nombreMaximalTentatives() + ") est atteint."))
-                        : Mono.<Void>empty());
+                        : Mono.just(nb));
     }
 
     private static Mono<Void> verifierFenetre(CreerEvaluationCommande commande) {

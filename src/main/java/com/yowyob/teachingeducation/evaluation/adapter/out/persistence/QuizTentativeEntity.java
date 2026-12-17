@@ -12,6 +12,7 @@ record QuizTentativeEntity(
         UUID institutionId,
         UUID evaluationId,
         String etudiantId,
+        int numeroTentative,
         String reponsesJson,
         BigDecimal scoreObtenu,
         BigDecimal scoreMax,

@@ -2,6 +2,7 @@ package com.yowyob.teachingeducation.evaluation;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.yowyob.teachingeducation.evaluation.application.port.in.ConsulterResultatsPubliesUseCase;
 import com.yowyob.teachingeducation.evaluation.application.port.out.ResultatBulletinRepositoryPort;
 import java.time.Instant;
 import java.util.List;
@@ -19,6 +20,8 @@ class EvaluationIntegrationTest extends EvaluationTestBase {
 
     @Autowired
     ResultatBulletinRepositoryPort resultats;
+    @Autowired
+    ConsulterResultatsPubliesUseCase certification;
     @Autowired
     DatabaseClient base;
 
@@ -257,6 +260,77 @@ class EvaluationIntegrationTest extends EvaluationTestBase {
                         + "AND institution_id = :i")
                 .bind("i", institutionA)
                 .map(ligne -> ligne.get(0, Long.class)).one().block();
+    }
+
+    @Test
+    void plusieursVersionsDeReglementDeNoteEtDeuxPublicationsNeLeventPas500() {
+        Semestre s = publierSemestre(false);
+        for (int i = 0; i < 3; i++) {
+            appeler("POST", "/api/evaluation/reglements", "formateur-a", institutionA,
+                    Map.of("programmeVersionId", s.programme(), "seuilValidation", 10))
+                    .expectStatus().isCreated();
+        }
+        String evalId = creerEvaluation("formateur-a", s, "EXAMEN", Map.of());
+        saisir(evalId, "etudiant-a", 10);
+        appeler("POST", "/api/evaluation/evaluations/" + evalId + "/notes/publier", "formateur-a", institutionA, null)
+                .expectStatus().isOk();
+
+        String noteId = notesVues("formateur-a", evalId).getFirst().get("id").toString();
+        appeler("POST", "/api/evaluation/notes/" + noteId + "/corriger", "formateur-a", institutionA,
+                Map.of("valeurBrute", 12, "statutPresence", "PRESENT", "motif", "1re correction"))
+                .expectStatus().isOk();
+        appeler("POST", "/api/evaluation/notes/" + noteId + "/corriger", "formateur-a", institutionA,
+                Map.of("valeurBrute", 14, "statutPresence", "PRESENT", "motif", "2e correction"))
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.versionCourante").isEqualTo(3);
+
+        appeler("POST", "/api/evaluation/referentiel/semestres/" + s.semestre() + "/cloturer",
+                "formateur-a", institutionA, null).expectStatus().isOk();
+
+        var certif = certification.consulterPourCertification(institutionA, "etudiant-a", s.programme(), s.semestre()).block();
+        assertThat(certif.moyenneSemestre()).isEqualByComparingTo("14.00");
+        assertThat(certif.toutesUesValidees()).isTrue();
+    }
+
+    @Test
+    void laClotureRecalculeLesAbsencesNonJustifieesAvantPublicationPourM6() {
+        Semestre s = publierSemestre(false);
+        String ccId = creerEvaluation("formateur-a", s, "CONTROLE_CONTINU", Map.of("titre", "CC"));
+        String examId = creerEvaluation("formateur-a", s, "EXAMEN", Map.of("titre", "Examen"));
+        saisir(ccId, "etudiant-a", 15);
+        appeler("PUT", "/api/evaluation/evaluations/" + examId + "/notes", "formateur-a", institutionA,
+                Map.of("notes", List.of(Map.of("etudiantId", "etudiant-a", "statutPresence", "ABSENT_NON_JUSTIFIE"))))
+                .expectStatus().isOk();
+
+        appeler("POST", "/api/evaluation/evaluations/" + ccId + "/notes/publier", "formateur-a", institutionA, null)
+                .expectStatus().isOk();
+        appeler("POST", "/api/evaluation/evaluations/" + examId + "/notes/publier", "formateur-a", institutionA, null)
+                .expectStatus().isOk();
+
+        appeler("POST", "/api/evaluation/referentiel/semestres/" + s.semestre() + "/cloturer",
+                "formateur-a", institutionA, null).expectStatus().isOk();
+
+        var certif = certification.consulterPourCertification(institutionA, "etudiant-a", s.programme(), s.semestre()).block();
+        assertThat(certif.moyenneSemestre()).isEqualByComparingTo("7.50");
+        assertThat(certif.toutesUesValidees()).isFalse();
+        assertThat(certif.creditsAcquis()).isZero();
+    }
+
+    @Test
+    void tentativesSimultaneesDeQuizSontRejeteesEn409ParContrainteUnicite() {
+        Semestre s = publierSemestre(false);
+        Instant maintenant = Instant.now();
+        String quizId = creerQuiz(s, Map.of(
+                "nombreMaximalTentatives", 2,
+                "dateOuverture", maintenant.minusSeconds(60).toString(),
+                "dateLimite", maintenant.plusSeconds(300).toString()));
+        publierQuiz(quizId);
+        String qId = premiereQuestion(quizId);
+
+        soumettre(quizId, "etudiant-a", qId, 1).expectStatus().isCreated();
+        soumettre(quizId, "etudiant-a", qId, 1).expectStatus().isCreated();
+        soumettre(quizId, "etudiant-a", qId, 1).expectStatus().isEqualTo(409)
+                .expectBody().jsonPath("$.code").isEqualTo("TENTATIVES_EPUISEES");
     }
 
     private void saisir(String evalId, String etudiant, Number valeur) {

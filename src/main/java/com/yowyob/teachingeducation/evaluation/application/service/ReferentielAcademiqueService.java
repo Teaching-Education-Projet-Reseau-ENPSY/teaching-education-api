@@ -35,15 +35,22 @@ public class ReferentielAcademiqueService implements GererReferentielAcademiqueU
     @Transactional
     public Mono<StructureSemestre> cloturerSemestre(UUID semestreId) {
         return contexte.institution(RoleCampus.FORMATEUR, RoleCampus.ADMINISTRATEUR)
-                .flatMap(ctx -> structurePort.cloturerSemestre(semestreId, ctx.institutionId())
+                .flatMap(ctx -> structurePort.trouverSemestreParId(semestreId, ctx.institutionId())
                         .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Semestre introuvable.")))
-                        .flatMap(cloture -> journal.journaliser(
-                                        ctx.utilisateurId(),
-                                        "SEMESTRE_CLOTURE",
-                                        semestreId.toString(),
-                                        "Clôture du semestre " + cloture.libelle() + " (institution " + ctx.institutionId() + ")",
-                                        null)
-                                .then(resultats.publierResultatsDuSemestre(cloture))
-                                .thenReturn(cloture)));
+                        .flatMap(existant -> {
+                            if (existant.cloture()) {
+                                return Mono.just(existant);
+                            }
+                            return structurePort.cloturerSemestre(semestreId, ctx.institutionId())
+                                    .flatMap(cloture -> journal.journaliser(
+                                                    ctx.utilisateurId(),
+                                                    "SEMESTRE_CLOTURE",
+                                                    semestreId.toString(),
+                                                    "Clôture du semestre " + cloture.libelle()
+                                                            + " (institution " + ctx.institutionId() + ")",
+                                                    null)
+                                            .then(resultats.publierResultatsDuSemestre(cloture))
+                                            .thenReturn(cloture));
+                        }));
     }
 }

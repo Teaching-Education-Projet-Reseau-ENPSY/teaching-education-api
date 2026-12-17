@@ -16,6 +16,7 @@ public record TentativeQuiz(
         UUID institutionId,
         UUID evaluationId,
         String etudiantId,
+        int numeroTentative,
         Map<UUID, Set<Integer>> reponses,
         BigDecimal scoreObtenu,
         BigDecimal scoreMax,
@@ -25,6 +26,7 @@ public record TentativeQuiz(
     public static TentativeQuiz autocorriger(
             Evaluation evaluation,
             String etudiantId,
+            int numeroTentative,
             List<QuestionQuiz> questions,
             Map<UUID, Set<Integer>> reponsesEtudiant,
             Instant maintenant) {
@@ -57,6 +59,7 @@ public record TentativeQuiz(
                 evaluation.institutionId(),
                 evaluation.id(),
                 etudiantId,
+                numeroTentative,
                 copieReponses,
                 obtenu.arrondir(4),
                 max.arrondir(4),

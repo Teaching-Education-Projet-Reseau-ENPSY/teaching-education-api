@@ -36,4 +36,10 @@ class EvaluationConfiguration {
         return new ContrainteUnicite("uk_eval_bulletin_version", "BULLETIN_VERSION_EXISTANTE",
                 "Cette version de bulletin existe déjà.");
     }
+
+    @Bean
+    ContrainteUnicite tentativeQuizNumeroUnique() {
+        return new ContrainteUnicite("uk_eval_quiz_tentative_numero", "TENTATIVE_QUIZ_CONCURRENTE",
+                "Une tentative de quiz simultanée a déjà été enregistrée.");
+    }
 }

@@ -363,3 +363,16 @@ databaseChangeLog:
               - column: { name: institution_id }
               - column: { name: etudiant_id }
               - column: { name: semestre_id }
+
+  - changeSet:
+      id: evaluation-002-quiz-tentative-numero
+      author: M5
+      changes:
+        - addColumn:
+            tableName: evaluation_quiz_tentative
+            columns:
+              - column: { name: numero_tentative, type: integer, defaultValueNumeric: 1, constraints: { nullable: false } }
+        - addUniqueConstraint:
+            tableName: evaluation_quiz_tentative
+            columnNames: institution_id, evaluation_id, etudiant_id, numero_tentative
+            constraintName: uk_eval_quiz_tentative_numero

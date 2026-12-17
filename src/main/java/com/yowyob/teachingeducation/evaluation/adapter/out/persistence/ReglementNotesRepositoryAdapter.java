@@ -44,7 +44,7 @@ class ReglementNotesRepositoryAdapter implements ReglementNotesRepositoryPort {
                 .matching(query(dans(institutionId).and("programme_version_id").is(programmeVersionId))
                         .sort(Sort.by(Sort.Order.desc("version")))
                         .limit(1))
-                .one()
+                .first()
                 .map(ReglementNotesRepositoryAdapter::versDomaine);
     }
 

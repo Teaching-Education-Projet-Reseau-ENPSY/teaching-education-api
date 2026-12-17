@@ -106,6 +106,7 @@ class EvaluationNoteRepositoryAdapter implements EvaluationNoteRepositoryPort {
     public Mono<TentativeQuiz> enregistrerTentativeQuiz(TentativeQuiz tentative) {
         return template.insert(new QuizTentativeEntity(
                         tentative.id(), tentative.institutionId(), tentative.evaluationId(), tentative.etudiantId(),
+                        tentative.numeroTentative(),
                         json.writeValueAsString(tentative.reponses()),
                         tentative.scoreObtenu(), tentative.scoreMax(), tentative.noteSurBareme(), tentative.soumisLe()))
                 .thenReturn(tentative);
@@ -197,7 +198,7 @@ class EvaluationNoteRepositoryAdapter implements EvaluationNoteRepositoryPort {
                 .matching(query(dans(institutionId).and("note_id").is(noteId))
                         .sort(Sort.by(Sort.Order.desc("version")))
                         .limit(1))
-                .one()
+                .first()
                 .map(EvaluationNoteRepositoryAdapter::versVersionDomaine);
     }
 

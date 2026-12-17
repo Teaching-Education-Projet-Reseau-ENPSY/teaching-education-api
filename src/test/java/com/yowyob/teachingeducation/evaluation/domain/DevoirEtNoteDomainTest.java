@@ -91,7 +91,7 @@ class DevoirEtNoteDomainTest {
         QuestionQuiz q2 = new QuestionQuiz(UUID.randomUUID(), INST, evalId, 2, "Protocoles transport ?",
                 List.of("TCP", "IP", "UDP"), Set.of(0, 2), new BigDecimal("4"));
 
-        TentativeQuiz tentative = TentativeQuiz.autocorriger(quiz, "etu-1", List.of(q1, q2),
+        TentativeQuiz tentative = TentativeQuiz.autocorriger(quiz, "etu-1", 1, List.of(q1, q2),
                 Map.of(q1.id(), Set.of(1), q2.id(), Set.of(0)), T0);
 
         assertThat(tentative.scoreObtenu()).isEqualByComparingTo("2.0000");
