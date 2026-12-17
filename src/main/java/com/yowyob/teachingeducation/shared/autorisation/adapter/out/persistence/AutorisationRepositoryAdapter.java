@@ -84,6 +84,14 @@ class AutorisationRepositoryAdapter implements AutorisationRepositoryPort {
     }
 
     @Override
+    public Flux<String> utilisateursPlateforme(RolePlateforme role) {
+        return template.select(RolePlateformeEntity.class)
+                .matching(query(where("role").is(role.name())))
+                .all()
+                .map(RolePlateformeEntity::utilisateurId);
+    }
+
+    @Override
     public Mono<Boolean> existePlateforme(String utilisateurId, RolePlateforme role) {
         return template.exists(query(where("utilisateur_id").is(utilisateurId).and("role").is(role.name())),
                 RolePlateformeEntity.class);

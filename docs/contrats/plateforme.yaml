@@ -65,7 +65,10 @@ paths:
         '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
   /api/plateforme/fichiers-publics:
     post:
-      summary: Rattacher un fichier catalogue (utilisateur connecté, sans institution)
+      summary: Rattacher un fichier sans institution (contenu, avatar ou justificatif M3)
+      description: >
+        Le fichier est vérifié auprès de FILE et rattaché à son propriétaire connecté. Pour un
+        dossier d'institution, utiliser l'usage JUSTIFICATIF puis transmettre son kernelFileId à M3.
       requestBody:
         required: true
         content:
@@ -77,7 +80,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/FichierReponse' }
     get:
-      summary: Fichiers publics du propriétaire connecté
+      summary: Fichiers sans institution du propriétaire connecté
       parameters:
         - $ref: 'exemple.yaml#/components/parameters/Page'
         - $ref: 'exemple.yaml#/components/parameters/Taille'
@@ -239,7 +242,10 @@ components:
       required: [kernelFileId, usage, nom, typeMime, tailleOctets]
       properties:
         kernelFileId: { type: string, maxLength: 128 }
-        usage: { type: string, enum: [JUSTIFICATIF, RESSOURCE_CAMPUS, CONTENU, AVATAR] }
+        usage:
+          type: string
+          enum: [JUSTIFICATIF, RESSOURCE_CAMPUS, CONTENU, AVATAR]
+          description: JUSTIFICATIF peut être utilisé pour une future inscription M3.
         nom: { type: string, maxLength: 255 }
         typeMime: { type: string }
         tailleOctets: { type: integer, format: int64, minimum: 1 }
