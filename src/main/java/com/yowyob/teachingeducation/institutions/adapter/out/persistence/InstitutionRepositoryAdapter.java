@@ -20,6 +20,7 @@ import org.springframework.data.r2dbc.core.R2dbcEntityTemplate;
 import org.springframework.data.relational.core.query.Criteria;
 import org.springframework.data.relational.core.query.Query;
 import org.springframework.data.relational.core.query.Update;
+import org.springframework.data.relational.core.sql.SqlIdentifier;
 import org.springframework.stereotype.Repository;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -212,29 +213,29 @@ class InstitutionRepositoryAdapter implements InstitutionRepositoryPort {
                 i.modifieeLe());
     }
 
-    private static Map<String, Object> valeursMaj(Institution i) {
-        Map<String, Object> valeurs = new HashMap<>();
-        valeurs.put("nom", i.nom());
-        valeurs.put("pays", i.pays());
-        valeurs.put("code", i.code());
-        valeurs.put("type", i.type().name());
-        valeurs.put("representant_legal", i.representantLegal());
-        valeurs.put("email_institutionnel", i.emailInstitutionnel());
-        valeurs.put("etat", i.etat().name());
-        valeurs.put("dossier_complet", i.dossierComplet());
-        valeurs.put("piece_identite_representant_ref", i.pieceIdentiteRepresentantRef());
-        valeurs.put("kyc_verifie", i.kycVerifie());
-        valeurs.put("organisation_kernel_id", i.organisationKernelId());
-        valeurs.put("motif_decision", i.motifDecision());
-        valeurs.put("decision_par", i.decisionPar());
-        valeurs.put("revocation_demandee_par", i.revocationDemandeePar());
-        valeurs.put("revocation_motif", i.revocationMotif());
-        valeurs.put("revocation_demandee_le", i.revocationDemandeeLe());
-        valeurs.put("cree_par", i.creePar());
-        valeurs.put("cree_le", i.creeLe());
-        valeurs.put("soumis_le", i.soumisLe());
-        valeurs.put("verifiee_le", i.verifieeLe());
-        valeurs.put("modifiee_le", i.modifieeLe());
+    private static Map<SqlIdentifier, Object> valeursMaj(Institution i) {
+        Map<SqlIdentifier, Object> valeurs = new HashMap<>();
+        valeurs.put(SqlIdentifier.unquoted("nom"), i.nom());
+        valeurs.put(SqlIdentifier.unquoted("pays"), i.pays());
+        valeurs.put(SqlIdentifier.unquoted("code"), i.code());
+        valeurs.put(SqlIdentifier.unquoted("type"), i.type().name());
+        valeurs.put(SqlIdentifier.unquoted("representant_legal"), i.representantLegal());
+        valeurs.put(SqlIdentifier.unquoted("email_institutionnel"), i.emailInstitutionnel());
+        valeurs.put(SqlIdentifier.unquoted("etat"), i.etat().name());
+        valeurs.put(SqlIdentifier.unquoted("dossier_complet"), i.dossierComplet());
+        valeurs.put(SqlIdentifier.unquoted("piece_identite_representant_ref"), i.pieceIdentiteRepresentantRef());
+        valeurs.put(SqlIdentifier.unquoted("kyc_verifie"), i.kycVerifie());
+        valeurs.put(SqlIdentifier.unquoted("organisation_kernel_id"), i.organisationKernelId());
+        valeurs.put(SqlIdentifier.unquoted("motif_decision"), i.motifDecision());
+        valeurs.put(SqlIdentifier.unquoted("decision_par"), i.decisionPar());
+        valeurs.put(SqlIdentifier.unquoted("revocation_demandee_par"), i.revocationDemandeePar());
+        valeurs.put(SqlIdentifier.unquoted("revocation_motif"), i.revocationMotif());
+        valeurs.put(SqlIdentifier.unquoted("revocation_demandee_le"), i.revocationDemandeeLe());
+        valeurs.put(SqlIdentifier.unquoted("cree_par"), i.creePar());
+        valeurs.put(SqlIdentifier.unquoted("cree_le"), i.creeLe());
+        valeurs.put(SqlIdentifier.unquoted("soumis_le"), i.soumisLe());
+        valeurs.put(SqlIdentifier.unquoted("verifiee_le"), i.verifieeLe());
+        valeurs.put(SqlIdentifier.unquoted("modifiee_le"), i.modifieeLe());
         return valeurs;
     }
 
