@@ -4,6 +4,7 @@ import com.yowyob.teachingeducation.institutions.domain.EtatInstitution;
 import com.yowyob.teachingeducation.institutions.domain.Institution;
 import com.yowyob.teachingeducation.institutions.domain.TransitionInstitution;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
+import java.time.Instant;
 import java.util.UUID;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -16,6 +17,12 @@ public interface InstitutionRepositoryPort {
     Mono<Institution> creer(Institution institution);
 
     Mono<Institution> mettreAJour(Institution institution);
+
+    Mono<Institution> mettreAJourSiEtat(Institution institution, EtatInstitution etatLu, Instant modifieeLeLue);
+
+    Mono<Void> lierOrganisationKernelSiAbsente(UUID institutionId, String organisationKernelId);
+
+    Mono<Void> marquerKycVerifie(UUID institutionId);
 
     Mono<Institution> trouver(UUID institutionId);
 

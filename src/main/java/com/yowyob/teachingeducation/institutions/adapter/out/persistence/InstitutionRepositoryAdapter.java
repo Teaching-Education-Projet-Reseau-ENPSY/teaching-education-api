@@ -8,14 +8,18 @@ import com.yowyob.teachingeducation.institutions.domain.EtatInstitution;
 import com.yowyob.teachingeducation.institutions.domain.Institution;
 import com.yowyob.teachingeducation.institutions.domain.TransitionInstitution;
 import com.yowyob.teachingeducation.institutions.domain.TypeInstitution;
+import com.yowyob.teachingeducation.shared.web.Erreurs;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.r2dbc.core.R2dbcEntityTemplate;
 import org.springframework.data.relational.core.query.Criteria;
 import org.springframework.data.relational.core.query.Query;
+import org.springframework.data.relational.core.query.Update;
 import org.springframework.stereotype.Repository;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -44,6 +48,39 @@ class InstitutionRepositoryAdapter implements InstitutionRepositoryPort {
         return template.update(versEntite(institution))
                 .flatMap(entite -> remplacerPieces(institution.id(), institution.piecesReferences())
                         .thenReturn(versDomaine(entite, institution.piecesReferences())));
+    }
+
+    @Override
+    public Mono<Institution> mettreAJourSiEtat(
+            Institution institution, EtatInstitution etatLu, Instant modifieeLeLue) {
+        Map<String, Object> valeurs = valeursMaj(institution);
+        Criteria critere = where("id").is(institution.id())
+                .and("etat").is(etatLu.name())
+                .and("modifiee_le").is(modifieeLeLue);
+        return template.update(InstitutionEntity.class)
+                .matching(query(critere))
+                .apply(Update.from(valeurs))
+                .flatMap(nombre -> nombre == 0
+                        ? Mono.error(new Erreurs.Conflit(
+                                "ETAT_MODIFIE", "L'état de l'institution a changé. Rechargez puis réessayez."))
+                        : remplacerPieces(institution.id(), institution.piecesReferences())
+                                .thenReturn(institution));
+    }
+
+    @Override
+    public Mono<Void> lierOrganisationKernelSiAbsente(UUID institutionId, String organisationKernelId) {
+        return template.update(InstitutionEntity.class)
+                .matching(query(where("id").is(institutionId).and("organisation_kernel_id").isNull()))
+                .apply(Update.update("organisation_kernel_id", organisationKernelId))
+                .then();
+    }
+
+    @Override
+    public Mono<Void> marquerKycVerifie(UUID institutionId) {
+        return template.update(InstitutionEntity.class)
+                .matching(query(where("id").is(institutionId)))
+                .apply(Update.update("kyc_verifie", true))
+                .then();
     }
 
     @Override
@@ -173,6 +210,32 @@ class InstitutionRepositoryAdapter implements InstitutionRepositoryPort {
                 i.soumisLe(),
                 i.verifieeLe(),
                 i.modifieeLe());
+    }
+
+    private static Map<String, Object> valeursMaj(Institution i) {
+        Map<String, Object> valeurs = new HashMap<>();
+        valeurs.put("nom", i.nom());
+        valeurs.put("pays", i.pays());
+        valeurs.put("code", i.code());
+        valeurs.put("type", i.type().name());
+        valeurs.put("representant_legal", i.representantLegal());
+        valeurs.put("email_institutionnel", i.emailInstitutionnel());
+        valeurs.put("etat", i.etat().name());
+        valeurs.put("dossier_complet", i.dossierComplet());
+        valeurs.put("piece_identite_representant_ref", i.pieceIdentiteRepresentantRef());
+        valeurs.put("kyc_verifie", i.kycVerifie());
+        valeurs.put("organisation_kernel_id", i.organisationKernelId());
+        valeurs.put("motif_decision", i.motifDecision());
+        valeurs.put("decision_par", i.decisionPar());
+        valeurs.put("revocation_demandee_par", i.revocationDemandeePar());
+        valeurs.put("revocation_motif", i.revocationMotif());
+        valeurs.put("revocation_demandee_le", i.revocationDemandeeLe());
+        valeurs.put("cree_par", i.creePar());
+        valeurs.put("cree_le", i.creeLe());
+        valeurs.put("soumis_le", i.soumisLe());
+        valeurs.put("verifiee_le", i.verifieeLe());
+        valeurs.put("modifiee_le", i.modifieeLe());
+        return valeurs;
     }
 
     private static Institution versDomaine(InstitutionEntity e, List<String> pieces) {

@@ -74,7 +74,7 @@ public class VerificationInstitutionService implements GererVerificationInstitut
                             ? "VERIFICATION_ACCEPTEE"
                             : "VERIFICATION_REFUSEE";
 
-                    return depot.mettreAJour(suivante)
+                    return depot.mettreAJourSiEtat(suivante, actuelle.etat(), actuelle.modifieeLe())
                             .flatMap(sauvee -> enregistrerEtPublier(
                                     sauvee,
                                     actuelle.etat(),
@@ -98,7 +98,7 @@ public class VerificationInstitutionService implements GererVerificationInstitut
         return contexte.administrateurPlateforme()
                 .flatMap(admin -> trouverOu404(institutionId).flatMap(actuelle -> {
                     Institution suspendue = actuelle.suspendre(admin.id(), motif);
-                    return depot.mettreAJour(suspendue)
+                    return depot.mettreAJourSiEtat(suspendue, actuelle.etat(), actuelle.modifieeLe())
                             .flatMap(sauvee -> enregistrerEtPublier(
                                     sauvee, actuelle.etat(), "SUSPENSION", sauvee.motifDecision(), admin.id(),
                                     "institutions.institution.suspendue",
@@ -114,7 +114,7 @@ public class VerificationInstitutionService implements GererVerificationInstitut
         return contexte.administrateurPlateforme()
                 .flatMap(admin -> trouverOu404(institutionId).flatMap(actuelle -> {
                     Institution retablie = actuelle.retablir(admin.id());
-                    return depot.mettreAJour(retablie)
+                    return depot.mettreAJourSiEtat(retablie, actuelle.etat(), actuelle.modifieeLe())
                             .flatMap(sauvee -> enregistrerEtPublier(
                                     sauvee, actuelle.etat(), "RETABLISSEMENT", null, admin.id(),
                                     "institutions.institution.retablie",
@@ -130,7 +130,7 @@ public class VerificationInstitutionService implements GererVerificationInstitut
         return contexte.administrateurPlateforme()
                 .flatMap(admin -> trouverOu404(institutionId).flatMap(actuelle -> {
                     Institution avecDemande = actuelle.demanderRevocation(admin.id(), motif);
-                    return depot.mettreAJour(avecDemande)
+                    return depot.mettreAJourSiEtat(avecDemande, actuelle.etat(), actuelle.modifieeLe())
                             .flatMap(sauvee -> depot.enregistrerTransition(TransitionInstitution.de(
                                     sauvee.id(),
                                     actuelle.etat(),
@@ -151,7 +151,7 @@ public class VerificationInstitutionService implements GererVerificationInstitut
                     String action = confirme ? "REVOCATION_CONFIRMEE" : "REVOCATION_REFUSEE_PAR_SECOND_ADMIN";
                     String motifJournal = confirme ? resultat.motifDecision() : actuelle.revocationMotif();
 
-                    return depot.mettreAJour(resultat)
+                    return depot.mettreAJourSiEtat(resultat, actuelle.etat(), actuelle.modifieeLe())
                             .flatMap(sauvee -> {
                                 if (confirme) {
                                     return enregistrerEtPublier(

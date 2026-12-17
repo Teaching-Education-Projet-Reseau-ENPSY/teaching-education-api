@@ -101,7 +101,8 @@ public class InscriptionInstitutionService implements InscrireInstitutionUseCase
                     boolean soumission = miseAJour.dossierComplet()
                             && (!actuelle.dossierComplet() || resoumission);
                     return validerPieces(miseAJour)
-                            .flatMap(depot::mettreAJour)
+                            .flatMap(institutionMiseAJour -> depot.mettreAJourSiEtat(
+                                    institutionMiseAJour, actuelle.etat(), actuelle.modifieeLe()))
                             .flatMap(sauvee -> {
                                 if (!soumission) {
                                     return Mono.just(sauvee);

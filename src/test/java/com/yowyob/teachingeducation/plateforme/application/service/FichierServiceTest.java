@@ -67,18 +67,20 @@ class FichierServiceTest {
     }
 
     @Test
-    void rattacherRefuseUnFichierDontLeProprietaireKernelNestPasVerifiable() {
+    void rattacherAccepteUnFichierDontLeProprietaireKernelNestPasRenvoye() {
         when(contexte.utilisateur()).thenReturn(Mono.just(formateur));
         when(contexte.appelKernel()).thenReturn(Mono.just(KernelAppel.application()));
         when(depot.trouverParKernelFileId("k-sans-proprio")).thenReturn(Mono.empty());
         when(stockage.metadonnees(any(), any()))
                 .thenReturn(Mono.just(new MetadonneesFichier(
                         "k-sans-proprio", null, "tenant", "application/pdf", 10)));
+        when(depot.enregistrer(any())).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
 
         StepVerifier.create(service.rattacherPublic(new RattacherFichierCommande(
                         "k-sans-proprio", UsageFichier.JUSTIFICATIF, "piece.pdf", "application/pdf", 10)))
-                .expectError(Erreurs.AccesRefuse.class)
-                .verify();
+                .assertNext(fichier -> org.assertj.core.api.Assertions.assertThat(fichier.proprietaireId())
+                        .isEqualTo(formateur.id()))
+                .verifyComplete();
     }
 
     @Test

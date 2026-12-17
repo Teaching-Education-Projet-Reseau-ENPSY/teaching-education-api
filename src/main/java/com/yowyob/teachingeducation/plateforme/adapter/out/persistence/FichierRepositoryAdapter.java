@@ -6,11 +6,13 @@ import static org.springframework.data.relational.core.query.Query.query;
 import com.yowyob.teachingeducation.plateforme.application.port.out.FichierRepositoryPort;
 import com.yowyob.teachingeducation.plateforme.domain.Fichier;
 import com.yowyob.teachingeducation.plateforme.domain.UsageFichier;
+import com.yowyob.teachingeducation.shared.web.Erreurs;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import java.util.UUID;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.r2dbc.core.R2dbcEntityTemplate;
 import org.springframework.data.relational.core.query.Criteria;
+import org.springframework.data.relational.core.query.Update;
 import org.springframework.stereotype.Repository;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -31,7 +33,13 @@ class FichierRepositoryAdapter implements FichierRepositoryPort {
 
     @Override
     public Mono<Fichier> rattacherInstitution(Fichier fichier) {
-        return template.update(versEntite(fichier)).map(FichierRepositoryAdapter::versDomaine);
+        return template.update(FichierEntity.class)
+                .matching(query(where("id").is(fichier.id()).and("institution_id").isNull()))
+                .apply(Update.update("institution_id", fichier.institutionId()))
+                .flatMap(nombre -> nombre == 0
+                        ? Mono.error(new Erreurs.Conflit(
+                                "FICHIER_DEJA_RATTACHE", "Ce fichier est déjà rattaché à une institution."))
+                        : Mono.just(fichier));
     }
 
     @Override

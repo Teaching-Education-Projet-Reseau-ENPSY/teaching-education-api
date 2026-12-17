@@ -20,16 +20,20 @@ import com.yowyob.teachingeducation.institutions.domain.TransitionInstitution;
 import com.yowyob.teachingeducation.institutions.domain.TypeInstitution;
 import com.yowyob.teachingeducation.kernel.KernelAppel;
 import com.yowyob.teachingeducation.kernel.KernelClientProperties;
+import com.yowyob.teachingeducation.plateforme.application.port.out.FichierRepositoryPort;
 import com.yowyob.teachingeducation.plateforme.application.port.out.EnvoiNotificationsPort;
 import com.yowyob.teachingeducation.plateforme.application.port.out.MetadonneesFichier;
 import com.yowyob.teachingeducation.plateforme.application.port.out.StockageFichiersPort;
+import com.yowyob.teachingeducation.plateforme.domain.Fichier;
 import com.yowyob.teachingeducation.plateforme.domain.ModeleNotification;
+import com.yowyob.teachingeducation.plateforme.domain.UsageFichier;
 import com.yowyob.teachingeducation.shared.autorisation.application.port.in.GererAutorisationsUseCase;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RolePlateforme;
 import com.yowyob.teachingeducation.shared.evenement.RelaisEvenements;
 import com.yowyob.teachingeducation.shared.securite.SecuriteConfiguration;
 import com.yowyob.teachingeducation.shared.securite.SecuriteProperties;
+import com.yowyob.teachingeducation.shared.web.Erreurs;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import java.time.Duration;
 import java.time.Instant;
@@ -56,7 +60,9 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Signal;
 
 /**
  * Tests d'intégration sur PostgreSQL réel (Testcontainers) pour le module institutions (M3) :
@@ -185,6 +191,9 @@ class InstitutionsIntegrationTest {
     InstitutionRepositoryPort depot;
 
     @Autowired
+    FichierRepositoryPort fichiers;
+
+    @Autowired
     GererAutorisationsUseCase autorisations;
 
     @Autowired
@@ -239,6 +248,62 @@ class InstitutionsIntegrationTest {
         assertThat(depot.historique(premier.id()).collectList().block())
                 .extracting(TransitionInstitution::action)
                 .containsExactly("INSCRIPTION_SOUMISE");
+    }
+
+    @Test
+    void decisionsSimultaneesNePeuventPasEcraserLePremierEtat() {
+        Institution enAttente = Institution.inscrire(
+                "École Un", "Cameroun", "EC-01", TypeInstitution.ECOLE,
+                "Pr A", "ec1@test.cm", "cni-1", List.of("piece-a"), true, "u1");
+        depot.creer(enAttente).block();
+        Institution acceptee = enAttente.accepter("plat-1");
+        Institution refusee = enAttente.refuser("plat-2", "Dossier invalide");
+
+        List<Signal<Institution>> resultats = Flux.merge(
+                        Mono.defer(() -> depot.mettreAJourSiEtat(
+                                        acceptee, enAttente.etat(), enAttente.modifieeLe()))
+                                .materialize(),
+                        Mono.defer(() -> depot.mettreAJourSiEtat(
+                                        refusee, enAttente.etat(), enAttente.modifieeLe()))
+                                .materialize())
+                .collectList()
+                .block();
+
+        assertThat(resultats).hasSize(2);
+        assertThat(resultats.stream().filter(Signal::isOnNext)).hasSize(1);
+        assertThat(resultats.stream().filter(Signal::isOnError))
+                .singleElement()
+                .satisfies(signal -> assertThat(signal.getThrowable())
+                        .isInstanceOf(Erreurs.Conflit.class)
+                        .hasMessageContaining("ETAT_MODIFIE"));
+        assertThat(depot.trouver(enAttente.id()).block().etat())
+                .isIn(EtatInstitution.VERIFIEE, EtatInstitution.REFUSEE);
+    }
+
+    @Test
+    void memePieceNePeutPasEtreRattacheeDeuxFoisSimultanement() {
+        Fichier sansInstitution = Fichier.nouveau(
+                "kernel-file", null, "admin-ecole", UsageFichier.JUSTIFICATIF,
+                "piece.pdf", "application/pdf", 2048);
+        fichiers.enregistrer(sansInstitution).block();
+        UUID premiereInstitution = UUID.randomUUID();
+        UUID deuxiemeInstitution = UUID.randomUUID();
+
+        List<Signal<Fichier>> resultats = Flux.merge(
+                        Mono.defer(() -> fichiers.rattacherInstitution(sansInstitution.rattacherA(premiereInstitution)))
+                                .materialize(),
+                        Mono.defer(() -> fichiers.rattacherInstitution(sansInstitution.rattacherA(deuxiemeInstitution)))
+                                .materialize())
+                .collectList()
+                .block();
+
+        assertThat(resultats).hasSize(2);
+        assertThat(resultats.stream().filter(Signal::isOnNext)).hasSize(1);
+        assertThat(resultats.stream().filter(Signal::isOnError))
+                .singleElement()
+                .satisfies(signal -> assertThat(signal.getThrowable())
+                        .isInstanceOf(Erreurs.Conflit.class)
+                        .hasMessageContaining("FICHIER_DEJA_RATTACHE"));
     }
 
     @Test

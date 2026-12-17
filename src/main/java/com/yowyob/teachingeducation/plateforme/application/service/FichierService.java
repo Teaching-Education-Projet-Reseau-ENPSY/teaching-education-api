@@ -98,7 +98,7 @@ public class FichierService implements GererFichiersUseCase {
             return Mono.error(new Erreurs.RequeteInvalide("FICHIER_KERNEL_INTROUVABLE",
                     "Le fichier n'existe pas auprès du core FILE."));
         }
-        if (meta.proprietaireId() == null || !meta.proprietaireId().equals(proprietaireId)) {
+        if (meta.proprietaireId() != null && !meta.proprietaireId().equals(proprietaireId)) {
             return Mono.error(new Erreurs.AccesRefuse("Ce fichier Kernel n'appartient pas à l'utilisateur connecté."));
         }
         if (meta.tenantId() != null && kernel.tenantId() != null && !meta.tenantId().equals(kernel.tenantId())) {

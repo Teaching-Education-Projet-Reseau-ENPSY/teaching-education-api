@@ -10,6 +10,7 @@ import com.yowyob.teachingeducation.institutions.domain.Institution;
 import com.yowyob.teachingeducation.institutions.domain.TransitionInstitution;
 import com.yowyob.teachingeducation.institutions.domain.TypeInstitution;
 import com.yowyob.teachingeducation.kernel.KernelAppel;
+import com.yowyob.teachingeducation.kernel.KernelClientProperties;
 import com.yowyob.teachingeducation.plateforme.application.port.in.NotifierUseCase;
 import com.yowyob.teachingeducation.plateforme.domain.EtatEnvoi;
 import com.yowyob.teachingeducation.plateforme.domain.ModeleNotification;
@@ -89,7 +90,8 @@ class InstitutionEvenementsTest {
         };
         KycKernelPort kycPort = (rep, ref, appel) -> Mono.just(true);
 
-        SynchroniserKernelInstitution abonne = new SynchroniserKernelInstitution(depot, orgPort, kycPort);
+        SynchroniserKernelInstitution abonne = new SynchroniserKernelInstitution(
+                depot, orgPort, kycPort, new KernelClientProperties("http://k", "c", "key", "tenant"));
         String payload = "{\"institutionId\":\"" + inst.id() + "\",\"motif\":\"test\"}";
 
         abonne.traiter(evenement("institutions.institution.soumise", inst.id(), payload)).block();
@@ -138,12 +140,102 @@ class InstitutionEvenementsTest {
         SynchroniserKernelInstitution abonne = new SynchroniserKernelInstitution(
                 depotEnMemoire(new ConcurrentHashMap<>(Map.of(inst.id(), inst))),
                 organisations,
-                (representant, reference, appel) -> Mono.just(true));
+                (representant, reference, appel) -> Mono.just(true),
+                new KernelClientProperties("http://k", "c", "key", "tenant"));
         String payload = "{\"institutionId\":\"" + inst.id() + "\"}";
 
         StepVerifier.create(abonne.traiter(evenement("institutions.institution.soumise", inst.id(), payload)))
                 .expectError(IllegalStateException.class)
                 .verify();
+    }
+
+    @Test
+    void synchroniseurKernelNeRemplacePasUneDecisionPrisePendantLAppelKernel() throws Exception {
+        Map<UUID, Institution> base = new ConcurrentHashMap<>();
+        Institution inst = Institution.inscrire(
+                "ISL", "Cameroun", "ISL-DLA", TypeInstitution.ECOLE,
+                "Pr A", "dir@isl.cm", "cni-1", List.of("arrete.pdf"), true, "admin-isl");
+        base.put(inst.id(), inst);
+        InstitutionRepositoryPort depot = depotEnMemoire(base);
+        OrganisationKernelPort organisations = new OrganisationKernelPort() {
+            @Override
+            public Mono<String> creerOrganisation(Institution institution, KernelAppel appel) {
+                base.compute(institution.id(), (id, actuelle) -> actuelle.accepter("plat-1"));
+                return Mono.just("org-k-1");
+            }
+
+            @Override
+            public Mono<Void> approuver(String id) { return Mono.empty(); }
+
+            @Override
+            public Mono<Void> refuser(String id, String motif) { return Mono.empty(); }
+
+            @Override
+            public Mono<Void> suspendre(String id, String motif) { return Mono.empty(); }
+
+            @Override
+            public Mono<Void> retablir(String id) { return Mono.empty(); }
+
+            @Override
+            public Mono<Void> fermer(String id, String motif) { return Mono.empty(); }
+        };
+        SynchroniserKernelInstitution abonne = new SynchroniserKernelInstitution(
+                depot,
+                organisations,
+                (representant, reference, appel) -> Mono.just(true),
+                new KernelClientProperties("http://k", "c", "key", "tenant"));
+
+        abonne.traiter(evenement(
+                "institutions.institution.soumise",
+                inst.id(),
+                "{\"institutionId\":\"" + inst.id() + "\"}")).block();
+
+        assertThat(base.get(inst.id()).etat()).isEqualTo(EtatInstitution.VERIFIEE);
+        assertThat(base.get(inst.id()).kycVerifie()).isTrue();
+        assertThat(base.get(inst.id()).organisationKernelId()).isEqualTo("org-k-1");
+    }
+
+    @Test
+    void synchroniseurKernelIgnoreLesEvenementsSansCle() throws Exception {
+        Institution inst = Institution.inscrire(
+                "ISL", "Cameroun", "ISL-DLA", TypeInstitution.ECOLE,
+                "Pr A", "dir@isl.cm", "cni-1", List.of("arrete.pdf"), true, "admin-isl");
+        List<String> appels = new ArrayList<>();
+        OrganisationKernelPort organisations = new OrganisationKernelPort() {
+            @Override
+            public Mono<String> creerOrganisation(Institution institution, KernelAppel appel) {
+                appels.add("create");
+                return Mono.just("org-k-1");
+            }
+
+            @Override
+            public Mono<Void> approuver(String id) { return Mono.empty(); }
+
+            @Override
+            public Mono<Void> refuser(String id, String motif) { return Mono.empty(); }
+
+            @Override
+            public Mono<Void> suspendre(String id, String motif) { return Mono.empty(); }
+
+            @Override
+            public Mono<Void> retablir(String id) { return Mono.empty(); }
+
+            @Override
+            public Mono<Void> fermer(String id, String motif) { return Mono.empty(); }
+        };
+        SynchroniserKernelInstitution abonne = new SynchroniserKernelInstitution(
+                depotEnMemoire(new ConcurrentHashMap<>(Map.of(inst.id(), inst))),
+                organisations,
+                (representant, reference, appel) -> Mono.error(new AssertionError("KYC ne doit pas être appelé")),
+                new KernelClientProperties("http://k", "c", "", "tenant"));
+
+        StepVerifier.create(abonne.traiter(evenement(
+                        "institutions.institution.soumise",
+                        inst.id(),
+                        "{\"institutionId\":\"" + inst.id() + "\"}")))
+                .verifyComplete();
+
+        assertThat(appels).isEmpty();
     }
 
     @Test
@@ -236,6 +328,32 @@ class InstitutionEvenementsTest {
             public Mono<Institution> mettreAJour(Institution institution) {
                 base.put(institution.id(), institution);
                 return Mono.just(institution);
+            }
+
+            @Override
+            public Mono<Institution> mettreAJourSiEtat(
+                    Institution institution, EtatInstitution etatLu, Instant modifieeLeLue) {
+                return Mono.justOrEmpty(base.computeIfPresent(institution.id(), (id, actuelle) ->
+                                actuelle.etat() == etatLu && actuelle.modifieeLe().equals(modifieeLeLue)
+                                        ? institution
+                                        : actuelle))
+                        .filter(enregistree -> enregistree == institution)
+                        .switchIfEmpty(Mono.error(new IllegalStateException("ETAT_MODIFIE")));
+            }
+
+            @Override
+            public Mono<Void> lierOrganisationKernelSiAbsente(UUID institutionId, String organisationKernelId) {
+                base.computeIfPresent(institutionId, (id, actuelle) ->
+                        actuelle.organisationKernelId() == null
+                                ? actuelle.avecOrganisationKernel(organisationKernelId)
+                                : actuelle);
+                return Mono.empty();
+            }
+
+            @Override
+            public Mono<Void> marquerKycVerifie(UUID institutionId) {
+                base.computeIfPresent(institutionId, (id, actuelle) -> actuelle.marquerKycVerifie());
+                return Mono.empty();
             }
 
             @Override

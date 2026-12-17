@@ -6,6 +6,7 @@ import com.yowyob.teachingeducation.institutions.application.port.out.Organisati
 import com.yowyob.teachingeducation.institutions.application.port.out.EvenementInstitutionCharge;
 import com.yowyob.teachingeducation.institutions.domain.Institution;
 import com.yowyob.teachingeducation.kernel.KernelAppel;
+import com.yowyob.teachingeducation.kernel.KernelClientProperties;
 import com.yowyob.teachingeducation.shared.evenement.AbonneEvenement;
 import com.yowyob.teachingeducation.shared.evenement.EvenementRecu;
 import java.util.Set;
@@ -32,14 +33,17 @@ class SynchroniserKernelInstitution implements AbonneEvenement {
     private final InstitutionRepositoryPort depot;
     private final OrganisationKernelPort organisations;
     private final KycKernelPort kyc;
+    private final KernelClientProperties proprietes;
 
     SynchroniserKernelInstitution(
             InstitutionRepositoryPort depot,
             OrganisationKernelPort organisations,
-            KycKernelPort kyc) {
+            KycKernelPort kyc,
+            KernelClientProperties proprietes) {
         this.depot = depot;
         this.organisations = organisations;
         this.kyc = kyc;
+        this.proprietes = proprietes;
     }
 
     @Override
@@ -56,7 +60,7 @@ class SynchroniserKernelInstitution implements AbonneEvenement {
     public Mono<Void> traiter(EvenementRecu evenement) {
         EvenementInstitutionCharge charge = evenement.charge(EvenementInstitutionCharge.class);
         UUID institutionId = charge.institutionId() != null ? charge.institutionId() : evenement.institutionId();
-        if (institutionId == null) {
+        if (institutionId == null || !proprietes.cleConfiguree()) {
             return Mono.empty();
         }
         return depot.trouver(institutionId).flatMap(institution -> switch (evenement.type()) {
@@ -76,18 +80,15 @@ class SynchroniserKernelInstitution implements AbonneEvenement {
     }
 
     private Mono<Void> synchroniserSoumission(Institution institution) {
-        Mono<Institution> apresKyc = (institution.pieceIdentiteRepresentantRef() != null && !institution.kycVerifie())
+        Mono<Void> verifierKyc = (institution.pieceIdentiteRepresentantRef() != null && !institution.kycVerifie())
                 ? kyc.verifierIdentite(
                         institution.representantLegal(),
                         institution.pieceIdentiteRepresentantRef(),
                         KernelAppel.application())
-                        .map(verifie -> verifie ? institution.marquerKycVerifie() : institution)
-                : Mono.just(institution);
+                        .flatMap(verifie -> verifie ? depot.marquerKycVerifie(institution.id()) : Mono.empty())
+                : Mono.empty();
 
-        return apresKyc.flatMap(this::garantirOrganisation)
-                .flatMap(finale -> finale.kycVerifie() != institution.kycVerifie()
-                        ? depot.mettreAJour(finale).then()
-                        : Mono.empty());
+        return verifierKyc.then(garantirOrganisation(institution)).then();
     }
 
     private Mono<Institution> garantirOrganisation(Institution institution) {
@@ -100,6 +101,9 @@ class SynchroniserKernelInstitution implements AbonneEvenement {
                 .flatMap(kernelId -> kernelId.isBlank()
                         ? Mono.<Institution>error(new IllegalStateException(
                                 "Le Kernel n'a pas renvoyé l'identifiant de l'organisation créée."))
-                        : depot.mettreAJour(institution.avecOrganisationKernel(kernelId)));
+                        : depot.lierOrganisationKernelSiAbsente(institution.id(), kernelId)
+                                .then(depot.trouver(institution.id())
+                                        .switchIfEmpty(Mono.error(new IllegalStateException(
+                                                "L'institution a disparu après sa synchronisation Kernel.")))));
     }
 }

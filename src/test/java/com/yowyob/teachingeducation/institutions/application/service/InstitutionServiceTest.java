@@ -299,6 +299,26 @@ class InstitutionServiceTest {
         }
 
         @Override
+        public Mono<Institution> mettreAJourSiEtat(Institution institution, EtatInstitution etatLu, Instant modifieeLeLue) {
+            Institution actuelle = institutions.get(institution.id());
+            if (actuelle == null || actuelle.etat() != etatLu || !actuelle.modifieeLe().equals(modifieeLeLue)) {
+                return Mono.error(new Erreurs.Conflit("ETAT_MODIFIE", "L'état de l'institution a changé."));
+            }
+            institutions.put(institution.id(), institution);
+            return Mono.just(institution);
+        }
+
+        @Override
+        public Mono<Void> lierOrganisationKernelSiAbsente(UUID institutionId, String organisationKernelId) {
+            return Mono.empty();
+        }
+
+        @Override
+        public Mono<Void> marquerKycVerifie(UUID institutionId) {
+            return Mono.empty();
+        }
+
+        @Override
         public Mono<Institution> trouver(UUID institutionId) {
             return Mono.justOrEmpty(institutions.get(institutionId));
         }
