@@ -1,0 +1,979 @@
+openapi: 3.0.3
+info:
+  title: Module evaluation (M5) — Devoirs, évaluations, notes, moyennes et bulletins
+  version: 1.0.0
+  description: >
+    Contrat d'API du module evaluation (RF-EVA-01, RF-EVA-02, CU19 à CU25).
+    Toutes les routes exigent un jeton JWT du Kernel et l'en-tête X-Institution-Id (RNF-06).
+security:
+  - jeton-kernel: []
+paths:
+  /api/evaluation/reglements:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+    post:
+      summary: Créer une nouvelle version de règlement de notes pour une version de programme
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreerReglementNotesRequete' }
+      responses:
+        '201':
+          description: Règlement créé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReglementNotesReponse' }
+        '400': { $ref: '#/components/responses/RequeteInvalide' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+
+  /api/evaluation/reglements/programmes/{programmeVersionId}:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: programmeVersionId, in: path, required: true, schema: { type: string, format: uuid } }
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/Taille'
+    get:
+      summary: Lister les versions du règlement de notes d'une version de programme
+      responses:
+        '200':
+          description: Page des règlements
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageReglementNotes' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+
+  /api/evaluation/reglements/{reglementId}:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: reglementId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: Consulter une version précise de règlement de notes
+      responses:
+        '200':
+          description: Règlement trouvé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReglementNotesReponse' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+
+  /api/evaluation/referentiel/semestres/{semestreId}/cloturer:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: semestreId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      description: >
+        La structure du semestre (UE, crédits, matières, coefficients) est publiée par le module campus
+        (M4) : M5 la lit, ne l'écrit jamais. La clôture est journalisée (SEMESTRE_CLOTURE) et publie
+        l'événement `evaluation.resultats.publies` pour le dernier résultat de chaque étudiant.
+      summary: Clôturer un semestre pour permettre l'émission des bulletins et traiter les absences
+      responses:
+        '200':
+          description: Semestre clôturé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StructureSemestreReponse' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+
+  /api/evaluation/devoirs:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+    post:
+      summary: Créer un devoir (CU19, formateur ou administrateur)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreerDevoirRequete' }
+      responses:
+        '201':
+          description: Devoir créé en brouillon
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DevoirReponse' }
+        '400': { $ref: '#/components/responses/RequeteInvalide' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+    get:
+      summary: Lister les devoirs de l'institution (un étudiant ne voit que les devoirs publiés/fermés)
+      parameters:
+        - { name: matiereId, in: query, required: false, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Taille'
+      responses:
+        '200':
+          description: Page de devoirs
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageDevoir' }
+
+  /api/evaluation/devoirs/{devoirId}:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: devoirId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: Consulter un devoir et ses consignes
+      responses:
+        '200':
+          description: Devoir trouvé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DevoirReponse' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+    put:
+      summary: Modifier un devoir (conserve la version précédente si déjà publié)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ModifierDevoirRequete' }
+      responses:
+        '200':
+          description: Devoir mis à jour
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DevoirReponse' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+
+  /api/evaluation/devoirs/{devoirId}/publier:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: devoirId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Publier un devoir pour les étudiants (CU19)
+      responses:
+        '200':
+          description: Devoir publié
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DevoirReponse' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+
+  /api/evaluation/devoirs/{devoirId}/fermer:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: devoirId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Fermer un devoir (CU19 — plus aucun dépôt accepté)
+      responses:
+        '200':
+          description: Devoir fermé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DevoirReponse' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+
+  /api/evaluation/devoirs/{devoirId}/depots:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: devoirId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Déposer un travail pour un devoir (CU20, étudiant)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeposerDevoirRequete' }
+      responses:
+        '201':
+          description: Dépôt enregistré avec accusé de réception daté et indicateur de retard
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DepotDevoirReponse' }
+        '400': { $ref: '#/components/responses/RequeteInvalide' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+    get:
+      summary: Lister les dépôts d'un devoir (tous pour un formateur, uniquement les siens pour un étudiant)
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Taille'
+      responses:
+        '200':
+          description: Page des dépôts
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageDepotDevoir' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+
+  /api/evaluation/devoirs/{devoirId}/depots/{depotId}/corriger:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: devoirId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: depotId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Corriger un dépôt d'étudiant (CU21, formateur ou administrateur)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CorrigerDepotRequete' }
+      responses:
+        '200':
+          description: Correction enregistrée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DepotDevoirReponse' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+
+  /api/evaluation/evaluations:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+    post:
+      summary: Créer une évaluation ou un quiz (CU22)
+      description: >
+        Réservé au formateur de la matière (InscriptionsCampusPort.enseigne) ou à l'administrateur.
+        400 FENETRE_INVALIDE si dateOuverture est postérieure à dateLimite.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreerEvaluationRequete' }
+      responses:
+        '201':
+          description: Évaluation créée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EvaluationReponse' }
+        '400': { $ref: '#/components/responses/RequeteInvalide' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+    get:
+      summary: Lister les évaluations de l'institution
+      parameters:
+        - { name: matiereId, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: semestreId, in: query, required: false, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Taille'
+      responses:
+        '200':
+          description: Page d'évaluations
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageEvaluation' }
+
+  /api/evaluation/evaluations/{evaluationId}:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: evaluationId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: Consulter une évaluation
+      responses:
+        '200':
+          description: Évaluation trouvée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EvaluationReponse' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+
+  /api/evaluation/evaluations/{evaluationId}/quiz/questions:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: evaluationId, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      summary: Définir les questions d'un quiz autocorrigé (formateur ou administrateur)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DefinirQuestionsQuizRequete' }
+      responses:
+        '200':
+          description: Questions enregistrées
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/QuestionQuizReponse' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+    get:
+      summary: Consulter les questions d'un quiz (les bonnes réponses sont masquées aux étudiants)
+      responses:
+        '200':
+          description: Liste des questions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/QuestionQuizReponse' }
+
+  /api/evaluation/evaluations/{evaluationId}/quiz/soumettre:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: evaluationId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Soumettre les réponses à un quiz autocorrigé (étudiant)
+      description: >
+        Seul un quiz PUBLIÉ par le formateur est ouvert (un brouillon est introuvable) ; l'étudiant doit
+        être inscrit à la matière. Les tentatives sont comptées en base. Une note déjà publiée n'est
+        jamais corrigée depuis un quiz : seule une correction motivée du formateur la modifie.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SoumettreQuizRequete' }
+      responses:
+        '201':
+          description: Tentative enregistrée et autocorrigée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TentativeQuizReponse' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+        '409':
+          description: >
+            TENTATIVES_EPUISEES (maximum atteint), QUIZ_HORS_DELAI (hors de la fenêtre d'ouverture) ou
+            EVALUATION_NON_OUVERTE (quiz clôturé).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErreurApi' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+
+  /api/evaluation/evaluations/{evaluationId}/notes:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: evaluationId, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      summary: Saisir des notes en brouillon pour une évaluation (CU22)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SaisirNotesRequete' }
+      responses:
+        '200':
+          description: Notes enregistrées en brouillon
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/NoteReponse' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+    get:
+      summary: Lister les notes d'une évaluation (toutes pour le formateur, uniquement sa note publiée pour l'étudiant)
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Taille'
+      responses:
+        '200':
+          description: Page de notes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageNote' }
+
+  /api/evaluation/evaluations/{evaluationId}/notes/publier:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: evaluationId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      description: >
+        Publie les notes en brouillon et passe l'évaluation à PUBLIEE. Pour un quiz sans note, c'est
+        l'acte qui l'ouvre aux étudiants. Réservé au formateur de la matière ou à l'administrateur.
+      summary: Publier les notes en brouillon, recalculer moyennes/crédits et notifier les étudiants (CU22, CU23)
+      responses:
+        '200':
+          description: Notes publiées
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/NoteReponse' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+
+  /api/evaluation/notes/{noteId}/corriger:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: noteId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Corriger une note publiée avec motif obligatoire (crée une nouvelle version et recalcule, CU22)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CorrigerNoteRequete' }
+      responses:
+        '200':
+          description: Nouvelle version de note créée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NoteReponse' }
+        '400': { $ref: '#/components/responses/RequeteInvalide' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+
+  /api/evaluation/notes/{noteId}/historique:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: noteId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: Consulter l'historique immuable des versions d'une note
+      responses:
+        '200':
+          description: Versions chronologiques de la note
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/NoteVersionReponse' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+
+  /api/evaluation/resultats/moi:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: programmeVersionId, in: query, required: true, schema: { type: string, format: uuid } }
+      - { name: semestreId, in: query, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: Consulter ses notes publiées, moyennes et crédits (CU24, étudiant)
+      description: "Lecture seule : le résultat est calculé à la volée et rien n'est enregistré."
+      responses:
+        '200':
+          description: Résultat détaillé du semestre
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResultatSemestreReponse' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+
+  /api/evaluation/resultats/etudiants/{etudiantId}:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: etudiantId, in: path, required: true, schema: { type: string } }
+      - { name: programmeVersionId, in: query, required: true, schema: { type: string, format: uuid } }
+      - { name: semestreId, in: query, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: Consulter les résultats publiés d'un étudiant (formateur ou administrateur)
+      description: "Lecture seule : le résultat est calculé à la volée et rien n'est enregistré."
+      responses:
+        '200':
+          description: Résultat détaillé du semestre
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResultatSemestreReponse' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+
+  /api/evaluation/resultats/recalculer:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+    post:
+      summary: Calculer ou rejouer le calcul des moyennes et crédits d'un étudiant sur un semestre (CU23)
+      description: >
+        Enregistre un cliché du calcul. Si le semestre est clôturé, publie `evaluation.resultats.publies`
+        (clé `resultats-publies:<calculId>`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecalculerResultatRequete' }
+      responses:
+        '200':
+          description: Calcul effectué et tracé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResultatSemestreReponse' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+
+  /api/evaluation/bulletins:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+    post:
+      summary: Générer ou mettre à jour le bulletin PDF d'un semestre clôturé (CU25)
+      description: >
+        Réservé au formateur ou à l'administrateur : l'étudiant ne génère pas son propre bulletin.
+        Le PDF est envoyé au core FILE par la façade M9 ; le bulletin garde `fichierId` et l'empreinte.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GenererBulletinRequete' }
+      responses:
+        '201':
+          description: Bulletin généré (nouvelle version si une note a été corrigée depuis la version active)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulletinReponse' }
+        '400': { $ref: '#/components/responses/RequeteInvalide' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+    get:
+      summary: Lister les bulletins générés
+      parameters:
+        - { name: etudiantId, in: query, required: false, schema: { type: string } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Taille'
+      responses:
+        '200':
+          description: Page des bulletins
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageBulletin' }
+
+  /api/evaluation/bulletins/{bulletinId}/pdf:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: bulletinId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: Obtenir un lien signé de courte durée vers le PDF d'un bulletin (CU25)
+      description: >
+        Le PDF n'est plus servi par l'API : il est conservé dans le core FILE et lu par un lien signé
+        (façade M9, `ouvrirApresControle`). L'étudiant ne lit que ses bulletins ; le formateur et
+        l'administrateur ceux de l'institution.
+      responses:
+        '200':
+          description: Lien signé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LienBulletinReponse' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+
+components:
+  securitySchemes:
+    jeton-kernel:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    Institution:
+      name: X-Institution-Id
+      in: header
+      required: true
+      description: Institution dans laquelle l'utilisateur agit
+      schema: { type: string, format: uuid }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 0, default: 0 }
+    Taille:
+      name: taille
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+  schemas:
+    CreerReglementNotesRequete:
+      type: object
+      required: [programmeVersionId]
+      properties:
+        programmeVersionId: { type: string, format: uuid }
+        seuilValidation: { type: number, minimum: 0, maximum: 20, default: 10.00 }
+        compensationAutorisee: { type: boolean, default: false }
+        regleRattrapage: { type: string, enum: [MEILLEURE_NOTE, REMPLACEMENT], default: MEILLEURE_NOTE }
+        absenceNonJustifieeVautZero: { type: boolean, default: true }
+    ReglementNotesReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        programmeVersionId: { type: string, format: uuid }
+        version: { type: integer }
+        seuilValidation: { type: number }
+        compensationAutorisee: { type: boolean }
+        regleRattrapage: { type: string }
+        absenceNonJustifieeVautZero: { type: boolean }
+        creePar: { type: string }
+        creeLe: { type: string, format: date-time }
+    PageReglementNotes:
+      type: object
+      properties:
+        elements: { type: array, items: { $ref: '#/components/schemas/ReglementNotesReponse' } }
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer, format: int64 }
+        pages: { type: integer }
+    StructureSemestreReponse:
+      type: object
+      properties:
+        programmeVersionId: { type: string, format: uuid }
+        semestreId: { type: string, format: uuid }
+        libelle: { type: string }
+        cloture: { type: boolean }
+        ues:
+          type: array
+          items:
+            type: object
+            properties:
+              ueId: { type: string, format: uuid }
+              code: { type: string }
+              libelle: { type: string }
+              credits: { type: integer }
+              matieres:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    matiereId: { type: string, format: uuid }
+                    code: { type: string }
+                    libelle: { type: string }
+                    coefficient: { type: number }
+    CreerDevoirRequete:
+      type: object
+      required: [matiereId, titre, consignes, dateLimite]
+      properties:
+        matiereId: { type: string, format: uuid }
+        titre: { type: string, maxLength: 150 }
+        consignes: { type: string, maxLength: 5000 }
+        dateLimite: { type: string, format: date-time }
+        tailleMaxOctets: { type: integer, format: int64, minimum: 1 }
+        typesAutorises: { type: string, maxLength: 255 }
+    ModifierDevoirRequete:
+      type: object
+      required: [titre, consignes, dateLimite]
+      properties:
+        titre: { type: string, maxLength: 150 }
+        consignes: { type: string, maxLength: 5000 }
+        dateLimite: { type: string, format: date-time }
+        tailleMaxOctets: { type: integer, format: int64, minimum: 1 }
+        typesAutorises: { type: string, maxLength: 255 }
+    DevoirReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        matiereId: { type: string, format: uuid }
+        titre: { type: string }
+        consignes: { type: string }
+        dateLimite: { type: string, format: date-time }
+        tailleMaxOctets: { type: integer, format: int64 }
+        typesAutorises: { type: string }
+        statut: { type: string, enum: [BROUILLON, PUBLIE, FERME] }
+        version: { type: integer }
+        createurId: { type: string }
+        creeLe: { type: string, format: date-time }
+        publieLe: { type: string, format: date-time }
+        fermeLe: { type: string, format: date-time }
+    PageDevoir:
+      type: object
+      properties:
+        elements: { type: array, items: { $ref: '#/components/schemas/DevoirReponse' } }
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer, format: int64 }
+        pages: { type: integer }
+    DeposerDevoirRequete:
+      type: object
+      properties:
+        contenuTexte: { type: string, maxLength: 20000 }
+        fichierId: { type: string, maxLength: 120 }
+        nomFichier: { type: string, maxLength: 255 }
+        typeFichier: { type: string, maxLength: 120 }
+        tailleOctets: { type: integer, format: int64, minimum: 1 }
+    CorrigerDepotRequete:
+      type: object
+      required: [commentaire]
+      properties:
+        commentaire: { type: string, maxLength: 4000 }
+    DepotDevoirReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        devoirId: { type: string, format: uuid }
+        etudiantId: { type: string }
+        numeroTentative: { type: integer }
+        estCourant: { type: boolean }
+        estEnRetard: { type: boolean }
+        accuseReception: { type: string }
+        contenuTexte: { type: string }
+        fichierId: { type: string }
+        nomFichier: { type: string }
+        typeFichier: { type: string }
+        tailleOctets: { type: integer, format: int64 }
+        deposeLe: { type: string, format: date-time }
+        commentaireCorrection: { type: string }
+        corrigePar: { type: string }
+        corrigeLe: { type: string, format: date-time }
+    PageDepotDevoir:
+      type: object
+      properties:
+        elements: { type: array, items: { $ref: '#/components/schemas/DepotDevoirReponse' } }
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer, format: int64 }
+        pages: { type: integer }
+    CreerEvaluationRequete:
+      type: object
+      required: [programmeVersionId, semestreId, ueId, matiereId, titre, type, bareme, coefficient, dateEvaluation]
+      properties:
+        programmeVersionId: { type: string, format: uuid }
+        semestreId: { type: string, format: uuid }
+        ueId: { type: string, format: uuid }
+        matiereId: { type: string, format: uuid }
+        titre: { type: string, maxLength: 150 }
+        type: { type: string, enum: [CONTROLE_CONTINU, EXAMEN, RATTRAPAGE, QUIZ, DEVOIR_NOTE] }
+        bareme: { type: number, exclusiveMinimum: 0 }
+        coefficient: { type: number, exclusiveMinimum: 0 }
+        dateEvaluation: { type: string, format: date-time }
+        evaluationOrigineId: { type: string, format: uuid }
+        nombreMaximalTentatives:
+          type: integer
+          minimum: 1
+          default: 1
+          description: Nombre de tentatives par étudiant (quiz). Compté en base.
+        dateOuverture: { type: string, format: date-time, description: "Ouverture du quiz ; doit être <= dateLimite." }
+        dateLimite: { type: string, format: date-time, description: "Clôture du quiz ; au-delà, 409 QUIZ_HORS_DELAI." }
+    EvaluationReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        programmeVersionId: { type: string, format: uuid }
+        semestreId: { type: string, format: uuid }
+        ueId: { type: string, format: uuid }
+        matiereId: { type: string, format: uuid }
+        reglementVersion: { type: integer }
+        titre: { type: string }
+        type: { type: string }
+        bareme: { type: number }
+        coefficient: { type: number }
+        dateEvaluation: { type: string, format: date-time }
+        evaluationOrigineId: { type: string, format: uuid }
+        nombreMaximalTentatives: { type: integer }
+        dateOuverture: { type: string, format: date-time }
+        dateLimite: { type: string, format: date-time }
+        statut: { type: string, enum: [BROUILLON, PUBLIEE, CLOTUREE] }
+        createurId: { type: string }
+        creeLe: { type: string, format: date-time }
+    PageEvaluation:
+      type: object
+      properties:
+        elements: { type: array, items: { $ref: '#/components/schemas/EvaluationReponse' } }
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer, format: int64 }
+        pages: { type: integer }
+    DefinirQuestionsQuizRequete:
+      type: object
+      required: [questions]
+      properties:
+        questions:
+          type: array
+          items:
+            type: object
+            required: [enonce, options, reponsesCorrectes, points]
+            properties:
+              enonce: { type: string, maxLength: 2000 }
+              options: { type: array, items: { type: string } }
+              reponsesCorrectes: { type: array, items: { type: integer } }
+              points: { type: number, exclusiveMinimum: 0 }
+    QuestionQuizReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        ordre: { type: integer }
+        enonce: { type: string }
+        options: { type: array, items: { type: string } }
+        reponsesCorrectes: { type: array, items: { type: integer } }
+        points: { type: number }
+    SoumettreQuizRequete:
+      type: object
+      required: [reponses]
+      properties:
+        reponses:
+          type: array
+          items:
+            type: object
+            required: [questionId, choixIndices]
+            properties:
+              questionId: { type: string, format: uuid }
+              choixIndices: { type: array, items: { type: integer } }
+    TentativeQuizReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        evaluationId: { type: string, format: uuid }
+        etudiantId: { type: string }
+        scoreObtenu: { type: number }
+        scoreMax: { type: number }
+        noteSurBareme: { type: number }
+        soumisLe: { type: string, format: date-time }
+    SaisirNotesRequete:
+      type: object
+      required: [notes]
+      properties:
+        notes:
+          type: array
+          items:
+            type: object
+            required: [etudiantId, statutPresence]
+            properties:
+              etudiantId: { type: string, maxLength: 64 }
+              valeurBrute: { type: number, minimum: 0 }
+              statutPresence: { type: string, enum: [PRESENT, ABSENT_NON_JUSTIFIE, ABSENT_JUSTIFIE] }
+    CorrigerNoteRequete:
+      type: object
+      required: [statutPresence, motif]
+      properties:
+        valeurBrute: { type: number, minimum: 0 }
+        statutPresence: { type: string, enum: [PRESENT, ABSENT_NON_JUSTIFIE, ABSENT_JUSTIFIE] }
+        motif: { type: string, maxLength: 1000 }
+    NoteReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        evaluationId: { type: string, format: uuid }
+        etudiantId: { type: string }
+        valeurBrute: { type: number }
+        statutPresence: { type: string }
+        statut: { type: string, enum: [BROUILLON, PUBLIEE, CORRIGEE] }
+        versionCourante: { type: integer }
+        motifDerniereCorrection: { type: string }
+        auteurId: { type: string }
+        creeLe: { type: string, format: date-time }
+        publieLe: { type: string, format: date-time }
+        modifieLe: { type: string, format: date-time }
+    NoteVersionReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        noteId: { type: string, format: uuid }
+        version: { type: integer }
+        versionPrecedenteId: { type: string, format: uuid }
+        valeurBrute: { type: number }
+        statutPresence: { type: string }
+        motifCorrection: { type: string }
+        auteurId: { type: string }
+        creeLe: { type: string, format: date-time }
+    PageNote:
+      type: object
+      properties:
+        elements: { type: array, items: { $ref: '#/components/schemas/NoteReponse' } }
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer, format: int64 }
+        pages: { type: integer }
+    RecalculerResultatRequete:
+      type: object
+      required: [etudiantId, programmeVersionId, semestreId]
+      properties:
+        etudiantId: { type: string, maxLength: 64 }
+        programmeVersionId: { type: string, format: uuid }
+        semestreId: { type: string, format: uuid }
+    ResultatSemestreReponse:
+      type: object
+      properties:
+        calculId: { type: string, format: uuid }
+        etudiantId: { type: string }
+        programmeVersionId: { type: string, format: uuid }
+        semestreId: { type: string, format: uuid }
+        reglementVersion: { type: integer }
+        seuilValidation: { type: number }
+        moyenneSemestre: { type: number }
+        nonEvalue: { type: boolean }
+        creditsAcquis: { type: integer }
+        creditsTotaux: { type: integer }
+        calculeLe: { type: string, format: date-time }
+        ues:
+          type: array
+          items:
+            type: object
+            properties:
+              ueId: { type: string, format: uuid }
+              code: { type: string }
+              libelle: { type: string }
+              credits: { type: integer }
+              creditsAcquis: { type: integer }
+              moyenne: { type: number }
+              nonEvaluee: { type: boolean }
+              validee: { type: boolean }
+              matieres:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    matiereId: { type: string, format: uuid }
+                    code: { type: string }
+                    libelle: { type: string }
+                    coefficient: { type: number }
+                    moyenne: { type: number }
+                    nonEvaluee: { type: boolean }
+                    notes:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          evaluationId: { type: string, format: uuid }
+                          titre: { type: string }
+                          type: { type: string }
+                          coefficient: { type: number }
+                          noteRetenueSur20: { type: number }
+                          statutPresence: { type: string }
+                          exclue: { type: boolean }
+                          versionNote: { type: integer }
+    GenererBulletinRequete:
+      type: object
+      required: [etudiantId, programmeVersionId, semestreId]
+      properties:
+        etudiantId: { type: string, maxLength: 64 }
+        programmeVersionId: { type: string, format: uuid }
+        semestreId: { type: string, format: uuid }
+    BulletinReponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        etudiantId: { type: string }
+        programmeVersionId: { type: string, format: uuid }
+        semestreId: { type: string, format: uuid }
+        version: { type: integer }
+        statut: { type: string, enum: [ACTIF, REMPLACE] }
+        remplaceParId: { type: string, format: uuid }
+        calculId: { type: string, format: uuid }
+        fichierId: { type: string, format: uuid, description: Fichier du core FILE (façade M9) }
+        empreinteSha256: { type: string }
+        generePar: { type: string }
+        genereLe: { type: string, format: date-time }
+    LienBulletinReponse:
+      type: object
+      properties:
+        bulletinId: { type: string, format: uuid }
+        url: { type: string, format: uri }
+        expireLe: { type: string, format: date-time }
+    PageBulletin:
+      type: object
+      properties:
+        elements: { type: array, items: { $ref: '#/components/schemas/BulletinReponse' } }
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer, format: int64 }
+        pages: { type: integer }
+    ErreurApi:
+      type: object
+      required: [success, status, error, code, message, timestamp]
+      properties:
+        success: { type: boolean, enum: [false] }
+        status: { type: integer }
+        error: { type: string }
+        code: { type: string, example: RESSOURCE_INTROUVABLE }
+        message: { type: string }
+        details:
+          type: object
+          additionalProperties: { type: string }
+        path: { type: string }
+        correlationId: { type: string }
+        timestamp: { type: string, format: date-time }
+  responses:
+    RequeteInvalide:
+      description: Requête invalide (REQUETE_INVALIDE, INSTITUTION_MANQUANTE…)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErreurApi' }
+    NonAuthentifie:
+      description: Jeton absent, expiré ou invalide
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErreurApi' }
+    AccesRefuse:
+      description: Non membre de l'institution ou rôle insuffisant
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErreurApi' }
+    Introuvable:
+      description: Absent, ou appartenant à une autre institution
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErreurApi' }
+    RegleMetier:
+      description: Règle métier violée (422)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErreurApi' }
