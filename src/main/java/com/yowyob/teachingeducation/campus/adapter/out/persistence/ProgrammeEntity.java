@@ -9,6 +9,7 @@ import org.springframework.data.relational.core.mapping.Table;
 record ProgrammeEntity(
         @Id UUID id,
         UUID institutionId,
+        UUID programmeOrigineId,
         String intitule,
         String annee,
         int version,

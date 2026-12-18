@@ -34,6 +34,13 @@ public record Inscription(
                 Instant.now());
     }
 
+    public Inscription reinscrire() {
+        if (this.etat != EtatInscription.ANNULEE) {
+            throw new Erreurs.Conflit("INSCRIPTION_EXISTANTE", "Cet étudiant est déjà inscrit à ce programme.");
+        }
+        return new Inscription(id, institutionId, etudiantId, programmeId, LocalDate.now(), EtatInscription.ACTIVE, creeLe);
+    }
+
     public Inscription changerEtat(EtatInscription nouvelEtat) {
         if (nouvelEtat == null) {
             throw new IllegalArgumentException("Le nouvel état est obligatoire.");
