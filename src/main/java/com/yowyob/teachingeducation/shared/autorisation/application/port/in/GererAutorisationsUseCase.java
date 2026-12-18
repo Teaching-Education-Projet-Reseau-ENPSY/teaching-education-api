@@ -40,6 +40,9 @@ public interface GererAutorisationsUseCase {
 
     Mono<Set<RolePlateforme>> rolesPlateformeDe(String utilisateurId);
 
+    /** Identifiants Kernel des utilisateurs titulaires du rôle plateforme. */
+    Flux<String> utilisateursPlateforme(RolePlateforme role);
+
     Mono<Void> attribuerPlateforme(String utilisateurId, RolePlateforme role);
 
     Mono<Void> retirerPlateforme(String utilisateurId, RolePlateforme role);

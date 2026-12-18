@@ -407,3 +407,16 @@ databaseChangeLog:
             tableName: campus_programme
             columnNames: institution_id, programme_origine_id, version
             constraintName: uq_campus_programme_origine_version
+
+  - changeSet:
+      id: campus-003-inscription-unique-active
+      author: M4
+      changes:
+        - dropUniqueConstraint:
+            tableName: campus_inscription
+            constraintName: uq_campus_inscription_etudiant_programme
+        - sql:
+            sql: >
+              CREATE UNIQUE INDEX uq_campus_inscription_active
+              ON campus_inscription (institution_id, etudiant_id, programme_id)
+              WHERE etat <> 'ANNULEE';

@@ -401,13 +401,32 @@ class CampusIntegrationTest {
 
         assertThat(destinatairesNotifiesM9(institutionA)).containsExactly("etudiant-a1");
 
+        // Test titre long (200 caractères) : la publication réussit et notifie sans dépasser la limite de 180 caractères du titre M9
+        String titreLong = "A".repeat(200);
+        String ressourceLongId = client.post().uri("/api/campus/classes/{classeId}/ressources", classeA)
+                .headers(h -> h.setBearerAuth(jeton("formateur-a1")))
+                .header("X-Institution-Id", institutionA.toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("titre", titreLong, "type", "FICHE_DE_COURS"))
+                .exchange()
+                .expectStatus().isCreated()
+                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+
+        client.patch().uri("/api/campus/classes/{classeId}/ressources/{ressourceId}/publication", classeA, ressourceLongId)
+                .headers(h -> h.setBearerAuth(jeton("formateur-a1")))
+                .header("X-Institution-Id", institutionA.toString())
+                .exchange()
+                .expectStatus().isOk();
+
+        assertThat(destinatairesNotifiesM9(institutionA)).containsExactly("etudiant-a1", "etudiant-a1");
+
         Map<?, ?> ressourcesApresPub = client.get().uri("/api/campus/classes/{classeId}/ressources", classeA)
                 .headers(h -> h.setBearerAuth(jeton("etudiant-a1")))
                 .header("X-Institution-Id", institutionA.toString())
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody(Map.class).returnResult().getResponseBody();
-        assertThat((List<?>) ressourcesApresPub.get("elements")).hasSize(1);
+        assertThat((List<?>) ressourcesApresPub.get("elements")).hasSize(2);
 
         // 9. Suspension : ferme l'accès aux classes/ressources, masque la classe ET publie campus.inscription.suspendue
         client.patch().uri("/api/campus/inscriptions/{id}/etat", inscriptionId)
@@ -441,23 +460,23 @@ class CampusIntegrationTest {
                 .expectBody(Map.class).returnResult().getResponseBody();
         assertThat((List<?>) classesEtudiantSuspendu.get("elements")).isEmpty();
 
-        // Publication d'une 2e ressource pendant la suspension -> etudiant-a1 suspendu n'est pas notifié
-        String ressourceId2 = client.post().uri("/api/campus/classes/{classeId}/ressources", classeA)
+        // Publication d'une 3e ressource pendant la suspension -> etudiant-a1 suspendu n'est pas notifié
+        String ressourceId3 = client.post().uri("/api/campus/classes/{classeId}/ressources", classeA)
                 .headers(h -> h.setBearerAuth(jeton("formateur-a1")))
                 .header("X-Institution-Id", institutionA.toString())
                 .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(Map.of("titre", "Support Cours 2", "type", "FICHE_DE_COURS"))
+                .bodyValue(Map.of("titre", "Support Cours 3", "type", "FICHE_DE_COURS"))
                 .exchange()
                 .expectStatus().isCreated()
                 .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
 
-        client.patch().uri("/api/campus/classes/{classeId}/ressources/{ressourceId}/publication", classeA, ressourceId2)
+        client.patch().uri("/api/campus/classes/{classeId}/ressources/{ressourceId}/publication", classeA, ressourceId3)
                 .headers(h -> h.setBearerAuth(jeton("formateur-a1")))
                 .header("X-Institution-Id", institutionA.toString())
                 .exchange()
                 .expectStatus().isOk();
 
-        assertThat(destinatairesNotifiesM9(institutionA)).hasSize(1);
+        assertThat(destinatairesNotifiesM9(institutionA)).hasSize(2);
 
         // Réactivation : l'accès revient immédiatement, la classe réapparaît ET publie campus.inscription.reactivee
         client.patch().uri("/api/campus/inscriptions/{id}/etat", inscriptionId)
@@ -523,7 +542,7 @@ class CampusIntegrationTest {
                 .exchange()
                 .expectStatus().isForbidden();
 
-        // Point 5 : réinscription possible après annulation (réactive l'inscription)
+        // Point 5 : réinscription possible après annulation (crée une NOUVELLE inscription avec un nouvel ID)
         Map<?, ?> reinscription = client.post().uri("/api/campus/inscriptions")
                 .headers(h -> h.setBearerAuth(jeton("admin-a")))
                 .header("X-Institution-Id", institutionA.toString())
@@ -532,7 +551,7 @@ class CampusIntegrationTest {
                 .exchange()
                 .expectStatus().isCreated()
                 .expectBody(Map.class).returnResult().getResponseBody();
-        assertThat(reinscription.get("id")).isEqualTo(inscriptionId);
+        assertThat(reinscription.get("id")).isNotEqualTo(inscriptionId);
         assertThat(reinscription.get("etat")).isEqualTo("ACTIVE");
 
         assertThat(typesEvenementsPublies(institutionA))
@@ -541,7 +560,7 @@ class CampusIntegrationTest {
                         "campus.inscription.suspendue",
                         "campus.inscription.reactivee",
                         "campus.inscription.retiree",
-                        "campus.inscription.reactivee");
+                        "campus.inscription.creee");
     }
 
     private UUID insererFichierPlateforme(UUID institutionId, String proprietaireId) {
@@ -549,7 +568,7 @@ class CampusIntegrationTest {
         baseDeDonnees.sql("""
                 INSERT INTO plateforme_fichier
                 (id, kernel_file_id, institution_id, proprietaire_id, usage, nom, type_mime, taille_octets, cree_le)
-                VALUES (:id, :kfid, :inst, :prop, 'SUPPORT_COURS', 'cours1.pdf', 'application/pdf', 1024, :creeLe)
+                VALUES (:id, :kfid, :inst, :prop, 'RESSOURCE_CAMPUS', 'cours1.pdf', 'application/pdf', 1024, :creeLe)
                 """)
                 .bind("id", id)
                 .bind("kfid", "kernel-" + id)

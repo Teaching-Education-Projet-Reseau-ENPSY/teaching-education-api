@@ -25,6 +25,8 @@ public interface AutorisationRepositoryPort {
 
     Flux<RolePlateforme> rolesPlateforme(String utilisateurId);
 
+    Flux<String> utilisateursPlateforme(RolePlateforme role);
+
     Mono<Boolean> existePlateforme(String utilisateurId, RolePlateforme role);
 
     Mono<Void> ajouterPlateforme(String utilisateurId, RolePlateforme role);

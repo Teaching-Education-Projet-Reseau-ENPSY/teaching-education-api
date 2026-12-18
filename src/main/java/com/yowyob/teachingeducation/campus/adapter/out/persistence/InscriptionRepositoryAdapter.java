@@ -11,6 +11,7 @@ import java.util.UUID;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.r2dbc.core.R2dbcEntityTemplate;
 import org.springframework.data.relational.core.query.Criteria;
+import org.springframework.data.relational.core.query.Update;
 import org.springframework.stereotype.Repository;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -39,6 +40,17 @@ class InscriptionRepositoryAdapter implements InscriptionRepositoryPort {
     }
 
     @Override
+    public Mono<Boolean> mettreAJourSiEtat(Inscription inscription, EtatInscription etatAttendu) {
+        return template.update(
+                        query(dans(inscription.institutionId())
+                                .and("id").is(inscription.id())
+                                .and("etat").is(etatAttendu.name())),
+                        Update.update("etat", inscription.etat().name()),
+                        InscriptionEntity.class)
+                .map(nb -> nb > 0);
+    }
+
+    @Override
     public Mono<Inscription> trouver(UUID inscriptionId, UUID institutionId) {
         return template.selectOne(query(dans(institutionId).and("id").is(inscriptionId)), InscriptionEntity.class)
                 .map(InscriptionRepositoryAdapter::versDomaine);
@@ -50,7 +62,8 @@ class InscriptionRepositoryAdapter implements InscriptionRepositoryPort {
         return template.selectOne(
                 query(dans(institutionId)
                         .and("etudiant_id").is(idNormalise)
-                        .and("programme_id").is(programmeId)),
+                        .and("programme_id").is(programmeId)
+                        .and("etat").not(EtatInscription.ANNULEE.name())),
                 InscriptionEntity.class)
                 .map(InscriptionRepositoryAdapter::versDomaine);
     }

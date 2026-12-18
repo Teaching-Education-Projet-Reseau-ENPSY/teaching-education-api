@@ -5,6 +5,12 @@ services:
       - "${APP_PORT:-8080}:8080"
     env_file:
       - .env
+    # Dans le conteneur, l'API écoute toujours sur 8080 et joint la base par le nom du service,
+    # quelles que soient les valeurs de .env (prévues pour un lancement hors conteneur).
+    environment:
+      APP_PORT: "8080"
+      DB_HOST: postgres
+      DB_PORT: "5432"
     depends_on:
       postgres:
         condition: service_healthy
@@ -16,7 +22,7 @@ services:
       POSTGRES_USER: "${DB_USERNAME:-teaching-education-api}"
       POSTGRES_PASSWORD: "${DB_PASSWORD:-dev-password}"
     ports:
-      - "5432:5432"
+      - "${DB_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-teaching-education-api} -d ${DB_NAME:-teaching-education-api}"]
       interval: 10s

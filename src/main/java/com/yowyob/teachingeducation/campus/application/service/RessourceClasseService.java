@@ -11,6 +11,7 @@ import com.yowyob.teachingeducation.campus.domain.EtatRessource;
 import com.yowyob.teachingeducation.campus.domain.RessourceClasse;
 import com.yowyob.teachingeducation.campus.domain.RoleClasse;
 import com.yowyob.teachingeducation.plateforme.application.port.in.GererFichiersUseCase;
+import com.yowyob.teachingeducation.plateforme.domain.UsageFichier;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
 import com.yowyob.teachingeducation.shared.securite.ContexteInstitution;
 import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
@@ -74,7 +75,14 @@ public class RessourceClasseService implements GererRessourcesClasseUseCase {
                     "L'identifiant du fichier joint doit être un UUID valide."));
         }
         return fichiers.consulter(uuid)
-                .map(f -> f.id().toString());
+                .flatMap(f -> {
+                    if (f.usage() != UsageFichier.RESSOURCE_CAMPUS) {
+                        return Mono.error(new Erreurs.RequeteInvalide(
+                                "USAGE_FICHIER_INVALIDE",
+                                "Le fichier joint doit avoir l'usage RESSOURCE_CAMPUS."));
+                    }
+                    return Mono.just(f.id().toString());
+                });
     }
 
     @Override
