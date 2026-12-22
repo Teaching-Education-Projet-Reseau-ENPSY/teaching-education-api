@@ -1,6 +1,7 @@
 package com.yowyob.teachingeducation.plateforme.application.service;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 import com.yowyob.teachingeducation.kernel.KernelAppel;
@@ -66,6 +67,23 @@ class FichierServiceTest {
     }
 
     @Test
+    void rattacherAccepteUnFichierDontLeProprietaireKernelNestPasRenvoye() {
+        when(contexte.utilisateur()).thenReturn(Mono.just(formateur));
+        when(contexte.appelKernel()).thenReturn(Mono.just(KernelAppel.application()));
+        when(depot.trouverParKernelFileId("k-sans-proprio")).thenReturn(Mono.empty());
+        when(stockage.metadonnees(any(), any()))
+                .thenReturn(Mono.just(new MetadonneesFichier(
+                        "k-sans-proprio", null, "tenant", "application/pdf", 10)));
+        when(depot.enregistrer(any())).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+
+        StepVerifier.create(service.rattacherPublic(new RattacherFichierCommande(
+                        "k-sans-proprio", UsageFichier.JUSTIFICATIF, "piece.pdf", "application/pdf", 10)))
+                .assertNext(fichier -> org.assertj.core.api.Assertions.assertThat(fichier.proprietaireId())
+                        .isEqualTo(formateur.id()))
+                .verifyComplete();
+    }
+
+    @Test
     void unEtudiantNeLitPasLeFichierDUnAutre() {
         Fichier fichier = Fichier.nouveau("kf", institutionA, "formateur-a", UsageFichier.JUSTIFICATIF, "a.pdf",
                 "application/pdf", 100);
@@ -80,9 +98,62 @@ class FichierServiceTest {
 
     @Test
     void fichierPublicRefuseUnJustificatif() {
+        when(contexte.utilisateur()).thenReturn(Mono.just(formateur));
+        when(contexte.appelKernel()).thenReturn(Mono.just(KernelAppel.application()));
+        when(depot.trouverParKernelFileId("k")).thenReturn(Mono.empty());
+        when(stockage.metadonnees(eq("k"), any()))
+                .thenReturn(Mono.just(new MetadonneesFichier("k", "formateur-a", "tenant", "application/pdf", 10)));
+        when(depot.enregistrer(any())).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+
         StepVerifier.create(service.rattacherPublic(new RattacherFichierCommande("k", UsageFichier.JUSTIFICATIF, "a.pdf",
                         "application/pdf", 10)))
-                .expectError(Erreurs.RequeteInvalide.class)
+                .assertNext(fichier -> {
+                    org.assertj.core.api.Assertions.assertThat(fichier.usage()).isEqualTo(UsageFichier.JUSTIFICATIF);
+                    org.assertj.core.api.Assertions.assertThat(fichier.proprietaireId()).isEqualTo("formateur-a");
+                    org.assertj.core.api.Assertions.assertThat(fichier.institutionId()).isNull();
+                })
+                .verifyComplete();
+    }
+
+    @Test
+    void rattachementPieceInstitutionVerifieProprietaireEtUsageAvantAttacher() {
+        Fichier fichier = Fichier.nouveau("k-piece", null, "formateur-a", UsageFichier.JUSTIFICATIF,
+                "statuts.pdf", "application/pdf", 100);
+        when(contexte.utilisateur()).thenReturn(Mono.just(formateur));
+        when(depot.trouverParKernelFileId("k-piece")).thenReturn(Mono.just(fichier));
+        when(depot.rattacherInstitution(any())).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+
+        StepVerifier.create(service.verifierEtRattacherPieceInstitution("k-piece", institutionA))
+                .assertNext(rattachee -> {
+                    org.assertj.core.api.Assertions.assertThat(rattachee.kernelFileId()).isEqualTo("k-piece");
+                    org.assertj.core.api.Assertions.assertThat(rattachee.institutionId()).isEqualTo(institutionA);
+                })
+                .verifyComplete();
+    }
+
+    @Test
+    void rattachementPieceInstitutionRefuseFichierDUnAutreDemandeur() {
+        Fichier fichier = Fichier.nouveau("k-piece", null, "formateur-a", UsageFichier.JUSTIFICATIF,
+                "statuts.pdf", "application/pdf", 100);
+        when(contexte.utilisateur()).thenReturn(Mono.just(etudiant));
+        when(depot.trouverParKernelFileId("k-piece")).thenReturn(Mono.just(fichier));
+
+        StepVerifier.create(service.verifierEtRattacherPieceInstitution("k-piece", institutionA))
+                .expectError(Erreurs.AccesRefuse.class)
+                .verify();
+    }
+
+    @Test
+    void rattachementPieceInstitutionRefuseUsageInvalide() {
+        Fichier fichier = Fichier.nouveau("k-piece", null, "formateur-a", UsageFichier.CONTENU,
+                "cours.pdf", "application/pdf", 100);
+        when(contexte.utilisateur()).thenReturn(Mono.just(formateur));
+        when(depot.trouverParKernelFileId("k-piece")).thenReturn(Mono.just(fichier));
+
+        StepVerifier.create(service.verifierEtRattacherPieceInstitution("k-piece", institutionA))
+                .expectErrorSatisfies(erreur -> org.assertj.core.api.Assertions.assertThat(erreur)
+                        .isInstanceOf(Erreurs.RequeteInvalide.class)
+                        .hasMessageContaining("JUSTIFICATIF"))
                 .verify();
     }
 }

@@ -111,10 +111,12 @@ Toute modification d'une charge publiée se fait en **ajoutant** des champs, jam
 | `catalogue.revue.demandee` | M6 | M6 (notification aux administrateurs du campus) | `revue-demandee:<decisionId>` | coursId, version, auteurId, institutionId, diffusion, titre, soumiseLe. Tous les cours ; une version refusée puis resoumise est une nouvelle demande (chaque ligne d'historique a son identifiant) |
 | `catalogue.revue.decidee` | M6 | M6 (notification à l'auteur) | `revue-decidee:<decisionId>` | coursId, version, decision (PUBLIEE, REFUSEE, RETIREE), motif, auteurId, institutionId, titre, decideLe. Tous les cours |
 | `comptes.compte.supprime` | M2 | M6, M7, M8 (données conservées sans données personnelles, droits clos), M9 | `compte-supprime:<utilisateurId>` | utilisateurId, supprimeLe |
-| `institutions.institution.verifiee` | M3 | M9 (notification) | `institution-verifiee:<institutionId>` | institutionId |
-| `institutions.institution.suspendue` | M3 | M4, M5, M6, M8 (campus fermé, données gardées), M9 (notification) | `institution-suspendue:<institutionId>:<depuis>` | institutionId, motif, depuis |
-| `institutions.institution.retablie` | M3 | M4, M5, M6, M8 (campus rouvert), M9 (notification) | `institution-retablie:<institutionId>:<depuis>` | institutionId, depuis |
-| `institutions.institution.revoquee` | M3 | M4, M5, M6, M8 (fermeture définitive), M9 (notification) | `institution-revoquee:<institutionId>` | institutionId, motif, depuis |
+| `institutions.institution.soumise` | M3 | M3 (Kernel), M9 (notification) | `institution-soumise:<institutionId>:<depuis>` | institutionId, depuis |
+| `institutions.institution.verifiee` | M3 | M3 (Kernel), M9 (notification) | `institution-verifiee:<institutionId>` | institutionId, motif, depuis |
+| `institutions.institution.refusee` | M3 | M3 (Kernel), M9 (notification) | `institution-refusee:<institutionId>:<depuis>` | institutionId, motif, depuis |
+| `institutions.institution.suspendue` | M3 | M3 (Kernel), M4, M5, M6, M8 (campus fermé, données gardées), M9 (notification) | `institution-suspendue:<institutionId>:<depuis>` | institutionId, motif, depuis |
+| `institutions.institution.retablie` | M3 | M3 (Kernel), M4, M5, M6, M8 (campus rouvert), M9 (notification) | `institution-retablie:<institutionId>:<depuis>` | institutionId, depuis |
+| `institutions.institution.revoquee` | M3 | M3 (Kernel), M4, M5, M6, M8 (fermeture définitive), M9 (notification) | `institution-revoquee:<institutionId>` | institutionId, motif, depuis |
 | `institutions.abonnement.etat_change` | M3 | M4, M5, M6, M8 (lecture seule, blocage) | `abonnement-etat:<abonnementId>:<etat>:<depuis>` | institutionId, etat (ACTIF, LECTURE_SEULE, BLOQUE, ANONYMISE), depuis |
 | `acces.droit.revoque` | M8 | M9 (notification) | `droit-revoque:<droitId>` | droitId, apprenantId, motif |
 

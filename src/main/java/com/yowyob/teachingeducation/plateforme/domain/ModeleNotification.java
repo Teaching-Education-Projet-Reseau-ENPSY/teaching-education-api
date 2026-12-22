@@ -3,7 +3,7 @@ package com.yowyob.teachingeducation.plateforme.domain;
 /**
  * Modèles utilisés par les modules (à compléter avec eux) :
  * <ul>
- *   <li>M3 institutions : {@link #INVITATION_MEMBRE}, {@link #INSTITUTION_VERIFIEE}, {@link #ABONNEMENT_ECHEANCE}</li>
+ *   <li>M3 institutions : notifications de vérification et de cycle de vie</li>
  *   <li>M4 campus : {@link #RESSOURCE_DISPONIBLE}</li>
  *   <li>M5 évaluation : {@link #NOTE_PUBLIEE}</li>
  *   <li>M6 catalogue : {@link #COURS_SOUMIS}, {@link #COURS_DECIDE}</li>
@@ -16,7 +16,12 @@ public enum ModeleNotification {
     RESSOURCE_DISPONIBLE,
     PAIEMENT_CONFIRME,
     NOTE_PUBLIEE,
+    INSTITUTION_A_VERIFIER,
     INSTITUTION_VERIFIEE,
+    INSTITUTION_REFUSEE,
+    INSTITUTION_SUSPENDUE,
+    INSTITUTION_RETABLIE,
+    INSTITUTION_REVOQUEE,
     FICHIER_REFUSE,
     SUPPORT_PLATEFORME,
     ABONNEMENT_ECHEANCE,

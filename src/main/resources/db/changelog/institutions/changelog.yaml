@@ -1,3 +1,103 @@
 # Module institutions (M3).
 # Convention : id « institutions-<NNN>-<description> », author « M3 ». Ne jamais modifier un changeSet fusionné.
-databaseChangeLog: []
+databaseChangeLog:
+  - changeSet:
+      id: institutions-001-schema-initial
+      author: M3
+      changes:
+        - createTable:
+            tableName: institutions_institution
+            remarks: Institutions inscrites, dossier de vérification et cycle de vie (CU03-CU05)
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: nom, type: varchar(200), constraints: { nullable: false } }
+              - column: { name: pays, type: varchar(100), constraints: { nullable: false } }
+              - column: { name: code, type: varchar(30), constraints: { nullable: false } }
+              - column: { name: type, type: varchar(30), constraints: { nullable: false } }
+              - column: { name: representant_legal, type: varchar(150), constraints: { nullable: false } }
+              - column: { name: email_institutionnel, type: varchar(180), constraints: { nullable: false } }
+              - column: { name: etat, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: dossier_complet, type: boolean, constraints: { nullable: false } }
+              - column: { name: piece_identite_representant_ref, type: varchar(255) }
+              - column: { name: kyc_verifie, type: boolean, constraints: { nullable: false } }
+              - column: { name: organisation_kernel_id, type: varchar(64) }
+              - column: { name: motif_decision, type: varchar(1000) }
+              - column: { name: decision_par, type: varchar(64) }
+              - column: { name: revocation_demandee_par, type: varchar(64) }
+              - column: { name: revocation_motif, type: varchar(1000) }
+              - column: { name: revocation_demandee_le, type: timestamp with time zone }
+              - column: { name: cree_par, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: soumis_le, type: timestamp with time zone }
+              - column: { name: verifiee_le, type: timestamp with time zone }
+              - column: { name: modifiee_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - addUniqueConstraint:
+            tableName: institutions_institution
+            columnNames: code
+            constraintName: uk_institutions_institution_code
+        - addUniqueConstraint:
+            tableName: institutions_institution
+            columnNames: email_institutionnel
+            constraintName: uk_institutions_institution_email
+        - sql:
+            sql: >
+              ALTER TABLE institutions_institution ADD CONSTRAINT ck_institutions_institution_etat
+              CHECK (etat IN ('EN_ATTENTE','VERIFIEE','REFUSEE','SUSPENDUE','REVOQUEE'))
+        - sql:
+            sql: >
+              ALTER TABLE institutions_institution ADD CONSTRAINT ck_institutions_institution_type
+              CHECK (type IN ('UNIVERSITE','ECOLE','INSTITUT','CENTRE_FORMATION','AUTRE'))
+        - createIndex:
+            tableName: institutions_institution
+            indexName: ix_institutions_institution_file_verif
+            columns:
+              - column: { name: etat }
+              - column: { name: dossier_complet }
+              - column: { name: soumis_le }
+
+        - createTable:
+            tableName: institutions_piece_verification
+            remarks: Pièces justificatives jointes au dossier d'une institution (CU03)
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: reference_fichier, type: varchar(255), constraints: { nullable: false } }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - addForeignKeyConstraint:
+            baseTableName: institutions_piece_verification
+            baseColumnNames: institution_id
+            referencedTableName: institutions_institution
+            referencedColumnNames: id
+            constraintName: fk_institutions_piece_institution
+            onDelete: CASCADE
+        - createIndex:
+            tableName: institutions_piece_verification
+            indexName: ix_institutions_piece_institution
+            columns:
+              - column: { name: institution_id }
+
+        - createTable:
+            tableName: institutions_historique_decision
+            remarks: Journal immuable des décisions et transitions d'état d'une institution (CU04, CU05)
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: etat_precedent, type: varchar(20) }
+              - column: { name: nouvel_etat, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: action, type: varchar(60), constraints: { nullable: false } }
+              - column: { name: motif, type: varchar(1000) }
+              - column: { name: auteur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - addForeignKeyConstraint:
+            baseTableName: institutions_historique_decision
+            baseColumnNames: institution_id
+            referencedTableName: institutions_institution
+            referencedColumnNames: id
+            constraintName: fk_institutions_historique_institution
+            onDelete: CASCADE
+        - createIndex:
+            tableName: institutions_historique_decision
+            indexName: ix_institutions_historique_institution
+            columns:
+              - column: { name: institution_id }
+              - column: { name: cree_le }
