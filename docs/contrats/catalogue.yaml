@@ -256,7 +256,11 @@ paths:
       - $ref: '#/components/parameters/InstitutionFacultative'
     post:
       tags: [Catalogue — édition]
-      summary: Créer la version suivante d'un cours publié (mêmes unités, mêmes identifiants d'unités)
+      summary: Créer la version suivante d'un cours publié ou retiré (mêmes unités, mêmes identifiants d'unités)
+      description: |
+        Un cours retiré n'est pas définitif : son auteur le corrige dans une nouvelle version, qui repasse
+        par la revue. Le cours ne revient au catalogue qu'à la publication de cette version
+        (`catalogue.cours.publie` avec le nouveau numéro).
       responses:
         '201': { $ref: '#/components/responses/Cours' }
         '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }

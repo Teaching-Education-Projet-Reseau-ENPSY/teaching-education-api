@@ -42,4 +42,10 @@ public class CatalogueConfiguration {
         return new ContrainteUnicite("uk_catalogue_section_ordre", "MODIFICATION_CONCURRENTE",
                 "Le cours vient d'être modifié par une autre requête : rechargez-le et recommencez.");
     }
+
+    @Bean
+    ContrainteUnicite uniteUniqueParOrdre() {
+        return new ContrainteUnicite("uk_catalogue_unite_ordre", "MODIFICATION_CONCURRENTE",
+                "Le cours vient d'être modifié par une autre requête : rechargez-le et recommencez.");
+    }
 }

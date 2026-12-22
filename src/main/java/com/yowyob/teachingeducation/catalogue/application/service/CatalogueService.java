@@ -55,8 +55,11 @@ public class CatalogueService implements ConsulterCatalogueUseCase {
                 .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Formation introuvable.")));
     }
 
+    /**
+     * Sans transaction : la signature du lien par le Kernel est un appel réseau, et une transaction
+     * ouverte pendant cet appel retiendrait une connexion à la base par visiteur.
+     */
     @Override
-    @Transactional(readOnly = true)
     public Mono<ApercuUnite> apercu(UUID coursId, UUID uniteId) {
         return fiche(coursId).flatMap(fiche -> {
             Optional<Unite> unite = fiche.version().unite(uniteId).filter(Unite::apercu)

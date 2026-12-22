@@ -45,6 +45,8 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.springframework.transaction.NoTransactionException;
+import org.springframework.transaction.reactive.TransactionSynchronizationManager;
 import reactor.core.publisher.Mono;
 
 /**
@@ -60,6 +62,10 @@ import reactor.core.publisher.Mono;
     "spring.task.scheduling.enabled=false"
 })
 class CatalogueIntegrationTest {
+
+    /** Transaction ouverte lors de la dernière signature de lien (null : aucune signature). */
+    static final java.util.concurrent.atomic.AtomicReference<Boolean> LIEN_SIGNE_EN_TRANSACTION =
+            new java.util.concurrent.atomic.AtomicReference<>();
 
     static final String TENANT = "tenant-teaching-test";
     static final RSAKey CLE = genererCle();
@@ -96,7 +102,12 @@ class CatalogueIntegrationTest {
             return new StockageFichiersPort() {
                 @Override
                 public Mono<String> lienSigne(String kernelFileId, Duration duree, KernelAppel appel) {
-                    return Mono.just("https://files.test/" + kernelFileId);
+                    // note si une transaction est ouverte pendant l'appel au Kernel
+                    return TransactionSynchronizationManager.forCurrentTransaction()
+                            .map(TransactionSynchronizationManager::isActualTransactionActive)
+                            .onErrorReturn(NoTransactionException.class, false)
+                            .doOnNext(LIEN_SIGNE_EN_TRANSACTION::set)
+                            .thenReturn("https://files.test/" + kernelFileId);
                 }
 
                 @Override
@@ -190,9 +201,12 @@ class CatalogueIntegrationTest {
                 .expectBody(Map.class).returnResult().getResponseBody();
         String uniteId = (String) ((Map<?, ?>) ((List<?>) ((Map<?, ?>) ((List<?>) fiche.get("sections")).get(0))
                 .get("unites")).get(0)).get("id");
+        LIEN_SIGNE_EN_TRANSACTION.set(null);
         client.get().uri("/api/public/catalogue/cours/{c}/unites/{u}/apercu", coursId, uniteId)
                 .exchange().expectStatus().isOk()
                 .expectBody().jsonPath("$.lienLecture").value(lien -> assertThat((String) lien).startsWith("https://files.test/"));
+        // l'aperçu ne retient aucune connexion pendant la signature du lien par le Kernel
+        assertThat(LIEN_SIGNE_EN_TRANSACTION.get()).isFalse();
 
         // événement écrit dans la boîte d'envoi, dans la transaction de la publication
         assertThat(evenement("cours-publie:" + coursId + ":v1")).isEqualTo("catalogue.cours.publie");
@@ -208,6 +222,18 @@ class CatalogueIntegrationTest {
                 .expectStatus().isOk().expectBody().jsonPath("$.version.etat").isEqualTo("RETIRE");
         client.get().uri("/api/public/catalogue/cours/{id}", coursId).exchange().expectStatus().isNotFound();
         assertThat(evenement("cours-retire:" + coursId + ":v1")).isEqualTo("catalogue.cours.retire");
+
+        // un cours retiré se corrige dans une nouvelle version, qui repasse par la revue
+        post(vendeur, "/api/catalogue/cours/" + coursId + "/versions", null).expectStatus().isCreated()
+                .expectBody().jsonPath("$.version.numero").isEqualTo(2)
+                .jsonPath("$.version.etat").isEqualTo("BROUILLON");
+        client.get().uri("/api/public/catalogue/cours/{id}", coursId).exchange().expectStatus().isNotFound();
+        post(vendeur, "/api/catalogue/cours/" + coursId + "/soumission", null).expectStatus().isOk();
+        post("admin-p", "/api/catalogue/moderation/cours/" + coursId + "/publication", null)
+                .expectStatus().isOk().expectBody().jsonPath("$.version.etat").isEqualTo("PUBLIE");
+        client.get().uri("/api/public/catalogue/cours/{id}", coursId).exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$.version").isEqualTo(2);
+        assertThat(evenement("cours-publie:" + coursId + ":v2")).isEqualTo("catalogue.cours.publie");
     }
 
     @Test

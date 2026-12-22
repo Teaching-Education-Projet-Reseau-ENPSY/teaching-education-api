@@ -217,12 +217,28 @@ class VersionCoursTest {
     }
 
     @Test
-    void ilFautUneVersionPublieeEtAucuneVersionOuverte() {
+    void ilFautUneVersionPublieeOuRetireeEtAucuneVersionOuverte() {
         assertThatThrownBy(() -> brouillon().nouvelleVersion()).isInstanceOfSatisfying(ViolationRegle.class,
                 e -> assertThat(e.code()).isEqualTo("VERSION_DEJA_EN_COURS"));
-        VersionCours retiree = complete().soumettre().publier(Instant.now()).retirer("Contenu litigieux");
-        assertThatThrownBy(retiree::nouvelleVersion).isInstanceOfSatisfying(ViolationRegle.class,
+        VersionCours remplacee = complete().soumettre().publier(Instant.now()).remplacer();
+        assertThatThrownBy(remplacee::nouvelleVersion).isInstanceOfSatisfying(ViolationRegle.class,
                 e -> assertThat(e.code()).isEqualTo("VERSION_NON_PUBLIEE"));
+    }
+
+    @Test
+    void unCoursRetirePeutEtreCorrigeDansUneNouvelleVersion() {
+        VersionCours retiree = complete().soumettre().publier(Instant.now()).retirer("Contenu litigieux");
+        UUID uniteV1 = retiree.sections().get(0).unites().get(0).id();
+
+        VersionCours v2 = retiree.nouvelleVersion();
+
+        assertThat(v2.numero()).isEqualTo(2);
+        assertThat(v2.etat()).isEqualTo(EtatVersion.BROUILLON);
+        assertThat(v2.motifDecision()).isNull();
+        assertThat(v2.sections().get(0).unites().get(0).id()).isEqualTo(uniteV1);
+        assertThat(retiree.etat()).isEqualTo(EtatVersion.RETIRE);
+        // la version corrigée suit le cycle habituel jusqu'à une nouvelle publication
+        assertThat(v2.soumettre().publier(Instant.now()).etat()).isEqualTo(EtatVersion.PUBLIE);
     }
 
     @Test

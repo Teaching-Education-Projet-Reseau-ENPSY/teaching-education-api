@@ -229,8 +229,9 @@ public record VersionCours(UUID id, UUID coursId, int numero, EtatVersion etat, 
     // ------------------------------------------------------------------ nouvelle version
 
     /**
-     * Version suivante, créée à partir d'une version publiée : mêmes sections et mêmes unités
-     * (identifiants d'unités conservés, identifiants de sections recréés), état BROUILLON. Les
+     * Version suivante, créée à partir d'une version publiée, ou retirée pour la corriger : mêmes
+     * sections et mêmes unités (identifiants d'unités conservés, identifiants de sections recréés),
+     * état BROUILLON. Un cours retiré redevient visible seulement quand la nouvelle version est publiée. Les
      * fichiers sont partagés avec la version publiée : pour changer un fichier, l'auteur en
      * téléverse un nouveau, il ne remplace jamais l'ancien.
      */
@@ -239,8 +240,9 @@ public record VersionCours(UUID id, UUID coursId, int numero, EtatVersion etat, 
             throw new ViolationRegle("VERSION_DEJA_EN_COURS",
                     "La version " + numero + " est déjà en cours d'édition ou de revue.");
         }
-        if (etat != EtatVersion.PUBLIE) {
-            throw new ViolationRegle("VERSION_NON_PUBLIEE", "Seule la version publiée peut donner lieu à une nouvelle version.");
+        if (etat != EtatVersion.PUBLIE && etat != EtatVersion.RETIRE) {
+            throw new ViolationRegle("VERSION_NON_PUBLIEE",
+                    "Seule une version publiée ou retirée peut donner lieu à une nouvelle version.");
         }
         List<Section> copie = sections.stream()
                 .map(s -> new Section(UUID.randomUUID(), s.titre(), s.ordre(), s.unites())).toList();
