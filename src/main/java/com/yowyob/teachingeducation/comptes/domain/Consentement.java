@@ -25,7 +25,7 @@ public record Consentement(UUID id, String utilisateurId, DocumentConsentement d
     }
 
     public static Consentement nouveau(String utilisateurId, DocumentConsentement document, String version) {
-        return new Consentement(UUID.randomUUID(), utilisateurId, document, version, Instant.now());
+        return new Consentement(UUID.randomUUID(), utilisateurId, document, version, Horodatage.maintenant());
     }
 
     static void verifierVersion(String version) {

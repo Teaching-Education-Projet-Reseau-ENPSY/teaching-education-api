@@ -34,7 +34,14 @@ info:
       du versement ;
     - sinon → la suppression est **effectuée** : événement `comptes.compte.supprime` (droits
       clos par M8, commandes et factures conservées sans données personnelles par M7, documents
-      conservés sans données personnelles par M6), anonymisation des tables du module.
+      conservés sans données personnelles par M6). Les tables du module ne contiennent que
+      l'identifiant Kernel (`sub`) et des dates : cet identifiant est gardé, il sert à refuser les
+      jetons du compte (ci-dessous) ;
+    - une fois la suppression effectuée, toute requête portant un jeton de ce compte reçoit
+      **403 `COMPTE_SUPPRIME`** (filtre du module comptes) : le Kernel ne permet ni de supprimer
+      le compte ni de fermer ses sessions (matrice K05c). Le frontend termine alors la session ;
+    - tant que M8 n'expose pas les versements, aucun versement n'est jamais en cours (adaptateur
+      provisoire) ; les demandes différées sont reprises toutes les heures.
 
     **Suppression du compte Kernel : question ouverte.** La spécification OpenAPI du Kernel
     (vérifiée le 10/12/2026) n'expose **aucun endpoint de suppression d'un compte utilisateur**.
@@ -357,7 +364,8 @@ components:
   responses:
     CompteCampus:
       description: |
-        Rôle insuffisant (`ACCES_REFUSE`), ou compte campus (`COMPTE_CAMPUS`) : ces routes
+        Rôle insuffisant (`ACCES_REFUSE`), compte campus (`COMPTE_CAMPUS`) ou compte supprimé
+        (`COMPTE_SUPPRIME`) : ces routes
         concernent les comptes publics ; les données d'un campus s'exportent par CU11.
       content:
         application/json:
