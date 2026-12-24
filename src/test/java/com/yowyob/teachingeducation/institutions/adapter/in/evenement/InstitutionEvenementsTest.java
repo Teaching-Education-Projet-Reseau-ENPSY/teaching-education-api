@@ -319,6 +319,12 @@ class InstitutionEvenementsTest {
     private static InstitutionRepositoryPort depotEnMemoire(Map<UUID, Institution> base) {
         return new InstitutionRepositoryPort() {
             @Override
+            public Flux<Institution> sansOrganisationKernel() {
+                return Flux.fromIterable(base.values())
+                        .filter(i -> i.organisationKernelId() == null || i.organisationKernelId().isBlank());
+            }
+
+            @Override
             public Mono<Institution> creer(Institution institution) {
                 base.put(institution.id(), institution);
                 return Mono.just(institution);
