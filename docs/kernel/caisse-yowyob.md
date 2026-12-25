@@ -1,5 +1,9 @@
 # Paiement par la caisse YowYob Payment — ce que cela change pour Teaching/Education
 
+> **Remplacé le 25/12/2026 pour nos ventes de cours** : nous passons par le séquestre du Kernel
+> (`docs/kernel/sequestre.md`), qui prélève la commission de la plateforme. La caisse ci-dessous reste le
+> repli si le séquestre nous est refusé.
+
 Résumé, pour notre projet, du guide Yowyob « Caisse Yowyob — intégration d'une plateforme » reçu le
 17/12/2026. Matrice : K27 à K31. Module concerné : `vente` (M7), puis `acces` et le registre des
 revenus (M8).
