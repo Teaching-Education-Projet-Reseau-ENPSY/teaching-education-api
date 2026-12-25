@@ -11,6 +11,11 @@ import com.yowyob.teachingeducation.shared.evenement.AbonneEvenement;
 import com.yowyob.teachingeducation.shared.evenement.EvenementRecu;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
@@ -21,6 +26,8 @@ import reactor.core.publisher.Mono;
  */
 @Component
 class SynchroniserKernelInstitution implements AbonneEvenement {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(SynchroniserKernelInstitution.class);
 
     private static final Set<String> TYPES = Set.of(
             "institutions.institution.soumise",
@@ -34,6 +41,7 @@ class SynchroniserKernelInstitution implements AbonneEvenement {
     private final OrganisationKernelPort organisations;
     private final KycKernelPort kyc;
     private final KernelClientProperties proprietes;
+    private final ConcurrentHashMap<UUID, Mono<Institution>> creationsEnCours = new ConcurrentHashMap<>();
 
     SynchroniserKernelInstitution(
             InstitutionRepositoryPort depot,
@@ -91,19 +99,67 @@ class SynchroniserKernelInstitution implements AbonneEvenement {
         return verifierKyc.then(garantirOrganisation(institution)).then();
     }
 
+    @EventListener(ApplicationReadyEvent.class)
+    public void resynchroniserAuDemarrage() {
+        resynchroniserManquantes().subscribe(
+                null,
+                e -> LOGGER.warn("Resynchronisation Kernel des institutions en échec : {}", e.getMessage()));
+    }
+
+    /**
+     * Resynchronise les institutions qui n'ont pas encore d'identifiant Kernel (par exemple créées
+     * alors que {@code KERNEL_API_KEY} était absent).
+     */
+    public Mono<Void> resynchroniserManquantes() {
+        if (!proprietes.cleConfiguree()) {
+            return Mono.empty();
+        }
+        return depot.sansOrganisationKernel()
+                .concatMap(institution -> synchroniserEtatCourant(institution)
+                        .onErrorResume(e -> {
+                            LOGGER.warn("Échec resynchronisation Kernel pour institution {} : {}",
+                                    institution.id(), e.getMessage());
+                            return Mono.empty();
+                        }))
+                .then();
+    }
+
+    private Mono<Void> synchroniserEtatCourant(Institution institution) {
+        return switch (institution.etat()) {
+            case EN_ATTENTE -> synchroniserSoumission(institution);
+            case VERIFIEE -> garantirOrganisation(institution)
+                    .flatMap(inst -> organisations.approuver(inst.organisationKernelId()));
+            case REFUSEE -> garantirOrganisation(institution)
+                    .flatMap(inst -> organisations.refuser(inst.organisationKernelId(), institution.motifDecision()));
+            case SUSPENDUE -> garantirOrganisation(institution)
+                    .flatMap(inst -> organisations.suspendre(inst.organisationKernelId(), institution.motifDecision()));
+            case REVOQUEE -> garantirOrganisation(institution)
+                    .flatMap(inst -> organisations.fermer(inst.organisationKernelId(), institution.revocationMotif()));
+        };
+    }
+
     private Mono<Institution> garantirOrganisation(Institution institution) {
         if (institution.organisationKernelId() != null && !institution.organisationKernelId().isBlank()) {
             return Mono.just(institution);
         }
-        return organisations.creerOrganisation(institution, KernelAppel.application())
-                .switchIfEmpty(Mono.error(new IllegalStateException(
-                        "Le Kernel n'a pas renvoyé l'identifiant de l'organisation créée.")))
-                .flatMap(kernelId -> kernelId.isBlank()
-                        ? Mono.<Institution>error(new IllegalStateException(
-                                "Le Kernel n'a pas renvoyé l'identifiant de l'organisation créée."))
-                        : depot.lierOrganisationKernelSiAbsente(institution.id(), kernelId)
-                                .then(depot.trouver(institution.id())
-                                        .switchIfEmpty(Mono.error(new IllegalStateException(
-                                                "L'institution a disparu après sa synchronisation Kernel.")))));
+        return creationsEnCours.computeIfAbsent(institution.id(), id ->
+                depot.trouver(id)
+                        .flatMap(actuelle -> {
+                            if (actuelle.organisationKernelId() != null && !actuelle.organisationKernelId().isBlank()) {
+                                return Mono.just(actuelle);
+                            }
+                            return organisations.creerOrganisation(actuelle, KernelAppel.application())
+                                    .switchIfEmpty(Mono.error(new IllegalStateException(
+                                            "Le Kernel n'a pas renvoyé l'identifiant de l'organisation créée.")))
+                                    .flatMap(kernelId -> kernelId.isBlank()
+                                            ? Mono.<Institution>error(new IllegalStateException(
+                                                    "Le Kernel n'a pas renvoyé l'identifiant de l'organisation créée."))
+                                            : depot.lierOrganisationKernelSiAbsente(actuelle.id(), kernelId)
+                                                    .then(depot.trouver(actuelle.id())
+                                                            .switchIfEmpty(Mono.error(new IllegalStateException(
+                                                                    "L'institution a disparu après sa synchronisation Kernel.")))));
+                        })
+                        .doFinally(ignored -> creationsEnCours.remove(id))
+                        .cache());
     }
 }

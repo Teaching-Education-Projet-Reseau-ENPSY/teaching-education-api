@@ -121,6 +121,14 @@ class InstitutionRepositoryAdapter implements InstitutionRepositoryPort {
     }
 
     @Override
+    public Flux<Institution> sansOrganisationKernel() {
+        return template.select(InstitutionEntity.class)
+                .matching(query(where("organisation_kernel_id").isNull()))
+                .all()
+                .flatMapSequential(this::chargerAvecPieces);
+    }
+
+    @Override
     public Flux<Institution> pageParEtat(EtatInstitution etat, PageDemandee page) {
         Query requete = (etat == null ? Query.empty() : query(where("etat").is(etat.name())))
                 .sort(Sort.by(Sort.Order.desc("cree_le"), Sort.Order.asc("id")))

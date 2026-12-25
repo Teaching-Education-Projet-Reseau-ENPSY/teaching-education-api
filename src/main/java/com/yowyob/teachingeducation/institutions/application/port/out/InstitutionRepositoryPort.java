@@ -36,6 +36,8 @@ public interface InstitutionRepositoryPort {
 
     Flux<Institution> pageParEtat(EtatInstitution etat, PageDemandee page);
 
+    Flux<Institution> sansOrganisationKernel();
+
     Mono<Long> compterParEtat(EtatInstitution etat);
 
     Mono<Void> enregistrerTransition(TransitionInstitution transition);

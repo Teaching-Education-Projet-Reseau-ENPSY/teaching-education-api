@@ -286,6 +286,12 @@ class InstitutionServiceTest {
         int creerAppels;
 
         @Override
+        public Flux<Institution> sansOrganisationKernel() {
+            return Flux.fromIterable(institutions.values())
+                    .filter(i -> i.organisationKernelId() == null || i.organisationKernelId().isBlank());
+        }
+
+        @Override
         public Mono<Institution> creer(Institution institution) {
             creerAppels++;
             institutions.put(institution.id(), institution);
