@@ -10,6 +10,8 @@ import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
+import com.yowyob.teachingeducation.comptes.application.port.in.TraiterSuppressionsUseCase;
+import com.yowyob.teachingeducation.comptes.application.port.out.VersementsEnCoursPort;
 import com.yowyob.teachingeducation.kernel.KernelClientProperties;
 import com.yowyob.teachingeducation.shared.autorisation.application.port.in.GererAutorisationsUseCase;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
@@ -22,7 +24,9 @@ import java.time.Instant;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -64,6 +68,8 @@ class ComptesIntegrationTest {
 
     static final String TENANT = "tenant-teaching-test";
     static final RSAKey CLE = genererCle();
+    /** Vendeurs dont M8 signalerait un versement en cours. */
+    static final Set<String> VENDEURS_EN_VERSEMENT = ConcurrentHashMap.newKeySet();
 
     @Container
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
@@ -89,6 +95,12 @@ class ComptesIntegrationTest {
             decodeur.setJwtValidator(SecuriteConfiguration.validateurs(proprietes, kernel.tenantId()));
             return decodeur;
         }
+
+        @Bean
+        @Primary
+        VersementsEnCoursPort versementsDeTest() {
+            return vendeur -> Mono.just(VENDEURS_EN_VERSEMENT.contains(vendeur));
+        }
     }
 
     @Value("${local.server.port}")
@@ -102,6 +114,9 @@ class ComptesIntegrationTest {
 
     @Autowired
     ApiExceptionHandler gestionnaire;
+
+    @Autowired
+    TraiterSuppressionsUseCase traitements;
 
     WebTestClient client;
     String moi;
@@ -139,10 +154,13 @@ class ComptesIntegrationTest {
 
     @Test
     void consentirCree201PuisRend200SansDoublon() {
-        String id = consentir(moi, politique("2026-12")).expectStatus().isCreated()
-                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+        Map<?, ?> cree = consentir(moi, politique("2026-12")).expectStatus().isCreated()
+                .expectBody(Map.class).returnResult().getResponseBody();
+        String id = cree.get("id").toString();
+        // Même date dans la 201 et la 200 : elle est tronquée à la microseconde, comme en base.
         consentir(moi, politique("2026-12")).expectStatus().isOk()
-                .expectBody().jsonPath("$.id").isEqualTo(id);
+                .expectBody().jsonPath("$.id").isEqualTo(id)
+                .jsonPath("$.accepteLe").isEqualTo(cree.get("accepteLe"));
 
         client.get().uri("/api/comptes/moi").headers(h -> h.setBearerAuth(jeton(moi)))
                 .exchange().expectStatus().isOk()
@@ -216,6 +234,83 @@ class ComptesIntegrationTest {
 
         assertThat(reponse.status()).isEqualTo(409);
         assertThat(reponse.code()).isEqualTo("CONSENTEMENT_DEJA_ENREGISTRE");
+    }
+
+    private WebTestClient.ResponseSpec supprimer(String utilisateur, Object corps) {
+        return client.post().uri("/api/comptes/moi/suppression")
+                .headers(h -> h.setBearerAuth(jeton(utilisateur)))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(corps)
+                .exchange();
+    }
+
+    private Long evenementsSuppression(String utilisateur) {
+        return base.sql("SELECT count(*) AS n FROM socle_evenement_sortant WHERE cle_idempotence = :c")
+                .bind("c", "compte-supprime:" + utilisateur)
+                .map(l -> l.get("n", Long.class)).one().block();
+    }
+
+    @Test
+    void laSuppressionEffectueePublieLEvenementPuisRefuseLeJeton() {
+        supprimer(moi, Map.of("confirmation", "SUPPRIMER")).expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.etat").isEqualTo("EFFECTUEE")
+                .jsonPath("$.effectueeLe").exists();
+        assertThat(evenementsSuppression(moi)).isEqualTo(1);
+
+        client.get().uri("/api/comptes/moi").headers(h -> h.setBearerAuth(jeton(moi)))
+                .exchange().expectStatus().isForbidden()
+                .expectBody().jsonPath("$.code").isEqualTo("COMPTE_SUPPRIME");
+        supprimer(moi, Map.of("confirmation", "SUPPRIMER")).expectStatus().isForbidden();
+        assertThat(evenementsSuppression(moi)).isEqualTo(1);
+    }
+
+    @Test
+    void desSuppressionsSimultaneesNePublientQuUnEvenement() {
+        WebClient web = WebClient.create("http://localhost:" + port);
+        String j = jeton(moi);
+        List<Integer> statuts = Flux.range(0, 6)
+                .flatMap(i -> web.post().uri("/api/comptes/moi/suppression")
+                        .headers(h -> h.setBearerAuth(j))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .bodyValue(Map.of("confirmation", "SUPPRIMER"))
+                        .exchangeToMono(r -> r.releaseBody().thenReturn(r.statusCode().value())), 6)
+                .collectList().block(Duration.ofSeconds(30));
+
+        assertThat(statuts).hasSize(6).allMatch(s -> s == 200 || s == 403);
+        assertThat(evenementsSuppression(moi)).isEqualTo(1);
+    }
+
+    @Test
+    void uneConfirmationIncorrecteEstRefusee400() {
+        supprimer(moi, Map.of("confirmation", "oui")).expectStatus().isBadRequest()
+                .expectBody().jsonPath("$.code").isEqualTo("CONFIRMATION_INVALIDE");
+        client.get().uri("/api/comptes/moi/suppression").headers(h -> h.setBearerAuth(jeton(moi)))
+                .exchange().expectStatus().isNotFound();
+    }
+
+    @Test
+    void unVersementEnCoursDiffereLaSuppressionJusquASaCloture() {
+        VENDEURS_EN_VERSEMENT.add(moi);
+
+        supprimer(moi, Map.of("confirmation", "SUPPRIMER")).expectStatus().isAccepted()
+                .expectBody()
+                .jsonPath("$.etat").isEqualTo("DIFFEREE")
+                .jsonPath("$.motif").isEqualTo("VERSEMENT_EN_COURS");
+        supprimer(moi, Map.of("confirmation", "SUPPRIMER")).expectStatus().isAccepted();
+        client.get().uri("/api/comptes/moi").headers(h -> h.setBearerAuth(jeton(moi)))
+                .exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$.suppression.etat").isEqualTo("DIFFEREE");
+        traitements.reprendreDifferees().block();
+        assertThat(evenementsSuppression(moi)).isZero();
+
+        VENDEURS_EN_VERSEMENT.remove(moi);
+        traitements.reprendreDifferees().block();
+
+        assertThat(evenementsSuppression(moi)).isEqualTo(1);
+        client.get().uri("/api/comptes/moi").headers(h -> h.setBearerAuth(jeton(moi)))
+                .exchange().expectStatus().isForbidden()
+                .expectBody().jsonPath("$.code").isEqualTo("COMPTE_SUPPRIME");
     }
 
     private static String jeton(String utilisateur) {
