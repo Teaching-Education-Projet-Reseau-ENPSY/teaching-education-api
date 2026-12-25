@@ -10,6 +10,10 @@ de repli.
 - **Version 1 (9 décembre 2026)** : établie sur la documentation. La colonne « Testé » se remplit en
   lançant la sonde `SondeCapacitesKernelTest` (lecture seule, voir § 3), puis par les tests de chaque
   membre sur son parcours.
+- **Version 1.2 (25 décembre 2026)** : nos applications sont sur le **Kernel de développement**
+  (`https://kernel-core-dev.yowyob.com`) et y sont acceptées ; appels de notre API vérifiés contre la
+  spécification OpenAPI publique (`{KERNEL_BASE_URL}/v3/api-docs`), voir § 4 ; décisions sur le vendeur et
+  la commission (question 10) ; plans Yowyob (K16b).
 - **Version 1.1 (17 décembre 2026)** : connexion par SSO YowAuth (K01, K04, K01b, K01c) et paiement par
   la caisse YowYob Payment (K27 à K31), d'après les guides Yowyob. Questions 1 et 2 du § 2 tranchées,
   questions 8 à 11 ajoutées.
@@ -29,7 +33,7 @@ responsable.
 | Id | Besoin (exigence) | Membre | Point d'API | Couvert | Testé | Repli |
 |---|---|---|---|---|---|---|
 | K01 | Connexion publique et campus, renouvellement, déconnexion (RF-CPT-01) | M2 | **SSO YowAuth** : `GET {YOWAUTH_URL}/authorize` (code d'autorisation + PKCE), `POST /oauth2/token`, puis `/api/auth/refresh`, `/api/auth/logout` et `GET {YOWAUTH_URL}/logout`. Yowyob interdit désormais aux fronts de gérer eux-mêmes la connexion : `POST /api/auth/login` n'est plus à utiliser par le web | Oui | Parcours | — |
-| K01b | Adresse de retour du web déclarée chez Yowyob | M1 | `PUT /api/client-applications/{id}/redirect-uris` (administrateur de la plateforme Yowyob) | Oui | Parcours | — (sans elle, pas de SSO) |
+| K01b | Adresse de retour du web | M1, M2 | déclarée **par nous** sur DevStarter, pour l'application `teaching-education-web-…` (comparaison exacte ; `http` toléré pour `localhost`) | Oui | Parcours | — (sans elle, pas de SSO) |
 | K01c | Passer d'une application Yowyob à l'autre, changer d'organisation | M2 | `GET /api/auth/me/contexts`, `POST /api/auth/switch-context` ; lanceur d'applications | Oui (facultatif pour nous) | — | Lien `/api/auth/sso/start?prompt=select_account` |
 | K02 | Validation des jetons par l'API à chaque requête (RF-CPT-02) | M1 | `GET /.well-known/jwks.json` (signature, émetteur, expiration, tenant) | Oui | Code (clé de test), Sonde | Introspection `POST /oauth2/introspect` |
 | K03 | Profil de l'utilisateur connecté | M2 | `GET /api/users/me` | Oui | Sonde (jeton requis), Parcours | — |
@@ -67,6 +71,7 @@ responsable.
 | Id | Besoin | Membre | Point d'API | Couvert | Testé | Repli |
 |---|---|---|---|---|---|---|
 | K15 | Abonnement d'une institution, tranches (RF-ABO-01) | M3 | `GET /api/plans`, `POST /api/plans/{code}/purchase` | **Partiel** : tranches et supplément au prorata (modèle mathématique, chap. 5) calculés chez nous | Sonde, Parcours | Abonnement de test activé par paiement de test ou enregistrement manuel (exigé au jalon) |
+| K16b | Plans et limites d'usage d'une institution (cahier « Plans et limites d'usage », déc. 2026) | M3, M1 | le Kernel donne le plan et ses limites (`GET /api/client-applications/me`) ; nous **comptons** nos objets, refusons en **402** `plan_limit_reached` et exposons `GET /api/<app>/usage` | Partiel : nos compteurs sont à déclarer sur DevStarter | — | Abonnement tenu chez nous (K15) tant que les plans ne sont pas créés |
 | K16 | Souscriptions et renouvellement (RF-ABO-02) | M3 | `GET /api/plans/subscriptions`, `/api/plans/{planCode}/auto-renewal`, `/renewal-orders` | Partiel | Sonde | Échéances et fin d'abonnement calculées chez nous (tâche quotidienne) |
 
 ### FILE — fichiers (uniquement par la façade de M9)
@@ -138,17 +143,31 @@ responsable.
 7. **Suppression d'un compte (K05c)** : comment supprimer, ou au moins désactiver, le compte Kernel
    d'un utilisateur qui exerce son droit à l'effacement (RGPD) ? Faut-il le demander à l'équipe du
    Kernel au cas par cas ? Et peut-on révoquer toutes ses sessions ?
-8. **Validation des applications (K01, K27)** : nos deux applications (`teaching-education-web-…` et
-   `teaching-education-api-…`) reçoivent un 401 sans corps, comme une clé inventée, avec ou sans tenant
-   (essai de M1, décembre 2026). Le guide de paiement l'explique par une application « pas encore validée » :
-   sont-elles validées, et quel tenant utiliser ?
-9. **Adresses de retour (K01b)** : déclarer `http://localhost:3000/auth/callback` (développement) et
-   l'adresse https de production du web.
-10. **Vendeur et commission (K30, K31)** : l'argent va entièrement à l'organisation désignée
-    (`merchantOrganizationId`), jamais à la plateforme. Quelle organisation désigner pour un **formateur
-    indépendant**, qui n'en a pas ? Et comment la plateforme prélève-t-elle sa commission (RF-VTE-05) ?
+8. ~~**Validation des applications**~~ **Tranché (25/12)** : nos deux applications sont validées sur le
+   **Kernel de développement** `https://kernel-core-dev.yowyob.com` (YowAuth : `https://auth-dev.yowyob.com`).
+   Le Kernel de production refuse nos clés (401 sans corps). `GET /api/client-applications/me` répond 200 :
+   `tenantId` nul ; services ouverts : ORGANIZATION, SETTINGS, NOTIFICATION (et KYC pour l'API). Une connexion
+   par formulaire exige un tenant (`TENANT_REQUIRED`) : avec le SSO, il vient du jeton.
+9. ~~**Adresses de retour (K01b)**~~ **Tranché** : nous les déclarons nous-mêmes sur DevStarter
+   (`http://localhost:3000/auth/callback` en développement, puis l'adresse https de production).
+10. **Vendeur et commission (K30, K31)** — décisions du 25/12 :
+    - **chaque formateur indépendant a sa propre organisation Yowyob** (`POST /api/organizations` avec
+      `isIndividualBusiness: true`), qui sert de `merchantOrganizationId` ;
+    - **le vendeur encaisse tout et la commission lui est facturée** (option B). Un prélèvement
+      automatique est impossible : un virement ou un retrait depuis un portefeuille exige le code de son
+      propriétaire (`challengeToken` + `code`).
+    - **Reste à demander** : le séquestre (`POST /api/payments/escrows`) accepte des parts par rôle
+      (`MERCHANT`, `PLATFORM`) ; peut-il servir à partager une vente, et qui le libère ?
 11. **Tenant de l'acheteur (K28)** : l'acheteur doit être connecté dans le tenant de la session. Un
     apprenant inscrit par YowAuth est-il dans le même tenant que notre application ?
+
+12. **Retrait bloqué tant que la commission n'est pas payée** : notre application ne peut pas empêcher
+    un vendeur de retirer l'argent de son portefeuille Yowyob (le retrait se fait chez Yowyob ; la politique
+    de retrait d'agence fixe un plafond et des approbations internes à l'organisation). Le Kernel
+    prévoit-il un blocage demandé par une application (gel ou retenue) ? Sinon, le repli est chez nous :
+    plus de nouvelle vente pour un vendeur en retard de commission.
+13. **Tenant des appels de l'application** : notre application n'a pas de tenant (`tenantId` nul). Dans quel
+    tenant créer les organisations des institutions et des formateurs : celui de l'utilisateur connecté ?
 
 ## 3. Remplir la colonne « Testé »
 
@@ -167,3 +186,22 @@ signifier que le chemin n'existe pas : à confirmer) ; **401/403** jeton utilisa
 **5xx** ou injoignable : indisponible. Reportez ensuite le résultat dans la colonne « Testé ».
 Les capacités qui écrivent (paiement, envoi, création d'organisation) sont vérifiées par chaque
 membre sur son parcours, dans le tenant de test.
+
+## 4. Appels de notre API vérifiés contre la spécification (25/12/2026)
+
+Source : `https://kernel-core-dev.yowyob.com/v3/api-docs`. Toutes les réponses du Kernel sont enveloppées
+(`{ success, data, message, errorCode }`) : `KernelServiceClient` rend désormais `data` seul et garde
+`errorCode` dans `KernelApiException.code()`.
+
+| Appel | Module | Écart avec la spécification | À faire |
+|---|---|---|---|
+| `GET /api/files/{id}/metadata` (K18) | M9 | propriétaire dans `uploadedByUserId` ; pas de `tenantId` mais `organizationId` ; type dans `contentType` | lire ces champs dans `MetadonneesFichier` |
+| `GET /api/files/{id}/signed-url` (K19) | M9 | aucun paramètre de durée (`ttlSeconds` ignoré) ; réponse `{ url }` | durée fixée par le Kernel : à confirmer |
+| `POST /api/notifications/deliveries` (K24) | M9 | attend **un** `channel` (`EMAIL`, `IN_APP`…), `body` obligatoire, `subject`, `templateCode` ; nous envoyons `channels[]`, `template`, `title` | une requête par canal, noms de champs à corriger |
+| `POST /api/realtime/tickets` (K26) | M9 | corps `{ channels: [...] }` ; réponse `webSocketUrl`, `ticketExpiresAt` ; pas de champ `ticket` | corriger le corps et la lecture |
+| `POST /api/auth/users/{id}/revoke-sessions` (K05b) | M9 | **n'existe pas** | retirer l'appel (K05b reste « Non ») |
+| `POST /api/organizations` (K08) | M3 | obligatoires : `businessActorId`, `code`, `shortName`, `longName`, `service` ; nous envoyons `name`, `country`, `type` | corriger le corps |
+| `POST /api/kyc/verify` (K13) | M3 | attend un **fichier** (`multipart`, champ `file`) ; réponse `isValid`, `holderName`, `documentNumber` ; nous envoyons du JSON et lisons `verified` | envoyer la pièce, lire `isValid` et comparer `holderName` |
+| `POST /api/payments/checkout-sessions` (K27) | M7 | voir `docs/kernel/caisse-yowyob.md` | en cours chez M7 |
+| `approve`, `reject`, `suspend`, `reopen`, `close` (K10), `POST /api/files` | M3, M5 | conformes | — |
+

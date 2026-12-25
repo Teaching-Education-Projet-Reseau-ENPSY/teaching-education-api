@@ -112,4 +112,59 @@ class KernelServiceClientTest {
 
         assertThat(requetes).hasSize(1 + KernelServiceClient.TENTATIVES);
     }
+
+    @Test
+    void lEnveloppeDuKernelEstOuverte() {
+        String enveloppe = "{\"success\":true,\"data\":{\"id\":\"42\",\"url\":\"https://f\"},"
+                + "\"message\":\"ok\",\"errorCode\":null}";
+        StepVerifier.create(KernelServiceClient.ouvrir(enveloppe, java.util.Map.class))
+                .assertNext(m -> assertThat(m).containsEntry("id", "42").containsEntry("url", "https://f"))
+                .verifyComplete();
+        StepVerifier.create(KernelServiceClient.ouvrir(enveloppe, String.class))
+                .expectNext("{\"id\":\"42\",\"url\":\"https://f\"}").verifyComplete();
+    }
+
+    @Test
+    void uneReponseSansEnveloppeEstRendueTelleQuelle() {
+        StepVerifier.create(KernelServiceClient.ouvrir("{\"id\":\"7\"}", java.util.Map.class))
+                .assertNext(m -> assertThat(m).containsEntry("id", "7")).verifyComplete();
+        StepVerifier.create(KernelServiceClient.ouvrir("pas du json", String.class))
+                .expectNext("pas du json").verifyComplete();
+    }
+
+    @Test
+    void desDonneesVidesDonnentUnMonoVide() {
+        StepVerifier.create(KernelServiceClient.ouvrir("{\"success\":true,\"data\":null}", java.util.Map.class))
+                .verifyComplete();
+        StepVerifier.create(KernelServiceClient.ouvrir("", java.util.Map.class)).verifyComplete();
+    }
+
+    @Test
+    void unEchecAnnonceDansLEnveloppeDevientUneErreur() {
+        StepVerifier.create(KernelServiceClient.ouvrir(
+                        "{\"success\":false,\"data\":null,\"errorCode\":\"X_REFUS\"}", java.util.Map.class))
+                .expectErrorSatisfies(e -> {
+                    assertThat(e).isInstanceOf(KernelApiException.class);
+                    assertThat(((KernelApiException) e).code()).isEqualTo("X_REFUS");
+                })
+                .verify();
+    }
+
+    @Test
+    void leCodeDErreurDuKernelEstConserve() {
+        ExchangeFunction fauxKernel = requete -> Mono.just(ClientResponse.create(HttpStatus.BAD_REQUEST)
+                .header("Content-Type", "application/json")
+                .body("{\"success\":false,\"data\":null,\"message\":\"Tenant requis\",\"errorCode\":\"TENANT_REQUIRED\"}")
+                .build());
+        KernelClientProperties proprietes = new KernelClientProperties("http://kernel.test", "client", "cle", "tenant");
+        WebClient webClient = new KernelWebClientConfiguration().kernelWebClient(proprietes)
+                .mutate().exchangeFunction(fauxKernel).build();
+
+        StepVerifier.create(new OrganizationKernelClient(webClient).post("", "{}"))
+                .expectErrorSatisfies(e -> {
+                    assertThat(((KernelApiException) e).status()).isEqualTo(400);
+                    assertThat(((KernelApiException) e).code()).isEqualTo("TENANT_REQUIRED");
+                })
+                .verify();
+    }
 }

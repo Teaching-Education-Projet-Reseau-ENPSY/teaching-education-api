@@ -38,17 +38,17 @@ Copier dans le serveur du web le module `yowauth-sso.ts`, publié sur le portail
 La réponse de l'échange donne `access_token`, `refresh_token`, `tenant_id`, `organization_id` et
 `user_id`. **Le tenant de la session vient de là**, et non plus du `.env`.
 
-Variables d'environnement à ajouter : `YOWAUTH_URL` (`https://auth-dev.yowyob.com` en développement) et
+Variables d'environnement à ajouter : `YOWAUTH_URL` (`https://auth-dev.yowyob.com`) et
 `YOWAUTH_REDIRECT_URI` (`http://localhost:3000/auth/callback` en local). L'identifiant et la clé du web
 sont ceux que nous avons déjà (`KERNEL_CLIENT_ID`, `KERNEL_API_KEY`).
 
-## Ce que Yowyob doit faire (M1, titulaire du compte)
+## Environnement et déclarations (M1)
 
-1. **Valider** nos applications : tant qu'elles ne le sont pas, le Kernel répond 401 à toutes nos
-   requêtes.
-2. **Déclarer l'adresse de retour** du web (`PUT /api/client-applications/{id}/redirect-uris`, réservé
-   à un administrateur de la plateforme). La comparaison est exacte ; `http` n'est accepté que pour
-   `localhost`.
+- **Nos applications sont sur le Kernel de développement** : `KERNEL_BASE_URL=https://kernel-core-dev.yowyob.com`
+  et `YOWAUTH_URL=https://auth-dev.yowyob.com` (vérifié le 25/12/2026 ; le Kernel de production refuse nos
+  clés). L'émetteur des jetons reste `kernel-core`.
+- **L'adresse de retour est déclarée par nous** sur DevStarter, pour l'application
+  `teaching-education-web-…`. La comparaison est exacte ; `http` n'est accepté que pour `localhost`.
 
 ## Pièges
 
