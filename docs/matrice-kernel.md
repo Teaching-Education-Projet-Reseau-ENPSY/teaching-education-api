@@ -13,7 +13,7 @@ de repli.
 - **Version 1.2 (25 décembre 2026)** : nos applications sont sur le **Kernel de développement**
   (`https://kernel-core-dev.yowyob.com`) et y sont acceptées ; appels de notre API vérifiés contre la
   spécification OpenAPI publique (`{KERNEL_BASE_URL}/v3/api-docs`), voir § 4 ; décisions sur le vendeur et
-  la commission (question 10) ; plans Yowyob (K16b).
+  la commission : ventes par séquestre (question 10) ; plans Yowyob (K16b).
 - **Version 1.1 (17 décembre 2026)** : connexion par SSO YowAuth (K01, K04, K01b, K01c) et paiement par
   la caisse YowYob Payment (K27 à K31), d'après les guides Yowyob. Questions 1 et 2 du § 2 tranchées,
   questions 8 à 11 ajoutées.
@@ -100,14 +100,14 @@ responsable.
 
 | Id | Besoin | Membre | Point d'API | Couvert | Testé | Repli |
 |---|---|---|---|---|---|---|
-| K27 | Session de paiement d'une commande (RF-VTE-03) | M7 | `POST /api/payments/checkout-sessions` avec `merchantOrganizationId` et `items[]` (le Kernel calcule le total, `XAF` seulement) ; réponse `data.session.id` et `data.checkoutUrl` ; `GET /checkout-sessions/{id}` | Oui | Sonde, Parcours | — |
-| K28 | Règlement par l'acheteur (RF-VTE-03) | M7 | page **YowYob Payment** (`checkoutUrl`, en popup ou redirection) : l'acheteur paie **avec son portefeuille** ; le mobile money (MyCoolPay) ne sert qu'à recharger ce portefeuille. Le débit direct `guest-checkout/{id}/mobile-money` n'est pas dans le guide | Oui | Parcours | Paiement simulé (`VENTE_MODE_PAIEMENT=SIMULE`) pour le développement |
-| K29 | Confirmation du paiement et rapprochement (RNF-03) | M7 | rappel `webhookUrl` (`checkout.session.paid` / `cancelled`, **non signé**, https public) et message navigateur `yowyob-checkout` ; puis **relecture obligatoire** `GET /checkout-sessions/{id}` | Oui | Parcours | Interrogation de `GET /checkout-sessions/{id}` (au retour de l'utilisateur, puis toutes les 15 min) ; seul un état `PAID` relu, avec montant, devise, référence et vendeur attendus, publie `vente.paiement.confirme` (une seule fois, voir `docs/evenements.md`) |
-| K30 | Encaissement par le vendeur | M8 | aucun appel : le Kernel **transfère directement** le montant au portefeuille de l'organisation vendeuse (`merchantOrganizationId`) | Oui | Parcours | — ; notre registre ne fait que constater les ventes (voir question 10) |
-| K31 | Versement au vendeur au-dessus du seuil (RF-VTE-05) | M8 | retrait par le vendeur depuis son portefeuille Yowyob | **Partiel** : le vendeur encaisse déjà tout, la commission de la plateforme n'est pas prélevée (question 10) | Parcours | Commission facturée à part au vendeur |
-| K32 | Séquestre éventuel | M8 | `/api/payments/escrows` | Oui (facultatif) | Sonde | — |
+| K27 | Paiement d'une commande par **séquestre** (RF-VTE-03 ; décision du 25/12) | M7 | `POST /api/payments/escrows/challenge` puis `POST /api/payments/escrows`, **avec le jeton de l'acheteur** et le code qu'il reçoit : `payerWalletId` (`GET /api/payments/wallets/mine`), `currency` `XAF`, `subjectType` / `subjectId` (la commande), `shares` = `MERCHANT` (portefeuille de l'organisation du vendeur) + `PLATFORM` (portefeuille de la plateforme) | Oui | Parcours | Paiement simulé (`VENTE_MODE_PAIEMENT=SIMULE`) ; caisse YowYob Payment (`docs/kernel/caisse-yowyob.md`) si le séquestre nous est refusé |
+| K28 | Règlement par l'acheteur (RF-VTE-03) | M7 | l'acheteur paie **avec son portefeuille Yowyob**, sur **notre** écran (saisie du code de confirmation) ; le mobile money (MyCoolPay) ne sert qu'à recharger ce portefeuille | Oui | Parcours | Solde insuffisant : renvoi vers la recharge du portefeuille |
+| K29 | Confirmation du paiement et rapprochement (RNF-03) | M7 | réponse de `POST /escrows` (séquestre tenu) ; relecture `GET /api/payments/escrows/{id}` ou `GET /api/payments/escrows?subjectType=…&subjectId=…` | Oui | Parcours | Si la réponse se perd : relecture par `subjectType`/`subjectId` avant tout nouvel essai ; un séquestre tenu publie `vente.paiement.confirme` une seule fois (`docs/evenements.md`) |
+| K30 | Encaissement du vendeur et commission de la plateforme (RF-VTE-05) | M7, M8 | `POST /api/payments/escrows/{id}/release` par **notre compte de service** : chaque part va à son portefeuille, la commission (`PLATFORM`) est prélevée automatiquement | Oui (compte de service à obtenir, question 10) | Parcours | Le registre (K39) constate les parts libérées ; il ne facture rien au vendeur |
+| K31 | Retrait par le vendeur (RF-VTE-05) | M8 | aucun appel chez nous : le vendeur retire sa part depuis son portefeuille Yowyob ; il ne reçoit jamais la commission | Oui | — | — |
+| K32 | Remboursement, gel d'une vente contestée | M7, M8 | `POST /api/payments/escrows/{id}/refund` (remboursement **total** seulement), `/freeze`, `/unfreeze` (compte de service) ; parts **figées** après la mise en séquestre | Partiel | Parcours | Remboursement partiel impossible : conversion en avoir (K33b) |
 | K33 | Tarification dégressive de nos cours | M7 | (`/api/admin/commerce/bundle-discounts` vise les services Yowyob, pas nos cours) | **Chez nous** | Code (tests de propriétés T1–T6) | — |
-| K33b | Remboursement | — | — | **Sans objet** : paiement définitif | — | Conversion en avoir (M8) |
+| K33b | Remboursement | — | — | **Sans objet** : paiement définitif, sauf annulation d'un séquestre non libéré (K32) | — | Conversion en avoir (M8) |
 
 ### ADMINISTRATION
 
@@ -150,22 +150,22 @@ responsable.
    par formulaire exige un tenant (`TENANT_REQUIRED`) : avec le SSO, il vient du jeton.
 9. ~~**Adresses de retour (K01b)**~~ **Tranché** : nous les déclarons nous-mêmes sur DevStarter
    (`http://localhost:3000/auth/callback` en développement, puis l'adresse https de production).
-10. **Vendeur et commission (K30, K31)** — décisions du 25/12 :
+10. **Vendeur et commission (K27 à K32)** — décisions du 25/12 :
     - **chaque formateur indépendant a sa propre organisation Yowyob** (`POST /api/organizations` avec
-      `isIndividualBusiness: true`), qui sert de `merchantOrganizationId` ;
-    - **le vendeur encaisse tout et la commission lui est facturée** (option B). Un prélèvement
-      automatique est impossible : un virement ou un retrait depuis un portefeuille exige le code de son
-      propriétaire (`challengeToken` + `code`).
-    - **Reste à demander** : le séquestre (`POST /api/payments/escrows`) accepte des parts par rôle
-      (`MERCHANT`, `PLATFORM`) ; peut-il servir à partager une vente, et qui le libère ?
+      `isIndividualBusiness: true`) ; son portefeuille reçoit la part `MERCHANT` ;
+    - **chaque vente passe par le séquestre du Kernel**, avec une part `MERCHANT` (vendeur) et une part
+      `PLATFORM` (nous) : la commission est prélevée automatiquement à la libération. C'est le mécanisme
+      que TiiBnTick utilise depuis le 26/11/2026 (`yowyob/tiibntick-core`, décision D-094). L'option
+      « commission facturée au vendeur » est abandonnée.
+    - **À demander à Yowyob** : (a) un **compte de service** pour `teaching-education-api-…`, avec le droit
+      de libérer, rembourser et geler nos séquestres, et son tenant ; (b) confirmer qu'un séquestre sans
+      part `COURIER` est accepté ; (c) ouvrir le **portefeuille de la plateforme** (part `PLATFORM`).
 11. **Tenant de l'acheteur (K28)** : l'acheteur doit être connecté dans le tenant de la session. Un
     apprenant inscrit par YowAuth est-il dans le même tenant que notre application ?
 
-12. **Retrait bloqué tant que la commission n'est pas payée** : notre application ne peut pas empêcher
-    un vendeur de retirer l'argent de son portefeuille Yowyob (le retrait se fait chez Yowyob ; la politique
-    de retrait d'agence fixe un plafond et des approbations internes à l'organisation). Le Kernel
-    prévoit-il un blocage demandé par une application (gel ou retenue) ? Sinon, le repli est chez nous :
-    plus de nouvelle vente pour un vendeur en retard de commission.
+12. ~~**Retrait bloqué tant que la commission n'est pas payée**~~ **Sans objet (25/12)** : avec le séquestre,
+    le vendeur ne reçoit que sa part ; aucune commission n'est à recouvrer. Une application ne peut de toute
+    façon pas bloquer le retrait d'un portefeuille Yowyob.
 13. **Tenant des appels de l'application** : notre application n'a pas de tenant (`tenantId` nul). Dans quel
     tenant créer les organisations des institutions et des formateurs : celui de l'utilisateur connecté ?
 
@@ -202,6 +202,6 @@ Source : `https://kernel-core-dev.yowyob.com/v3/api-docs`. Toutes les réponses 
 | `POST /api/auth/users/{id}/revoke-sessions` (K05b) | M9 | **n'existe pas** | retirer l'appel (K05b reste « Non ») |
 | `POST /api/organizations` (K08) | M3 | obligatoires : `businessActorId`, `code`, `shortName`, `longName`, `service` ; nous envoyons `name`, `country`, `type` | corriger le corps |
 | `POST /api/kyc/verify` (K13) | M3 | attend un **fichier** (`multipart`, champ `file`) ; réponse `isValid`, `holderName`, `documentNumber` ; nous envoyons du JSON et lisons `verified` | envoyer la pièce, lire `isValid` et comparer `holderName` |
-| `POST /api/payments/checkout-sessions` (K27) | M7 | voir `docs/kernel/caisse-yowyob.md` | en cours chez M7 |
+| `POST /api/payments/checkout-sessions`, `guest-checkout/{id}/mobile-money` (`PaiementKernel`) | M7 | remplacés par le séquestre (K27) | à réécrire par M7 (`docs/kernel/sequestre.md`) |
 | `approve`, `reject`, `suspend`, `reopen`, `close` (K10), `POST /api/files` | M3, M5 | conformes | — |
 
