@@ -5,11 +5,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.yowyob.teachingeducation.comptes.application.port.in.GererDonneesPersonnellesUseCase.ConsentementEnregistre;
 import com.yowyob.teachingeducation.comptes.application.port.in.GererDonneesPersonnellesUseCase.ConsentirCommande;
 import com.yowyob.teachingeducation.comptes.application.port.in.GererDonneesPersonnellesUseCase.MonCompte;
+import com.yowyob.teachingeducation.comptes.application.port.in.GererDonneesPersonnellesUseCase.SupprimerCommande;
+import com.yowyob.teachingeducation.comptes.application.port.in.TraiterSuppressionsUseCase;
 import com.yowyob.teachingeducation.comptes.application.port.out.ConsentementRepositoryPort;
+import com.yowyob.teachingeducation.comptes.application.port.out.SuppressionRepositoryPort;
 import com.yowyob.teachingeducation.comptes.application.service.DonneesPersonnellesService;
 import com.yowyob.teachingeducation.comptes.domain.Consentement;
 import com.yowyob.teachingeducation.comptes.domain.DocumentConsentement;
+import com.yowyob.teachingeducation.comptes.domain.Horodatage;
 import com.yowyob.teachingeducation.comptes.domain.PolitiqueConfidentialite;
+import com.yowyob.teachingeducation.comptes.domain.SuppressionCompte;
 import com.yowyob.teachingeducation.shared.autorisation.application.port.in.GererAutorisationsUseCase;
 import com.yowyob.teachingeducation.shared.autorisation.domain.Appartenance;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
@@ -20,9 +25,12 @@ import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
@@ -39,10 +47,14 @@ class DonneesPersonnellesServiceTest {
 
     private final FauxDepot depot = new FauxDepot();
     private final FaussesAutorisations autorisations = new FaussesAutorisations();
+    private final FaussesSuppressions suppressions = new FaussesSuppressions();
+    private final Set<String> enVersement = new HashSet<>();
+    private final FauxTraitements traitements = new FauxTraitements(suppressions);
 
     private DonneesPersonnellesService service(String version) {
         return new DonneesPersonnellesService(new ContexteRequete(autorisations), autorisations, depot,
-                new PolitiqueConfidentialite(version, LocalDate.of(2026, 12, 1)));
+                new PolitiqueConfidentialite(version, LocalDate.of(2026, 12, 1)), suppressions,
+                u -> Mono.just(enVersement.contains(u)), traitements);
     }
 
     private final DonneesPersonnellesService service = service("2026-12");
@@ -143,6 +155,128 @@ class DonneesPersonnellesServiceTest {
 
         assertThat(page.total()).isEqualTo(2);
         assertThat(page.elements()).extracting(Consentement::version).containsExactly("2026-06");
+    }
+
+    @Test
+    void sansConfirmationExacteLaSuppressionEstRefusee() {
+        codeAttendu(en("u1", service.supprimer(new SupprimerCommande("oui"))), 400, "CONFIRMATION_INVALIDE");
+        codeAttendu(en("u1", service.supprimer(new SupprimerCommande(null))), 400, "CONFIRMATION_INVALIDE");
+        assertThat(suppressions.lignes).isEmpty();
+    }
+
+    @Test
+    void sansVersementEnCoursLaSuppressionEstEffectuee() {
+        SuppressionCompte s = en("u1", service.supprimer(new SupprimerCommande("SUPPRIMER"))).block();
+
+        assertThat(s.etat()).isEqualTo(SuppressionCompte.Etat.EFFECTUEE);
+        assertThat(s.effectueeLe()).isNotNull();
+        assertThat(traitements.effectues).containsExactly("u1");
+    }
+
+    @Test
+    void unVersementEnCoursDiffereLaSuppression() {
+        enVersement.add("u1");
+
+        SuppressionCompte s = en("u1", service.supprimer(new SupprimerCommande("SUPPRIMER"))).block();
+
+        assertThat(s.etat()).isEqualTo(SuppressionCompte.Etat.DIFFEREE);
+        assertThat(s.motif()).isEqualTo(SuppressionCompte.Motif.VERSEMENT_EN_COURS);
+        assertThat(traitements.effectues).isEmpty();
+        assertThat(en("u1", service.consulter()).block().suppression()).isEqualTo(s);
+        assertThat(en("u1", service.suppression()).block()).isEqualTo(s);
+    }
+
+    @Test
+    void uneSecondeDemandeRendLaDemandeDiffereeExistante() {
+        enVersement.add("u1");
+
+        SuppressionCompte premiere = en("u1", service.supprimer(new SupprimerCommande("SUPPRIMER"))).block();
+        SuppressionCompte seconde = en("u1", service.supprimer(new SupprimerCommande("SUPPRIMER"))).block();
+
+        assertThat(seconde).isEqualTo(premiere);
+        assertThat(suppressions.lignes).hasSize(1);
+    }
+
+    @Test
+    void sansDemandeLaSuppressionEstIntrouvable() {
+        codeAttendu(en("u1", service.suppression()), 404, "RESSOURCE_INTROUVABLE");
+        assertThat(en("u1", service.consulter()).block().suppression()).isNull();
+    }
+
+    @Test
+    void unCompteCampusNePeutPasSupprimerParCetteRoute() {
+        autorisations.membres.add("etudiant");
+
+        codeAttendu(en("etudiant", service.supprimer(new SupprimerCommande("SUPPRIMER"))), 403, "COMPTE_CAMPUS");
+        codeAttendu(en("etudiant", service.suppression()), 403, "COMPTE_CAMPUS");
+        assertThat(traitements.effectues).isEmpty();
+    }
+
+    /** Demandes de suppression en mémoire : une par utilisateur, comme la clé primaire. */
+    static class FaussesSuppressions implements SuppressionRepositoryPort {
+        final Map<String, SuppressionCompte> lignes = new ConcurrentHashMap<>();
+
+        @Override
+        public Mono<SuppressionCompte> trouver(String utilisateurId) {
+            return Mono.fromSupplier(() -> lignes.get(utilisateurId));
+        }
+
+        @Override
+        public Mono<Boolean> inserer(SuppressionCompte s) {
+            return Mono.fromSupplier(() -> lignes.putIfAbsent(s.utilisateurId(), s) == null);
+        }
+
+        @Override
+        public Mono<Boolean> marquerEffectuee(String utilisateurId, Instant effectueeLe) {
+            return Mono.fromSupplier(() -> {
+                SuppressionCompte s = lignes.get(utilisateurId);
+                if (s == null || s.estEffectuee()) {
+                    return false;
+                }
+                lignes.put(utilisateurId, s.effectuer(effectueeLe));
+                return true;
+            });
+        }
+
+        @Override
+        public Flux<String> differees(int lot) {
+            return Flux.fromIterable(lignes.values()).filter(s -> !s.estEffectuee())
+                    .map(SuppressionCompte::utilisateurId).take(lot);
+        }
+
+        @Override
+        public Mono<Boolean> estEffectuee(String utilisateurId) {
+            return trouver(utilisateurId).map(SuppressionCompte::estEffectuee).defaultIfEmpty(false);
+        }
+    }
+
+    /** Exécution sans transaction ni événement : testée par ComptesIntegrationTest. */
+    static class FauxTraitements implements TraiterSuppressionsUseCase {
+        final List<String> effectues = new CopyOnWriteArrayList<>();
+        private final FaussesSuppressions suppressions;
+
+        FauxTraitements(FaussesSuppressions suppressions) {
+            this.suppressions = suppressions;
+        }
+
+        @Override
+        public Mono<SuppressionCompte> effectuer(String utilisateurId) {
+            return Mono.defer(() -> {
+                effectues.add(utilisateurId);
+                SuppressionCompte s = SuppressionCompte.effectuee(utilisateurId, Horodatage.maintenant());
+                return suppressions.inserer(s).thenReturn(s);
+            });
+        }
+
+        @Override
+        public Mono<Long> reprendreDifferees() {
+            return Mono.just(0L);
+        }
+
+        @Override
+        public Mono<Boolean> estSupprime(String utilisateurId) {
+            return suppressions.estEffectuee(utilisateurId);
+        }
     }
 
     /** Dépôt en mémoire, avec la même règle d'unicité que la base. */
