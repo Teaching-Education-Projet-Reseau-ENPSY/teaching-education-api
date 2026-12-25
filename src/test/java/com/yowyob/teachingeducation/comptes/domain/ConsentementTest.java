@@ -20,6 +20,13 @@ class ConsentementTest {
     }
 
     @Test
+    void laDateEstTronqueeALaMicrosecondeCommeEnBase() {
+        Consentement c = Consentement.nouveau("u1", DocumentConsentement.POLITIQUE_CONFIDENTIALITE, "2026-12");
+
+        assertThat(c.accepteLe().getNano() % 1_000).isZero();
+    }
+
+    @Test
     void unConsentementAUneAncienneVersionNeVautPasPourLaNouvelle() {
         Consentement ancien = Consentement.nouveau("u1", DocumentConsentement.POLITIQUE_CONFIDENTIALITE, "2026-06");
 
