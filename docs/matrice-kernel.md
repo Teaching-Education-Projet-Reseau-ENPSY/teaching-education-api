@@ -166,8 +166,12 @@ responsable.
 12. ~~**Retrait bloqué tant que la commission n'est pas payée**~~ **Sans objet (25/12)** : avec le séquestre,
     le vendeur ne reçoit que sa part ; aucune commission n'est à recouvrer. Une application ne peut de toute
     façon pas bloquer le retrait d'un portefeuille Yowyob.
-13. **Tenant des appels de l'application** : notre application n'a pas de tenant (`tenantId` nul). Dans quel
-    tenant créer les organisations des institutions et des formateurs : celui de l'utilisateur connecté ?
+13. ~~**Tenant des appels de l'application**~~ **Résolu (26/12)** : Yowyob confirme que le tenant de
+    `KERNEL_TENANT_ID` (`11111111-1111-1111-1111-111111111111`, déjà dans les `.env.example`) est le bon. Il
+    sert aux appels sans utilisateur (rattrapage des organisations, compte de service) et à la création des
+    organisations des institutions et des formateurs. L'API refusant tout jeton d'un autre tenant
+    (`SECURITE_VERIFIER_TENANT=true`), **à vérifier au premier essai SSO** : le `tenant_id` renvoyé par YowAuth
+    doit être ce même tenant.
 
 ## 3. Remplir la colonne « Testé »
 
