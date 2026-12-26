@@ -228,7 +228,10 @@ Lancer : `mvn verify`, avec Docker démarré (sinon les tests d'intégration son
 | Remplacer `PhaseCampusProvisoire` (lecture campus refusée) | M3 |
 | Remplacer `CoursDuProgrammeProvisoire` : les événements d'inscription créée restent en échec ; les relancer ensuite | M4 |
 | Droits `CLASSE` et `CO_FORMATEUR` ; événements `institutions.*` ; unités ajoutées à un cours | M3, M4, M6 |
-| Registre des revenus, avoirs, versements, progression | M8 (lots suivants) |
+| Brancher `StructureUnitesProvisoire` (découpage des unités) | M6 |
+| Brancher `PrixUnitesProvisoire` (prix de base, poids de la progression) | M7 |
+| Partenariats : le séquestre n'a que les parts `MERCHANT` et `PLATFORM`, les parts de partenaires sont à décider (section 13) | M8, M7, M1 |
+| Liens signés et leur conciliation | M8 avec M9 |
 
 ---
 
@@ -250,3 +253,63 @@ Lancer : `mvn verify`, avec Docker démarré (sinon les tests d'intégration son
 - **`Mono<T>`** : un résultat qui arrivera plus tard (0 ou 1 valeur). **`Flux<T>`** : 0 à N valeurs.
 - **Record** : classe Java 21 immuable déclarée en une ligne, avec constructeur et accesseurs générés.
 - **Migration** : fichier qui modifie la base de façon versionnée et rejouable (Liquibase).
+
+---
+
+## 12. Lot 2 : progression, avoirs, « Mes achats » (étape 3 du plan)
+
+**Progression (modèle 7)** : une unité est découpée en éléments (pages, minutes, questions ; 1 pour un lien ou un fichier).
+Les éléments vus forment un ensemble (`acces_progression_element`) : relire ne compte pas deux fois. Un
+téléchargement, accepté explicitement et journalisé (`acces_telechargement`), vaut 100 %. La progression d'un
+achat est la moyenne des unités pondérée par leurs prix de base (simple moyenne si tout est gratuit) : exemple 7.3 = 20 %.
+Fichiers : `ProgressionUnite`, `UniteProgressee`, `CalculProgression`, `ProgressionService`, `ProgressionController`.
+
+**Avoirs (règle 3.3, gardés : l'avoir sert de repli quand un remboursement partiel est impossible, K33b)** : un paiement converti en avoir (`vente.paiement.converti_en_avoir`) crédite l'apprenant ;
+un paiement confirmé qui utilise de l'avoir (`avoirUtiliseXaf`) le débite. Tout passe par le registre en
+partie double `acces_ecriture`, en ajout seul (un déclencheur SQL refuse UPDATE et DELETE ; correction par
+écriture inverse). Clés `avoir-credit:<paiementId>` et `avoir-debit:<paiementId>` : rejouer ne change rien.
+Le débit vérifie le solde sous un verrou par compte. `ConservationFlux` vérifie M = f + C + ΣQ + Nv + R.
+
+**Routes** : `GET /api/acces/achats`, `GET /api/acces/unites/{id}/progression`, `POST .../progression/elements`,
+`POST .../progression/telechargement`, `GET /api/acces/avoir`, `GET /api/acces/registre/controle` (administrateur).
+
+---
+
+## 13. Ventes par séquestre du Kernel (décision du 25/12/2026, `docs/kernel/sequestre.md`)
+
+Chaque vente passe par un séquestre du Kernel, réparti entre le vendeur (`MERCHANT`) et la plateforme
+(`PLATFORM`). À la libération, **le Kernel verse lui-même les parts** : la commission est prélevée sans que
+nous facturions ni recouvrions rien. Pour M8, cela retire de la liste : les portefeuilles vendeurs (K30), les
+versements aux vendeurs et leur seuil (K31, le vendeur retire sa part lui-même), la facture de commission.
+
+**Le registre constate, il ne déplace aucun argent (K39).** À chaque séquestre libéré, il enregistre, en partie
+double et en ajout seul : le prix, la part du vendeur (compte `REVENU_VENDEUR:<vendeurId>`), la part de la
+plateforme (compte `COMMISSION_PLATEFORME`) et la date. Le prix doit valoir exactement part vendeur + part
+plateforme, sinon l'événement est refusé (conservation, modèle 4.1). Relevés : `GET /api/acces/revenus/vendeurs/{id}`
+(le vendeur lui-même ou l'administrateur de la plateforme) et `GET /api/acces/revenus/plateforme`
+(administrateur), avec `du` et `au` facultatifs.
+
+**Remboursement.** Un séquestre remboursé avant libération n'est pas un revenu : la vente est annulée. Le
+remboursement est toujours total (le Kernel ne sait pas rembourser une partie).
+
+| Événement | Émetteur | Effet chez M8 |
+|---|---|---|
+| `vente.paiement.confirme` | M7 (une seule fois, séquestre tenu) | droit `ACHAT`, avoir utilisé (inchangé) |
+| `vente.sequestre.libere` (proposé) | M7 | écritures du registre : vente, part vendeur, commission |
+| `vente.paiement.rembourse` (proposé) | M7 | droit `ACHAT` révoqué, avoir restitué, vente annulée au registre si elle y figurait |
+
+Charge proposée de `vente.sequestre.libere` : `sequestreId`, `paiementId`, `commandeId`, `vendeurId` (organisation
+Yowyob du vendeur), `acheteurId`, `montantXaf`, `partVendeurXaf`, `partPlateformeXaf`, `libereLe`.
+Clé d'idempotence `sequestre-libere:<sequestreId>`.
+
+Charge proposée de `vente.paiement.rembourse` : `paiementId`, `commandeId`, `acheteurId`, `sequestreId`,
+`montantXaf`, `avoirRestitueXaf` (0 si aucun avoir n'avait servi), `motif` (`ANNULATION` ou `CONTESTATION`),
+`rembourseLe` ; facultatif : `lignes[]` (`coursId`, `uniteIds[]`, `coursComplet`) quand le paiement couvrait
+plusieurs séquestres : seuls les droits de ces lignes sont révoqués. Clé `paiement-rembourse:<paiementId>`
+(ou `paiement-rembourse:<paiementId>:<sequestreId>` s'il y a plusieurs séquestres).
+
+**Vente gelée (contestée, pas encore tranchée).** Proposition : laisser le droit actif pendant le gel. Un gel
+suivi d'un déblocage ne doit pas avoir privé l'acheteur de son cours ; un gel suivi d'un remboursement révoque
+le droit de toute façon. Si l'équipe préfère suspendre, il suffit de deux abonnés qui appellent
+`SuspendreDroitUseCase.suspendreParReference` / `reactiverParReference` (déjà en place) sur de nouveaux
+événements `vente.paiement.gele` et `vente.paiement.degele`.
