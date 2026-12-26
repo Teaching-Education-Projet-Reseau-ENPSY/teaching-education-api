@@ -99,8 +99,10 @@ Toute modification d'une charge publiée se fait en **ajoutant** des champs, jam
 
 | Type | Émetteur | Abonnés | Clé d'idempotence | Charge (champs minimaux) |
 |---|---|---|---|---|
-| `vente.paiement.confirme` | M7 | M8 (droits, registre), M9 (notification) | `paiement-confirme:<paiementId>` | paiementId, commandeId, acheteurId, montantXaf, sousCommandes[vendeurId, montantXaf, unites[]] ; ajoutés par M7 : avoirUtiliseXaf, montantTotalXaf, operateur, confirmeLe, sousCommandes[].lignes[coursId, uniteIds[], coursComplet, montantXaf] |
+| `vente.paiement.confirme` | M7 (une seule fois, quand le séquestre est tenu) | M8 (droits, avoir utilisé), M9 (notification) | `paiement-confirme:<paiementId>` | paiementId, commandeId, acheteurId, montantXaf, sousCommandes[vendeurId, montantXaf, unites[]] ; ajoutés par M7 : avoirUtiliseXaf, montantTotalXaf, operateur, confirmeLe, sousCommandes[].lignes[coursId, uniteIds[], coursComplet, montantXaf] |
 | `vente.paiement.converti_en_avoir` | M7 | M8 (avoir) | `paiement-avoir:<paiementId>` | paiementId, commandeId, acheteurId, montantXaf, convertiLe |
+| `vente.sequestre.libere` | M7 | M8 (registre : vente, part vendeur, commission) | `sequestre-libere:<sequestreId>` | sequestreId, paiementId, commandeId, vendeurId (organisation Yowyob du vendeur), acheteurId, montantXaf, partVendeurXaf, partPlateformeXaf, libereLe. Règle : montantXaf = partVendeurXaf + partPlateformeXaf (sinon refusé par M8). Publié après `POST /escrows/{id}/release` réussi (`docs/kernel/sequestre.md`) |
+| `vente.paiement.rembourse` | M7 | M8 (droit `ACHAT` révoqué, avoir restitué, vente annulée au registre) | `paiement-rembourse:<paiementId>`, ou `paiement-rembourse:<paiementId>:<sequestreId>` si le paiement couvre plusieurs séquestres | paiementId, commandeId, acheteurId, sequestreId, montantXaf, avoirRestitueXaf (0 si aucun avoir), motif (`ANNULATION` ou `CONTESTATION`), rembourseLe ; facultatif : lignes[coursId, uniteIds[], coursComplet] quand plusieurs séquestres : seuls ces droits sont révoqués. Remboursement toujours total (Kernel) |
 | `campus.inscription.creee` | M4 | M8 (droit campus) | `inscription-creee:<inscriptionId>` | inscriptionId, institutionId, etudiantId, programmeVersionId |
 | `campus.inscription.retiree` | M4 | M8 (révocation du droit) | `inscription-retiree:<inscriptionId>` | inscriptionId, institutionId, etudiantId |
 | `campus.inscription.suspendue` | M4 | M8 (droit campus gelé), M5 (plus de quiz ni de dépôt) | `inscription-suspendue:<inscriptionId>:<depuis>` | inscriptionId, institutionId, etudiantId, depuis |
@@ -119,6 +121,11 @@ Toute modification d'une charge publiée se fait en **ajoutant** des champs, jam
 | `institutions.institution.revoquee` | M3 | M3 (Kernel), M4, M5, M6, M8 (fermeture définitive), M9 (notification) | `institution-revoquee:<institutionId>` | institutionId, motif, depuis |
 | `institutions.abonnement.etat_change` | M3 | M4, M5, M6, M8 (lecture seule, blocage) | `abonnement-etat:<abonnementId>:<etat>:<depuis>` | institutionId, etat (ACTIF, LECTURE_SEULE, BLOQUE, ANONYMISE), depuis |
 | `acces.droit.revoque` | M8 | M9 (notification) | `droit-revoque:<droitId>` | droitId, apprenantId, motif |
+
+**Ventes par séquestre (décision du 25/12/2026, `docs/kernel/sequestre.md`).** Un séquestre **gelé**
+(vente contestée) ne publie rien pour l'instant : le droit reste actif pendant le gel, puis le
+déblocage ne change rien et un remboursement le révoque (`vente.paiement.rembourse`). Si l'équipe
+préfère suspendre le droit, on ajoutera `vente.paiement.gele` et `vente.paiement.degele`.
 
 **États qui vont et viennent** (suspendue / réactivée, suspendue / rétablie). Une suspension peut
 être levée puis reprise : la date `depuis` entre dans la clé pour que chaque changement soit un
