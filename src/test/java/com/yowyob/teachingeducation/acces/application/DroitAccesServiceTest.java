@@ -3,6 +3,7 @@ package com.yowyob.teachingeducation.acces.application;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.yowyob.teachingeducation.acces.application.port.in.AccorderDroitUseCase.AccorderDroitCommande;
+import com.yowyob.teachingeducation.acces.application.port.in.RevoquerDroitUseCase;
 import com.yowyob.teachingeducation.acces.application.port.out.DroitAccesRepositoryPort;
 import com.yowyob.teachingeducation.acces.application.service.DroitAccesService;
 import com.yowyob.teachingeducation.acces.domain.DroitAcces;
@@ -90,6 +91,25 @@ class DroitAccesServiceTest {
         assertEquals("acces.droit.revoque", publies.get(0).type());
         assertEquals(0L, service.revoquerParReference(OrigineDroit.INSCRIPTION, "ins1", "désinscription").block());
         assertEquals(0L, service.reactiverParReference(OrigineDroit.INSCRIPTION, "ins1").block());
+    }
+
+    @Test
+    void unRemboursementPartielNeRevoqueQueLesCiblesRembourseesDuPaiement() {
+        UUID u1 = service.accorder(new AccorderDroitCommande("alice", TypeCible.UNITE, "u1", null,
+                OrigineDroit.ACHAT, "pay1", null, null)).block().id();
+        UUID u2 = service.accorder(new AccorderDroitCommande("alice", TypeCible.UNITE, "u2", null,
+                OrigineDroit.ACHAT, "pay1", null, null)).block().id();
+        UUID autre = service.accorder(new AccorderDroitCommande("alice", TypeCible.UNITE, "u1", null,
+                OrigineDroit.ACHAT, "pay2", null, null)).block().id();
+
+        assertEquals(1L, service.revoquerParReferenceEtCibles(OrigineDroit.ACHAT, "pay1",
+                List.of(new RevoquerDroitUseCase.Cible(TypeCible.UNITE, "u1")), "remboursement").block());
+
+        assertEquals(EtatDroit.REVOQUE, memoire.table.get(u1).etat());
+        assertEquals(EtatDroit.ACTIF, memoire.table.get(u2).etat());
+        assertEquals(EtatDroit.ACTIF, memoire.table.get(autre).etat());
+        assertEquals(0L, service.revoquerParReferenceEtCibles(OrigineDroit.ACHAT, "pay1",
+                List.of(new RevoquerDroitUseCase.Cible(TypeCible.UNITE, "u1")), "remboursement").block());
     }
 
     /** Dépôt en mémoire respectant le contrat du port. */

@@ -63,3 +63,82 @@ databaseChangeLog:
               - column: { name: retiree, type: boolean, constraints: { nullable: false } }
               - column: { name: suspendue, type: boolean, constraints: { nullable: false } }
               - column: { name: depuis, type: timestamp with time zone }
+  - changeSet:
+      id: acces-003-progression
+      author: M8
+      changes:
+        # Un élément n'est compté qu'une fois : relire une page ne change rien (modèle 7.1).
+        - createTable:
+            tableName: acces_progression_element
+            columns:
+              - column: { name: utilisateur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: unite_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: element, type: int, constraints: { nullable: false } }
+              - column: { name: vu_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - addPrimaryKey:
+            tableName: acces_progression_element
+            columnNames: utilisateur_id, unite_id, element
+            constraintName: pk_acces_progression_element
+        - sql:
+            sql: ALTER TABLE acces_progression_element ADD CONSTRAINT ck_acces_progression_element CHECK (element >= 1)
+        # Accord explicite de téléchargement, journalisé (le téléchargement vaut 100 %).
+        - createTable:
+            tableName: acces_telechargement
+            columns:
+              - column: { name: utilisateur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: unite_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: accord_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - addPrimaryKey:
+            tableName: acces_telechargement
+            columnNames: utilisateur_id, unite_id
+            constraintName: pk_acces_telechargement
+      rollback:
+        - dropTable:
+            tableName: acces_telechargement
+        - dropTable:
+            tableName: acces_progression_element
+  - changeSet:
+      id: acces-004-registre
+      author: M8
+      changes:
+        # Registre en ajout seul : une correction est une écriture inverse (modèle 4.2).
+        - createTable:
+            tableName: acces_ecriture
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: evenement_cle, type: varchar(200), constraints: { nullable: false } }
+              - column: { name: ligne, type: smallint, constraints: { nullable: false } }
+              - column: { name: compte, type: varchar(100), constraints: { nullable: false } }
+              - column: { name: sens, type: varchar(6), constraints: { nullable: false } }
+              - column: { name: montant, type: bigint, constraints: { nullable: false } }
+              - column: { name: inverse_de, type: uuid }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - addUniqueConstraint:
+            tableName: acces_ecriture
+            columnNames: evenement_cle, ligne
+            constraintName: uk_acces_ecriture_evenement_ligne
+        - sql:
+            sql: ALTER TABLE acces_ecriture ADD CONSTRAINT ck_acces_ecriture_sens CHECK (sens IN ('DEBIT', 'CREDIT'))
+        - sql:
+            sql: ALTER TABLE acces_ecriture ADD CONSTRAINT ck_acces_ecriture_montant CHECK (montant > 0)
+        - sql:
+            sql: CREATE INDEX ix_acces_ecriture_compte ON acces_ecriture (compte)
+        - sql:
+            splitStatements: false
+            sql: |
+              CREATE FUNCTION acces_ecriture_interdit() RETURNS trigger AS $$
+              BEGIN
+                RAISE EXCEPTION 'acces_ecriture est en ajout seul : corriger par une écriture inverse';
+              END;
+              $$ LANGUAGE plpgsql
+        - sql:
+            sql: >-
+              CREATE TRIGGER tr_acces_ecriture_ajout_seul BEFORE UPDATE OR DELETE ON acces_ecriture
+              FOR EACH ROW EXECUTE FUNCTION acces_ecriture_interdit()
+      rollback:
+        - sql:
+            sql: DROP TRIGGER tr_acces_ecriture_ajout_seul ON acces_ecriture
+        - sql:
+            sql: DROP FUNCTION acces_ecriture_interdit()
+        - dropTable:
+            tableName: acces_ecriture

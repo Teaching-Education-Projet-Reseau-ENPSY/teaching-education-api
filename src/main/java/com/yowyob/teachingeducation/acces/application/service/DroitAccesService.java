@@ -10,6 +10,8 @@ import com.yowyob.teachingeducation.shared.evenement.EvenementAPublier;
 import com.yowyob.teachingeducation.shared.evenement.PublicationEvenements;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
 import org.springframework.stereotype.Service;
@@ -44,6 +46,15 @@ public class DroitAccesService implements AccorderDroitUseCase, RevoquerDroitUse
     @Transactional
     public Mono<Long> revoquerParReference(OrigineDroit origine, String referenceOrigine, String motif) {
         return revoquer(droits.nonRevoquesParReference(origine, referenceOrigine), motif);
+    }
+
+    @Override
+    @Transactional
+    public Mono<Long> revoquerParReferenceEtCibles(OrigineDroit origine, String referenceOrigine,
+            Collection<Cible> cibles, String motif) {
+        Set<Cible> visees = Set.copyOf(cibles);
+        return revoquer(droits.nonRevoquesParReference(origine, referenceOrigine)
+                .filter(d -> visees.contains(new Cible(d.cibleType(), d.cibleId()))), motif);
     }
 
     @Override
