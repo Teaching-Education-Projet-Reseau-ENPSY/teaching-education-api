@@ -23,4 +23,13 @@ public interface SuppressionRepositoryPort {
     Flux<String> differees(int lot);
 
     Mono<Boolean> estEffectuee(String utilisateurId);
+
+    /**
+     * Utilisateurs supprimés chez nous mais pas encore chez Yowyob (matrice K05c), plus anciennes
+     * suppressions d'abord. Servira à la transmission quand le Kernel aura une route de suppression.
+     */
+    Flux<String> aTransmettreAuKernel(int lot);
+
+    /** Marque la suppression transmise au Kernel. Faux si elle n'était pas à transmettre. */
+    Mono<Boolean> marquerTransmiseAuKernel(String utilisateurId, Instant transmiseLe);
 }

@@ -33,4 +33,28 @@ class SuppressionCompteTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> SuppressionCompte.effectuee(" ", T0)).isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void uneSuppressionEffectueeResteATransmettreAuKernelJusquASaTransmission() {
+        SuppressionCompte d = SuppressionCompte.differee("u1", SuppressionCompte.Motif.VERSEMENT_EN_COURS, T0);
+        assertThat(d.aTransmettreAuKernel()).isFalse(); // pas encore supprimée chez nous
+        assertThatThrownBy(() -> d.transmiseAuKernel(T0)).isInstanceOf(IllegalStateException.class);
+
+        SuppressionCompte e = d.effectuer(T0.plusSeconds(60));
+        assertThat(e.aTransmettreAuKernel()).isTrue();
+
+        SuppressionCompte t = e.transmiseAuKernel(T0.plusSeconds(120));
+        assertThat(t.aTransmettreAuKernel()).isFalse();
+        assertThat(t.transmiseKernelLe()).isEqualTo(T0.plusSeconds(120));
+        assertThat(t.transmiseAuKernel(T0.plusSeconds(300))).isEqualTo(t); // sans effet une seconde fois
+    }
+
+    @Test
+    void uneTransmissionAuKernelIncoherenteEstRefusee() {
+        assertThatThrownBy(() -> new SuppressionCompte("u1", SuppressionCompte.Etat.DIFFEREE,
+                SuppressionCompte.Motif.VERSEMENT_EN_COURS, T0, null, T0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new SuppressionCompte("u1", SuppressionCompte.Etat.EFFECTUEE, null, T0, T0, T0.minusSeconds(1)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }

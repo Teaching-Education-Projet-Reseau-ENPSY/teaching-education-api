@@ -8,9 +8,14 @@ import java.time.Instant;
  * ni déconnecter (matrice K05c).
  *
  * <p>DIFFEREE (versement en cours) → EFFECTUEE. Une demande peut aussi être effectuée tout de suite.
+ *
+ * <p>Le Kernel n'offre pas encore de route pour supprimer un compte (matrice K05c, question posée à
+ * Yowyob) : une suppression effectuée reste « à transmettre au Kernel » tant que
+ * {@code transmiseKernelLe} est vide. C'est la demande consignée du contrat comptes.yaml, à envoyer
+ * le jour où la route existera.
  */
 public record SuppressionCompte(String utilisateurId, Etat etat, Motif motif, Instant demandeeLe,
-        Instant effectueeLe) {
+        Instant effectueeLe, Instant transmiseKernelLe) {
 
     /** Valeur exacte que l'utilisateur doit saisir pour confirmer (contrat : SupprimerCompteRequete). */
     public static final String CONFIRMATION = "SUPPRIMER";
@@ -35,6 +40,14 @@ public record SuppressionCompte(String utilisateurId, Etat etat, Motif motif, In
         if (effectueeLe != null && effectueeLe.isBefore(demandeeLe)) {
             throw new IllegalArgumentException("La suppression ne peut pas précéder sa demande.");
         }
+        if (transmiseKernelLe != null && (etat != Etat.EFFECTUEE || transmiseKernelLe.isBefore(effectueeLe))) {
+            throw new IllegalArgumentException("Seule une suppression effectuée est transmise au Kernel, après son exécution.");
+        }
+    }
+
+    /** Demande pas encore transmise au Kernel. */
+    public SuppressionCompte(String utilisateurId, Etat etat, Motif motif, Instant demandeeLe, Instant effectueeLe) {
+        this(utilisateurId, etat, motif, demandeeLe, effectueeLe, null);
     }
 
     public static SuppressionCompte differee(String utilisateurId, Motif motif, Instant maintenant) {
@@ -48,6 +61,20 @@ public record SuppressionCompte(String utilisateurId, Etat etat, Motif motif, In
     /** Exécute une demande différée ; sans effet si elle l'est déjà. Le motif du report est conservé. */
     public SuppressionCompte effectuer(Instant maintenant) {
         return estEffectuee() ? this : new SuppressionCompte(utilisateurId, Etat.EFFECTUEE, motif, demandeeLe, maintenant);
+    }
+
+    /** Effectuée chez nous, pas encore chez Yowyob (matrice K05c). */
+    public boolean aTransmettreAuKernel() {
+        return estEffectuee() && transmiseKernelLe == null;
+    }
+
+    /** Transmise au Kernel ; sans effet si elle l'est déjà. */
+    public SuppressionCompte transmiseAuKernel(Instant maintenant) {
+        if (!estEffectuee()) {
+            throw new IllegalStateException("Une suppression différée ne se transmet pas au Kernel.");
+        }
+        return transmiseKernelLe != null ? this
+                : new SuppressionCompte(utilisateurId, etat, motif, demandeeLe, effectueeLe, maintenant);
     }
 
     public boolean estEffectuee() {

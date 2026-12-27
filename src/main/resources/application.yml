@@ -76,6 +76,15 @@ teaching:
     rapprochement: PT15M         # CU10 5b : interrogation des paiements sans nouvelle
     delai-avant-inconnu: PT2M
     taches-actives: ${VENTE_TACHES_ACTIVES:true}
+  comptes:
+    # Module comptes (M2). Politique de confidentialité en vigueur : changer la version oblige chaque
+    # compte public à l'accepter de nouveau à sa prochaine connexion (ComptesProperties).
+    politique:
+      version: ${TEACHING_COMPTES_POLITIQUE_VERSION:2026-12}
+      en-vigueur-depuis: ${TEACHING_COMPTES_POLITIQUE_EN_VIGUEUR_DEPUIS:2026-12-01}
+    # Reprise des suppressions de compte différées par un versement en cours (TachesComptes).
+    taches-actives: ${TEACHING_COMPTES_TACHES_ACTIVES:true}
+    reprise-suppressions: ${TEACHING_COMPTES_REPRISE_SUPPRESSIONS:PT1H}
 
 springdoc:
   swagger-ui:
