@@ -44,3 +44,22 @@ databaseChangeLog:
             columns:
               - column: { name: etat }
               - column: { name: demandee_le }
+
+  - changeSet:
+      id: comptes-003-suppression-kernel
+      author: M2
+      comment: >-
+        Demande de suppression consignée pour le Kernel (contrat comptes.yaml, matrice K05c) : une
+        suppression effectuée reste à transmettre à Yowyob tant que transmise_kernel_le est vide.
+      changes:
+        - addColumn:
+            tableName: comptes_suppression
+            columns:
+              - column: { name: transmise_kernel_le, type: timestamp with time zone }
+        # Lecture des suppressions à transmettre, les plus anciennes d'abord.
+        - createIndex:
+            tableName: comptes_suppression
+            indexName: ix_comptes_suppression_kernel
+            columns:
+              - column: { name: transmise_kernel_le }
+              - column: { name: effectuee_le }

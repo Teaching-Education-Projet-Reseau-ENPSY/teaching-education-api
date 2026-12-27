@@ -9,7 +9,6 @@ import com.yowyob.teachingeducation.shared.evenement.EvenementAPublier;
 import com.yowyob.teachingeducation.shared.evenement.PublicationEvenements;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
@@ -41,7 +40,7 @@ public class SuppressionsService implements TraiterSuppressionsUseCase {
     private final PublicationEvenements evenements;
     private final TransactionalOperator transaction;
     private final Set<String> supprimes = ConcurrentHashMap.newKeySet();
-    private final Map<String, Instant> nonSupprimesJusquA = new ConcurrentHashMap<>();
+    private final CacheNonSupprimes nonSupprimes = new CacheNonSupprimes(DUREE_NON_SUPPRIME);
 
     public SuppressionsService(SuppressionRepositoryPort suppressions, VersementsEnCoursPort versements,
             PublicationEvenements evenements, ReactiveTransactionManager transactions) {
@@ -59,7 +58,7 @@ public class SuppressionsService implements TraiterSuppressionsUseCase {
                     .flatMap(cree -> cree
                             ? publier(utilisateurId, faite.effectueeLe()).thenReturn(faite)
                             : suppressions.trouver(utilisateurId));
-        }).as(transaction::transactional).doOnSuccess(s -> nonSupprimesJusquA.remove(utilisateurId));
+        }).as(transaction::transactional).doOnSuccess(s -> nonSupprimes.oublier(utilisateurId));
     }
 
     @Override
@@ -80,16 +79,15 @@ public class SuppressionsService implements TraiterSuppressionsUseCase {
         if (supprimes.contains(utilisateurId)) {
             return Mono.just(true);
         }
-        Instant jusqua = nonSupprimesJusquA.get(utilisateurId);
-        if (jusqua != null && Instant.now().isBefore(jusqua)) {
+        if (nonSupprimes.contient(utilisateurId)) {
             return Mono.just(false);
         }
         return suppressions.estEffectuee(utilisateurId).doOnNext(supprime -> {
             if (supprime) {
                 supprimes.add(utilisateurId);
-                nonSupprimesJusquA.remove(utilisateurId);
+                nonSupprimes.oublier(utilisateurId);
             } else {
-                nonSupprimesJusquA.put(utilisateurId, Instant.now().plus(DUREE_NON_SUPPRIME));
+                nonSupprimes.retenir(utilisateurId);
             }
         });
     }
@@ -99,7 +97,7 @@ public class SuppressionsService implements TraiterSuppressionsUseCase {
             Instant maintenant = Horodatage.maintenant();
             return suppressions.marquerEffectuee(utilisateurId, maintenant)
                     .flatMap(fait -> fait ? publier(utilisateurId, maintenant).thenReturn(true) : Mono.just(false));
-        }).as(transaction::transactional).doOnSuccess(f -> nonSupprimesJusquA.remove(utilisateurId));
+        }).as(transaction::transactional).doOnSuccess(f -> nonSupprimes.oublier(utilisateurId));
     }
 
     private Mono<Boolean> publier(String utilisateurId, Instant supprimeLe) {

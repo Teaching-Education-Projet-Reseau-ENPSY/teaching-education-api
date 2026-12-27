@@ -11,6 +11,7 @@ import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.yowyob.teachingeducation.comptes.application.port.in.TraiterSuppressionsUseCase;
+import com.yowyob.teachingeducation.comptes.application.port.out.SuppressionRepositoryPort;
 import com.yowyob.teachingeducation.comptes.application.port.out.VersementsEnCoursPort;
 import com.yowyob.teachingeducation.kernel.KernelClientProperties;
 import com.yowyob.teachingeducation.shared.autorisation.application.port.in.GererAutorisationsUseCase;
@@ -21,6 +22,7 @@ import com.yowyob.teachingeducation.shared.web.ApiExceptionHandler;
 import com.yowyob.teachingeducation.shared.web.ErreurApi;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -117,6 +119,9 @@ class ComptesIntegrationTest {
 
     @Autowired
     TraiterSuppressionsUseCase traitements;
+
+    @Autowired
+    SuppressionRepositoryPort depotSuppressions;
 
     WebTestClient client;
     String moi;
@@ -287,6 +292,32 @@ class ComptesIntegrationTest {
                 .expectBody().jsonPath("$.code").isEqualTo("CONFIRMATION_INVALIDE");
         client.get().uri("/api/comptes/moi/suppression").headers(h -> h.setBearerAuth(jeton(moi)))
                 .exchange().expectStatus().isNotFound();
+    }
+
+    private boolean aTransmettreAuKernel(String utilisateur) {
+        return Boolean.TRUE.equals(depotSuppressions.aTransmettreAuKernel(10_000)
+                .any(utilisateur::equals).block(Duration.ofSeconds(10)));
+    }
+
+    @Test
+    void laSuppressionEffectueeEstConsigneePourLeKernelJusquASaTransmission() {
+        String differe = "public-" + UUID.randomUUID();
+        VENDEURS_EN_VERSEMENT.add(differe);
+        try {
+            supprimer(differe, Map.of("confirmation", "SUPPRIMER")).expectStatus().isAccepted();
+            assertThat(aTransmettreAuKernel(differe)).isFalse(); // différée : rien à transmettre encore
+        } finally {
+            VENDEURS_EN_VERSEMENT.remove(differe);
+        }
+
+        supprimer(moi, Map.of("confirmation", "SUPPRIMER")).expectStatus().isOk();
+        assertThat(aTransmettreAuKernel(moi)).isTrue();
+
+        Instant transmise = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        assertThat(depotSuppressions.marquerTransmiseAuKernel(moi, transmise).block()).isTrue();
+        assertThat(depotSuppressions.marquerTransmiseAuKernel(moi, transmise).block()).isFalse(); // déjà transmise
+        assertThat(aTransmettreAuKernel(moi)).isFalse();
+        assertThat(depotSuppressions.trouver(moi).block().transmiseKernelLe()).isEqualTo(transmise);
     }
 
     @Test

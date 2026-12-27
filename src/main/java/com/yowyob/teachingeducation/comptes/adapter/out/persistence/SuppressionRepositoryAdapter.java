@@ -74,6 +74,26 @@ class SuppressionRepositoryAdapter implements SuppressionRepositoryPort {
     }
 
     @Override
+    public Flux<String> aTransmettreAuKernel(int lot) {
+        return template.select(SuppressionEntity.class)
+                .matching(query(where("etat").is(EFFECTUEE).and("transmise_kernel_le").isNull())
+                        .sort(Sort.by("effectuee_le")).limit(lot))
+                .all()
+                .map(SuppressionEntity::utilisateurId);
+    }
+
+    @Override
+    public Mono<Boolean> marquerTransmiseAuKernel(String utilisateurId, Instant transmiseLe) {
+        return base.sql("""
+                UPDATE comptes_suppression SET transmise_kernel_le = :le
+                WHERE utilisateur_id = :utilisateur AND etat = :effectuee AND transmise_kernel_le IS NULL""")
+                .bind("le", transmiseLe)
+                .bind("utilisateur", utilisateurId)
+                .bind("effectuee", EFFECTUEE)
+                .fetch().rowsUpdated().map(n -> n > 0);
+    }
+
+    @Override
     public Mono<Boolean> estEffectuee(String utilisateurId) {
         return template.exists(query(where("utilisateur_id").is(utilisateurId).and("etat").is(EFFECTUEE)),
                 SuppressionEntity.class);
@@ -81,6 +101,7 @@ class SuppressionRepositoryAdapter implements SuppressionRepositoryPort {
 
     private static SuppressionCompte versDomaine(SuppressionEntity e) {
         return new SuppressionCompte(e.utilisateurId(), SuppressionCompte.Etat.valueOf(e.etat()),
-                e.motif() == null ? null : SuppressionCompte.Motif.valueOf(e.motif()), e.demandeeLe(), e.effectueeLe());
+                e.motif() == null ? null : SuppressionCompte.Motif.valueOf(e.motif()), e.demandeeLe(), e.effectueeLe(),
+                e.transmiseKernelLe());
     }
 }

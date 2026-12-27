@@ -248,6 +248,24 @@ class DonneesPersonnellesServiceTest {
         public Mono<Boolean> estEffectuee(String utilisateurId) {
             return trouver(utilisateurId).map(SuppressionCompte::estEffectuee).defaultIfEmpty(false);
         }
+
+        @Override
+        public Flux<String> aTransmettreAuKernel(int lot) {
+            return Flux.fromIterable(lignes.values()).filter(SuppressionCompte::aTransmettreAuKernel)
+                    .map(SuppressionCompte::utilisateurId).take(lot);
+        }
+
+        @Override
+        public Mono<Boolean> marquerTransmiseAuKernel(String utilisateurId, Instant transmiseLe) {
+            return Mono.fromSupplier(() -> {
+                SuppressionCompte s = lignes.get(utilisateurId);
+                if (s == null || !s.aTransmettreAuKernel()) {
+                    return false;
+                }
+                lignes.put(utilisateurId, s.transmiseAuKernel(transmiseLe));
+                return true;
+            });
+        }
     }
 
     /** Exécution sans transaction ni événement : testée par ComptesIntegrationTest. */
