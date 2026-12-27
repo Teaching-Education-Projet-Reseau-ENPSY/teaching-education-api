@@ -29,6 +29,7 @@ Modèles par module (à compléter avec eux) :
 
 | Module | Modèles |
 |---|---|
+| M2 | `EXPORT_PRET` (compte public : l'archive de ses données est prête) |
 | M3 | `INVITATION_MEMBRE`, `INSTITUTION_VERIFIEE`, `ABONNEMENT_ECHEANCE` |
 | M4 | `RESSOURCE_DISPONIBLE` |
 | M5 | `NOTE_PUBLIEE` |

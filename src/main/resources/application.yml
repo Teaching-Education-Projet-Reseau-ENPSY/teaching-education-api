@@ -85,6 +85,14 @@ teaching:
     # Reprise des suppressions de compte différées par un versement en cours (TachesComptes).
     taches-actives: ${TEACHING_COMPTES_TACHES_ACTIVES:true}
     reprise-suppressions: ${TEACHING_COMPTES_REPRISE_SUPPRESSIONS:PT1H}
+    # Exports des données (CU02) : durée de disponibilité d'une archive, délai au-delà duquel une
+    # préparation est jugée interrompue, fréquence du nettoyage, et clé de signature des liens de
+    # téléchargement provisoires (à fixer en production ; vide, une clé aléatoire par démarrage).
+    exports:
+      conservation: ${TEACHING_COMPTES_EXPORTS_CONSERVATION:P7D}
+      preparation-max: ${TEACHING_COMPTES_EXPORTS_PREPARATION_MAX:PT30M}
+      nettoyage: ${TEACHING_COMPTES_EXPORTS_NETTOYAGE:PT1H}
+      secret: ${TEACHING_COMPTES_EXPORTS_SECRET:}
 
 springdoc:
   swagger-ui:

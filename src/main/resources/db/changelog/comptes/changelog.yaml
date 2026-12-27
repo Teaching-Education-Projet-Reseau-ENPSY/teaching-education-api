@@ -63,3 +63,60 @@ databaseChangeLog:
             columns:
               - column: { name: transmise_kernel_le }
               - column: { name: effectuee_le }
+
+  - changeSet:
+      id: comptes-004-export
+      author: M2
+      comment: >-
+        Exports des données des comptes publics (CU02, étapes 3-4). Une seule demande en préparation
+        par utilisateur. comptes_export_archive garde l'archive en attendant que la façade fichiers
+        de M9 range un fichier produit par le serveur (adapter.archives, provisoire).
+      changes:
+        - createTable:
+            tableName: comptes_export
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, primaryKeyName: pk_comptes_export, nullable: false } }
+              - column: { name: utilisateur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: etat, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: demande_le, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: pret_le, type: timestamp with time zone }
+              - column: { name: disponible_jusqu_au, type: timestamp with time zone }
+              - column: { name: taille_octets, type: bigint }
+        # Liste de mes demandes, plus récentes d'abord.
+        - createIndex:
+            tableName: comptes_export
+            indexName: ix_comptes_export_utilisateur
+            columns:
+              - column: { name: utilisateur_id }
+              - column: { name: demande_le, descending: true }
+        # Tâche de nettoyage : exports prêts échus, préparations interrompues.
+        - createIndex:
+            tableName: comptes_export
+            indexName: ix_comptes_export_etat
+            columns:
+              - column: { name: etat }
+              - column: { name: disponible_jusqu_au }
+        # Une seule demande en préparation par utilisateur (409 EXPORT_EN_COURS).
+        - sql:
+            sql: >-
+              CREATE UNIQUE INDEX ux_comptes_export_en_preparation ON comptes_export (utilisateur_id)
+              WHERE etat = 'EN_PREPARATION'
+        - createTable:
+            tableName: comptes_export_archive
+            columns:
+              - column:
+                  name: export_id
+                  type: uuid
+                  constraints:
+                    primaryKey: true
+                    primaryKeyName: pk_comptes_export_archive
+                    nullable: false
+                    foreignKeyName: fk_comptes_export_archive_export
+                    references: comptes_export(id)
+                    deleteCascade: true
+              - column: { name: utilisateur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: contenu, type: bytea, constraints: { nullable: false } }
+              - column: { name: rangee_le, type: timestamp with time zone, constraints: { nullable: false } }
+      rollback:
+        - dropTable: { tableName: comptes_export_archive }
+        - dropTable: { tableName: comptes_export }
