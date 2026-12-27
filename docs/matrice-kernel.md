@@ -13,7 +13,7 @@ de repli.
 - **Version 1.2 (25 décembre 2026)** : nos applications sont sur le **Kernel de développement**
   (`https://kernel-core-dev.yowyob.com`) et y sont acceptées ; appels de notre API vérifiés contre la
   spécification OpenAPI publique (`{KERNEL_BASE_URL}/v3/api-docs`), voir § 4 ; décisions sur le vendeur et
-  la commission : ventes par séquestre (question 10) ; plans Yowyob (K16b).
+  la commission : ventes par séquestre (question 10), libération immédiate et sans avoir (27/12) ; plans Yowyob (K16b).
 - **Version 1.1 (17 décembre 2026)** : connexion par SSO YowAuth (K01, K04, K01b, K01c) et paiement par
   la caisse YowYob Payment (K27 à K31), d'après les guides Yowyob. Questions 1 et 2 du § 2 tranchées,
   questions 8 à 11 ajoutées.
@@ -102,12 +102,12 @@ responsable.
 |---|---|---|---|---|---|---|
 | K27 | Paiement d'une commande par **séquestre** (RF-VTE-03 ; décision du 25/12) | M7 | `POST /api/payments/escrows/challenge` puis `POST /api/payments/escrows`, **avec le jeton de l'acheteur** et le code qu'il reçoit : `payerWalletId` (`GET /api/payments/wallets/mine`), `currency` `XAF`, `subjectType` / `subjectId` (la commande), `shares` = `MERCHANT` (portefeuille de l'organisation du vendeur) + `PLATFORM` (portefeuille de la plateforme) | Oui | Parcours | Paiement simulé (`VENTE_MODE_PAIEMENT=SIMULE`) ; caisse YowYob Payment (`docs/kernel/caisse-yowyob.md`) si le séquestre nous est refusé |
 | K28 | Règlement par l'acheteur (RF-VTE-03) | M7 | l'acheteur paie **avec son portefeuille Yowyob**, sur **notre** écran (saisie du code de confirmation) ; le mobile money (MyCoolPay) ne sert qu'à recharger ce portefeuille | Oui | Parcours | Solde insuffisant : renvoi vers la recharge du portefeuille |
-| K29 | Confirmation du paiement et rapprochement (RNF-03) | M7 | réponse de `POST /escrows` (séquestre tenu) ; relecture `GET /api/payments/escrows/{id}` ou `GET /api/payments/escrows?subjectType=…&subjectId=…` | Oui | Parcours | Si la réponse se perd : relecture par `subjectType`/`subjectId` avant tout nouvel essai ; un séquestre tenu publie `vente.paiement.confirme` une seule fois (`docs/evenements.md`) |
+| K29 | Confirmation du paiement et rapprochement (RNF-03) | M7 | réponse de `POST /escrows` (séquestre tenu) ; relecture `GET /api/payments/escrows/{id}` ou `GET /api/payments/escrows?subjectType=…&subjectId=…` | Oui | Parcours | Aucun double débit (`docs/kernel/sequestre.md`, « Double paiement ») : une tentative à la fois par commande, jamais de nouvel essai automatique d'un `POST` d'argent (relecture d'abord), rattrapage des commandes restées en cours ; un séquestre tenu publie `vente.paiement.confirme` une seule fois |
 | K30 | Encaissement du vendeur et commission de la plateforme (RF-VTE-05) | M7, M8 | `POST /api/payments/escrows/{id}/release` par **notre compte de service** : chaque part va à son portefeuille, la commission (`PLATFORM`) est prélevée automatiquement | Oui (compte de service à obtenir, question 10) | Parcours | Le registre (K39) constate les parts libérées ; il ne facture rien au vendeur |
 | K31 | Retrait par le vendeur (RF-VTE-05) | M8 | aucun appel chez nous : le vendeur retire sa part depuis son portefeuille Yowyob ; il ne reçoit jamais la commission | Oui | — | — |
-| K32 | Remboursement, gel d'une vente contestée | M7, M8 | `POST /api/payments/escrows/{id}/refund` (remboursement **total** seulement), `/freeze`, `/unfreeze` (compte de service) ; parts **figées** après la mise en séquestre | Partiel | Parcours | Remboursement partiel impossible : conversion en avoir (K33b) |
+| K32 | Remboursement d'un doublon ou d'une panne | M7, M8 | `POST /api/payments/escrows/{id}/refund` (remboursement **total** seulement, compte de service) ; parts **figées** après la mise en séquestre ; gel (`/freeze`, `/unfreeze`) non utilisé, la libération étant immédiate | Oui | Parcours | Un séquestre par vendeur, pour qu'un remboursement total ne touche qu'un vendeur |
 | K33 | Tarification dégressive de nos cours | M7 | (`/api/admin/commerce/bundle-discounts` vise les services Yowyob, pas nos cours) | **Chez nous** | Code (tests de propriétés T1–T6) | — |
-| K33b | Remboursement | — | — | **Sans objet** : paiement définitif, sauf annulation d'un séquestre non libéré (K32) | — | Conversion en avoir (M8) |
+| K33b | Remboursement à la demande de l'acheteur | — | — | **Sans objet** : paiement définitif, libération immédiate (décision du 27/12) ; seul un doublon ou une panne est remboursé (K32) | — | Pas d'avoir : abandonné le 27/12 |
 
 ### ADMINISTRATION
 
