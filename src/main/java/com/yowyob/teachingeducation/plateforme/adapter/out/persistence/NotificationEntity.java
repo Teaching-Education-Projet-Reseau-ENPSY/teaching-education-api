@@ -14,6 +14,8 @@ record NotificationEntity(
         String titre,
         String corps,
         String kernelDeliveryId,
+        boolean inAppLivre,
+        boolean emailLivre,
         boolean lue,
         Instant creeLe,
         String etat,

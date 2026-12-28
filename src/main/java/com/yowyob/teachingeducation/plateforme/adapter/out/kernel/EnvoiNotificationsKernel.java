@@ -3,13 +3,13 @@ package com.yowyob.teachingeducation.plateforme.adapter.out.kernel;
 import com.yowyob.teachingeducation.kernel.KernelAppel;
 import com.yowyob.teachingeducation.kernel.NotificationKernelClient;
 import com.yowyob.teachingeducation.plateforme.application.port.out.EnvoiNotificationsPort;
+import com.yowyob.teachingeducation.plateforme.domain.CanalNotification;
 import com.yowyob.teachingeducation.plateforme.domain.ModeleNotification;
 import com.yowyob.teachingeducation.plateforme.domain.TicketTempsReel;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
@@ -24,33 +24,24 @@ class EnvoiNotificationsKernel implements EnvoiNotificationsPort {
 
     @Override
     public Mono<String> livrer(String destinataireId, ModeleNotification modele, String titre, String corps,
-            Map<String, String> variables, boolean email) {
-        Mono<String> inApp = livrerCanal(destinataireId, modele, titre, corps, variables, "IN_APP");
-        if (!email) {
-            return inApp;
-        }
-        return inApp.flatMap(id -> livrerCanal(destinataireId, modele, titre, corps, variables, "EMAIL").thenReturn(id));
-    }
-
-    @Override
-    public Mono<TicketTempsReel> ticketTempsReel(KernelAppel appel, UUID institutionId) {
-        Map<String, Object> corps = new LinkedHashMap<>();
-        corps.put("channels", List.of(institutionId.toString()));
-        return notifications.post("/api/realtime/tickets", corps, Map.class, appel)
-                .map(EnvoiNotificationsKernel::ticketDepuis);
-    }
-
-    private Mono<String> livrerCanal(String destinataireId, ModeleNotification modele, String titre, String corps,
-            Map<String, String> variables, String canal) {
+            Map<String, String> variables, CanalNotification canal) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("recipientUserId", destinataireId);
-        payload.put("channel", canal);
+        payload.put("channel", canal.name());
         payload.put("templateCode", modele.name());
         payload.put("subject", titre);
         payload.put("body", corpsObligatoire(titre, corps));
         payload.put("variables", variables == null ? Map.of() : variables);
         return notifications.post("/deliveries", payload, Map.class, KernelAppel.application())
                 .map(EnvoiNotificationsKernel::identifiant);
+    }
+
+    @Override
+    public Mono<TicketTempsReel> ticketTempsReel(KernelAppel appel, String organisationKernelId) {
+        Map<String, Object> corps = new LinkedHashMap<>();
+        corps.put("channels", List.of(organisationKernelId));
+        return notifications.post("/api/realtime/tickets", corps, Map.class, appel)
+                .map(EnvoiNotificationsKernel::ticketDepuis);
     }
 
     /** Le Kernel exige un {@code body} non vide. */

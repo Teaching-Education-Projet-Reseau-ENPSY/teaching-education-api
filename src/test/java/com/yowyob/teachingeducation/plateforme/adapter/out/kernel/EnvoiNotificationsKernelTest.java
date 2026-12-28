@@ -2,13 +2,14 @@ package com.yowyob.teachingeducation.plateforme.adapter.out.kernel;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.yowyob.teachingeducation.kernel.KernelApiException;
 import com.yowyob.teachingeducation.kernel.KernelAppel;
 import com.yowyob.teachingeducation.kernel.NotificationKernelClient;
+import com.yowyob.teachingeducation.plateforme.domain.CanalNotification;
 import com.yowyob.teachingeducation.plateforme.domain.ModeleNotification;
 import com.yowyob.teachingeducation.plateforme.domain.TicketTempsReel;
 import java.time.Instant;
 import java.util.Map;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import reactor.test.StepVerifier;
 import tools.jackson.databind.JsonNode;
@@ -20,9 +21,11 @@ class EnvoiNotificationsKernelTest {
     private static final String DESTINATAIRE = "dddddddd-dddd-dddd-dddd-dddddddddddd";
     private static final String DELIVERY_IN_APP = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee";
     private static final String DELIVERY_EMAIL = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+    private static final String ORGANISATION = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+    private static final String AUTRE_ORGANISATION = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
 
     @Test
-    void livrerEnvoieUneRequeteParCanalAuFormatKernel() throws Exception {
+    void livrerEnvoieLeCanalDemandeAuFormatKernel() throws Exception {
         try (FauxKernelHttp kernel = new FauxKernelHttp(appel -> {
             JsonNode corps = JSON.readTree(appel.corps());
             String canal = corps.get("channel").asString();
@@ -33,8 +36,12 @@ class EnvoiNotificationsKernelTest {
                     new NotificationKernelClient(kernel.webClient()));
 
             StepVerifier.create(envoi.livrer(DESTINATAIRE, ModeleNotification.INVITATION_MEMBRE, "Invitation",
-                            "Rejoignez le campus", Map.of("campus", "ISL"), true))
+                            "Rejoignez le campus", Map.of("campus", "ISL"), CanalNotification.IN_APP))
                     .expectNext(DELIVERY_IN_APP)
+                    .verifyComplete();
+            StepVerifier.create(envoi.livrer(DESTINATAIRE, ModeleNotification.INVITATION_MEMBRE, "Invitation",
+                            "Rejoignez le campus", Map.of("campus", "ISL"), CanalNotification.EMAIL))
+                    .expectNext(DELIVERY_EMAIL)
                     .verifyComplete();
 
             assertThat(kernel.appels()).hasSize(2);
@@ -54,14 +61,14 @@ class EnvoiNotificationsKernelTest {
     }
 
     @Test
-    void livrerSansEmailNEnvoieQueInApp() throws Exception {
+    void livrerSansCorpsReprendLeTitre() throws Exception {
         try (FauxKernelHttp kernel = new FauxKernelHttp(appel -> FauxKernelHttp.enveloppe(
                 livraison(DELIVERY_IN_APP, "IN_APP")))) {
             EnvoiNotificationsKernel envoi = new EnvoiNotificationsKernel(
                     new NotificationKernelClient(kernel.webClient()));
 
             StepVerifier.create(envoi.livrer(DESTINATAIRE, ModeleNotification.NOTE_PUBLIEE, "Note publiée",
-                            "", Map.of(), false))
+                            "", Map.of(), CanalNotification.IN_APP))
                     .expectNext(DELIVERY_IN_APP)
                     .verifyComplete();
 
@@ -74,18 +81,17 @@ class EnvoiNotificationsKernelTest {
     }
 
     @Test
-    void ticketTempsReelEnvoieLesCanauxEtLitWebSocketUrl() throws Exception {
-        UUID institution = UUID.fromString("11111111-1111-1111-1111-111111111111");
+    void ticketTempsReelUtiliseOrganisationKernelCommeCanal() throws Exception {
         String expire = "2026-12-28T12:15:00Z";
         try (FauxKernelHttp kernel = new FauxKernelHttp(appel -> FauxKernelHttp.enveloppe("""
                 {"webSocketUrl":"wss://kernel-core-dev.yowyob.com/ws/realtime?ticket=abc",\
                 "ticketExpiresAt":"%s","connectionExpiresAt":"2026-12-28T13:00:00Z",\
                 "channels":["%s"]}
-                """.formatted(expire, institution)))) {
+                """.formatted(expire, ORGANISATION)))) {
             EnvoiNotificationsKernel envoi = new EnvoiNotificationsKernel(
                     new NotificationKernelClient(kernel.webClient()));
 
-            StepVerifier.create(envoi.ticketTempsReel(KernelAppel.utilisateur("jwt", "org-1"), institution))
+            StepVerifier.create(envoi.ticketTempsReel(KernelAppel.utilisateur("jwt", ORGANISATION), ORGANISATION))
                     .expectNext(new TicketTempsReel(
                             "wss://kernel-core-dev.yowyob.com/ws/realtime?ticket=abc", Instant.parse(expire)))
                     .verifyComplete();
@@ -95,10 +101,35 @@ class EnvoiNotificationsKernelTest {
                 assertThat(appel.chemin()).isEqualTo("/api/realtime/tickets");
                 JsonNode corps = JSON.readTree(appel.corps());
                 assertThat(corps.get("channels").isArray()).isTrue();
-                assertThat(corps.get("channels").get(0).asString()).isEqualTo(institution.toString());
+                assertThat(corps.get("channels").get(0).asString()).isEqualTo(ORGANISATION);
                 assertThat(corps.has("organizationId")).isFalse();
                 assertThat(corps.has("institutionId")).isFalse();
             });
+        }
+    }
+
+    @Test
+    void ticketTempsReelPropageLeRefusKernelPourLeCanalDUneAutreOrganisation() throws Exception {
+        try (FauxKernelHttp kernel = FauxKernelHttp.avecStatut(appel -> {
+            JsonNode corps = JSON.readTree(appel.corps());
+            String canal = corps.get("channels").get(0).asString();
+            if (!ORGANISATION.equals(canal)) {
+                return FauxKernelHttp.Reponse.erreur(403, "CHANNEL_FORBIDDEN");
+            }
+            return FauxKernelHttp.Reponse.ok("""
+                    {"webSocketUrl":"wss://kernel.test/ws","ticketExpiresAt":"2026-12-28T12:15:00Z"}
+                    """);
+        })) {
+            EnvoiNotificationsKernel envoi = new EnvoiNotificationsKernel(
+                    new NotificationKernelClient(kernel.webClient()));
+
+            StepVerifier.create(envoi.ticketTempsReel(
+                            KernelAppel.utilisateur("jwt", ORGANISATION), AUTRE_ORGANISATION))
+                    .expectErrorSatisfies(erreur -> {
+                        assertThat(erreur).isInstanceOf(KernelApiException.class);
+                        assertThat(((KernelApiException) erreur).status()).isEqualTo(403);
+                    })
+                    .verify();
         }
     }
 

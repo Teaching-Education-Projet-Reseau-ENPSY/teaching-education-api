@@ -17,11 +17,30 @@ final class FauxKernelHttp implements AutoCloseable {
     record Appel(String methode, String chemin, String query, String corps) {
     }
 
+    record Reponse(int statut, String corps) {
+        static Reponse ok(String dataJson) {
+            return new Reponse(200, enveloppe(dataJson));
+        }
+
+        static Reponse erreur(int statut, String errorCode) {
+            return new Reponse(statut, "{\"success\":false,\"data\":null,\"message\":\"refuse\",\"errorCode\":\""
+                    + errorCode + "\",\"timestamp\":\"2026-12-25T10:00:00Z\"}");
+        }
+    }
+
     private final HttpServer serveur;
     private final List<Appel> appels = new CopyOnWriteArrayList<>();
-    private final Function<Appel, String> reponses;
+    private final Function<Appel, Reponse> reponses;
 
     FauxKernelHttp(Function<Appel, String> reponses) throws IOException {
+        this(appel -> new Reponse(200, reponses.apply(appel)), true);
+    }
+
+    static FauxKernelHttp avecStatut(Function<Appel, Reponse> reponses) throws IOException {
+        return new FauxKernelHttp(reponses, true);
+    }
+
+    private FauxKernelHttp(Function<Appel, Reponse> reponses, boolean ignored) throws IOException {
         this.reponses = reponses;
         this.serveur = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         this.serveur.createContext("/", this::traiter);
@@ -46,9 +65,10 @@ final class FauxKernelHttp implements AutoCloseable {
         Appel appel = new Appel(exchange.getRequestMethod(), exchange.getRequestURI().getPath(),
                 exchange.getRequestURI().getQuery(), corps);
         appels.add(appel);
-        byte[] octets = reponses.apply(appel).getBytes(StandardCharsets.UTF_8);
+        Reponse reponse = reponses.apply(appel);
+        byte[] octets = reponse.corps().getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().add("Content-Type", "application/json");
-        exchange.sendResponseHeaders(200, octets.length);
+        exchange.sendResponseHeaders(reponse.statut(), octets.length);
         exchange.getResponseBody().write(octets);
         exchange.close();
     }
