@@ -6,6 +6,7 @@ package com.yowyob.teachingeducation.plateforme.domain;
  *   <li>M3 institutions : notifications de vérification et de cycle de vie</li>
  *   <li>M4 campus : {@link #RESSOURCE_DISPONIBLE}</li>
  *   <li>M5 évaluation : {@link #NOTE_PUBLIEE}</li>
+ *   <li>M6 catalogue : {@link #COURS_SOUMIS}, {@link #COURS_DECIDE}</li>
  *   <li>M7 vente : {@link #PAIEMENT_CONFIRME}</li>
  *   <li>M9 plateforme : {@link #FICHIER_REFUSE}, {@link #SUPPORT_PLATEFORME}</li>
  * </ul>
@@ -23,5 +24,7 @@ public enum ModeleNotification {
     INSTITUTION_REVOQUEE,
     FICHIER_REFUSE,
     SUPPORT_PLATEFORME,
-    ABONNEMENT_ECHEANCE
+    ABONNEMENT_ECHEANCE,
+    COURS_SOUMIS,
+    COURS_DECIDE
 }

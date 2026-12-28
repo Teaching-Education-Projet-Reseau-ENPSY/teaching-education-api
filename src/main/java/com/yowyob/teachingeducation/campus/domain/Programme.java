@@ -6,6 +6,7 @@ import java.util.UUID;
 public record Programme(
         UUID id,
         UUID institutionId,
+        UUID programmeOrigineId,
         String intitule,
         String annee,
         int version,
@@ -34,6 +35,7 @@ public record Programme(
         return new Programme(
                 UUID.randomUUID(),
                 institutionId,
+                null,
                 intitule == null ? null : intitule.trim(),
                 annee == null ? null : annee.trim(),
                 1,
@@ -41,17 +43,22 @@ public record Programme(
                 Instant.now());
     }
 
+    public UUID origineEffective() {
+        return programmeOrigineId == null ? id : programmeOrigineId;
+    }
+
     public Programme publier() {
         if (etat == EtatProgramme.ARCHIVE) {
             throw new IllegalStateException("Un programme archivé ne peut pas être publié.");
         }
-        return new Programme(id, institutionId, intitule, annee, version, EtatProgramme.PUBLIE, creeLe);
+        return new Programme(id, institutionId, programmeOrigineId, intitule, annee, version, EtatProgramme.PUBLIE, creeLe);
     }
 
     public Programme nouvelleVersion(String nouvelIntitule, String nouvelleAnnee) {
         return new Programme(
                 UUID.randomUUID(),
                 institutionId,
+                origineEffective(),
                 nouvelIntitule == null ? intitule : nouvelIntitule.trim(),
                 nouvelleAnnee == null ? annee : nouvelleAnnee.trim(),
                 version + 1,

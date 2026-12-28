@@ -17,6 +17,8 @@ public interface ProgrammeRepositoryPort {
 
     Mono<Programme> trouver(UUID programmeId, UUID institutionId);
 
+    Mono<Boolean> existeVersion(UUID institutionId, UUID programmeOrigineId, int version);
+
     Flux<Programme> page(UUID institutionId, PageDemandee page);
 
     Mono<Long> compter(UUID institutionId);

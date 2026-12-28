@@ -21,3 +21,45 @@ databaseChangeLog:
             tableName: comptes_consentement
             columnNames: utilisateur_id, document, version
             constraintName: uk_comptes_consentement_version
+
+  - changeSet:
+      id: comptes-002-suppression
+      author: M2
+      comment: >-
+        Demandes de suppression des comptes publics (CU02 3a, 3a1). Une par utilisateur, jamais
+        effacée : elle sert à refuser les jetons d'un compte supprimé (matrice K05c).
+      changes:
+        - createTable:
+            tableName: comptes_suppression
+            columns:
+              - column: { name: utilisateur_id, type: varchar(64), constraints: { primaryKey: true, primaryKeyName: pk_comptes_suppression, nullable: false } }
+              - column: { name: etat, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: motif, type: varchar(40) }
+              - column: { name: demandee_le, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: effectuee_le, type: timestamp with time zone }
+        # Lecture des demandes différées par la tâche de reprise.
+        - createIndex:
+            tableName: comptes_suppression
+            indexName: ix_comptes_suppression_etat
+            columns:
+              - column: { name: etat }
+              - column: { name: demandee_le }
+
+  - changeSet:
+      id: comptes-003-suppression-kernel
+      author: M2
+      comment: >-
+        Demande de suppression consignée pour le Kernel (contrat comptes.yaml, matrice K05c) : une
+        suppression effectuée reste à transmettre à Yowyob tant que transmise_kernel_le est vide.
+      changes:
+        - addColumn:
+            tableName: comptes_suppression
+            columns:
+              - column: { name: transmise_kernel_le, type: timestamp with time zone }
+        # Lecture des suppressions à transmettre, les plus anciennes d'abord.
+        - createIndex:
+            tableName: comptes_suppression
+            indexName: ix_comptes_suppression_kernel
+            columns:
+              - column: { name: transmise_kernel_le }
+              - column: { name: effectuee_le }

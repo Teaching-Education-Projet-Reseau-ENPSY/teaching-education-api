@@ -79,13 +79,11 @@ public class InscriptionService implements GererInscriptionsUseCase {
                                         "Impossible d'inscrire un étudiant à un programme non publié."));
                             }
                             return verifierEtudiantInstitution(ctx.institutionId(), etudiantIdNormalise)
-                                    .then(inscriptions.existeInscription(ctx.institutionId(), etudiantIdNormalise, p.id()))
-                                    .flatMap(existe -> {
-                                        if (existe) {
-                                            return Mono.error(new Erreurs.Conflit(
-                                                    "INSCRIPTION_EXISTANTE",
-                                                    "Cet étudiant est déjà inscrit à ce programme."));
-                                        }
+                                    .then(inscriptions.trouverParEtudiantEtProgramme(ctx.institutionId(), etudiantIdNormalise, p.id()))
+                                    .flatMap(existante -> Mono.<Inscription>error(new Erreurs.Conflit(
+                                            "INSCRIPTION_EXISTANTE",
+                                            "Cet étudiant est déjà inscrit à ce programme.")))
+                                    .switchIfEmpty(Mono.defer(() -> {
                                         Inscription nouvelle = Inscription.nouvelle(ctx.institutionId(), etudiantIdNormalise, p.id());
                                         return transactions.transactional(
                                                 inscriptions.enregistrer(nouvelle)
@@ -99,7 +97,7 @@ public class InscriptionService implements GererInscriptionsUseCase {
                                                                                 saved.etudiantId(),
                                                                                 saved.programmeId())))
                                                                 .thenReturn(saved)));
-                                    });
+                                    }));
                         }));
     }
 
@@ -146,7 +144,12 @@ public class InscriptionService implements GererInscriptionsUseCase {
                             }
                             Instant depuis = Instant.now(horloge);
                             EvenementAPublier evenement = construireEvenementChangementEtat(ctx.institutionId(), miseAJour, depuis);
-                            Mono<Inscription> action = inscriptions.mettreAJour(miseAJour);
+                            Mono<Inscription> action = inscriptions.mettreAJourSiEtat(miseAJour, ins.etat())
+                                    .flatMap(ok -> ok
+                                            ? Mono.just(miseAJour)
+                                            : Mono.error(new Erreurs.Conflit(
+                                                    "INSCRIPTION_MODIFIEE",
+                                                    "L'état de l'inscription a été modifié entre-temps.")));
                             if (nouvelEtat == EtatInscription.ANNULEE) {
                                 action = action.flatMap(saved -> classes
                                         .retirerMembreDesClassesDuProgramme(ctx.institutionId(), saved.programmeId(), saved.etudiantId())

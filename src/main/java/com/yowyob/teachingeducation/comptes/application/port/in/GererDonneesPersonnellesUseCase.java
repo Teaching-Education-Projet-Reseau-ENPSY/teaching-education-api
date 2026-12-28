@@ -3,6 +3,7 @@ package com.yowyob.teachingeducation.comptes.application.port.in;
 import com.yowyob.teachingeducation.comptes.domain.Consentement;
 import com.yowyob.teachingeducation.comptes.domain.DocumentConsentement;
 import com.yowyob.teachingeducation.comptes.domain.PolitiqueConfidentialite;
+import com.yowyob.teachingeducation.comptes.domain.SuppressionCompte;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import com.yowyob.teachingeducation.shared.web.PageReponse;
 import reactor.core.publisher.Mono;
@@ -26,6 +27,16 @@ public interface GererDonneesPersonnellesUseCase {
     /** Historique de mes consentements, plus récents d'abord. */
     Mono<PageReponse<Consentement>> consentements(PageDemandee page);
 
+    /**
+     * CU02 3a / 3a1. 400 CONFIRMATION_INVALIDE si la confirmation n'est pas exactement SUPPRIMER.
+     * Effectuée tout de suite, ou différée si un versement est en cours ; une seconde demande rend
+     * la demande différée existante.
+     */
+    Mono<SuppressionCompte> supprimer(SupprimerCommande commande);
+
+    /** Ma demande de suppression différée ; 404 s'il n'y en a pas. */
+    Mono<SuppressionCompte> suppression();
+
     record ConsentirCommande(DocumentConsentement document, String version) {
     }
 
@@ -33,11 +44,15 @@ public interface GererDonneesPersonnellesUseCase {
     record ConsentementEnregistre(Consentement consentement, boolean cree) {
     }
 
+    record SupprimerCommande(String confirmation) {
+    }
+
     /**
-     * @param email          lu dans le jeton ; la source reste le Kernel
+     * @param email               lu dans le jeton ; la source reste le Kernel
      * @param dernierConsentement dernier consentement à la politique, quelle que soit sa version
+     * @param suppression         demande de suppression différée, s'il en existe une
      */
     record MonCompte(String id, String email, String nomUtilisateur, PolitiqueConfidentialite politiqueEnVigueur,
-            Consentement dernierConsentement, boolean consentementRequis) {
+            Consentement dernierConsentement, boolean consentementRequis, SuppressionCompte suppression) {
     }
 }

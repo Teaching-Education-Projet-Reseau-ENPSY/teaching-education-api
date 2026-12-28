@@ -2,6 +2,9 @@ server:
   port: ${APP_PORT:8080}
   # En production, l'adresse vue par l'API est celle du proxy (RNF-07).
   forward-headers-strategy: framework
+  # Les jetons du Kernel listent toutes les permissions et dépassent 8 Ko, la limite par défaut de
+  # Netty : sans cela, chaque requête authentifiée est refusée (431) avant même la sécurité.
+  max-http-request-header-size: 32KB
 
 spring:
   application:
@@ -39,7 +42,7 @@ management:
 
 yowyob:
   kernel:
-    base-url: ${KERNEL_BASE_URL:https://kernel-core.yowyob.com}
+    base-url: ${KERNEL_BASE_URL:https://kernel-core-dev.yowyob.com}
     client-id: ${KERNEL_CLIENT_ID:teaching-education-api}
     api-key: ${KERNEL_API_KEY:}
     tenant-id: ${KERNEL_TENANT_ID:11111111-1111-1111-1111-111111111111}
@@ -48,7 +51,7 @@ yowyob:
 teaching:
   securite:
     # Clés publiques et émetteur des jetons du Kernel.
-    jwks-uri: ${SECURITE_JWKS_URI:${KERNEL_BASE_URL:https://kernel-core.yowyob.com}/.well-known/jwks.json}
+    jwks-uri: ${SECURITE_JWKS_URI:${KERNEL_BASE_URL:https://kernel-core-dev.yowyob.com}/.well-known/jwks.json}
     emetteur: ${SECURITE_EMETTEUR:kernel-core}
     # Refuse les jetons d'un autre espace de travail (claim tenantId = KERNEL_TENANT_ID).
     verifier-tenant: ${SECURITE_VERIFIER_TENANT:true}
@@ -76,6 +79,15 @@ teaching:
     rapprochement: PT15M         # CU10 5b : interrogation des paiements sans nouvelle
     delai-avant-inconnu: PT2M
     taches-actives: ${VENTE_TACHES_ACTIVES:true}
+  comptes:
+    # Module comptes (M2). Politique de confidentialité en vigueur : changer la version oblige chaque
+    # compte public à l'accepter de nouveau à sa prochaine connexion (ComptesProperties).
+    politique:
+      version: ${TEACHING_COMPTES_POLITIQUE_VERSION:2026-12}
+      en-vigueur-depuis: ${TEACHING_COMPTES_POLITIQUE_EN_VIGUEUR_DEPUIS:2026-12-01}
+    # Reprise des suppressions de compte différées par un versement en cours (TachesComptes).
+    taches-actives: ${TEACHING_COMPTES_TACHES_ACTIVES:true}
+    reprise-suppressions: ${TEACHING_COMPTES_REPRISE_SUPPRESSIONS:PT1H}
 
 springdoc:
   swagger-ui:

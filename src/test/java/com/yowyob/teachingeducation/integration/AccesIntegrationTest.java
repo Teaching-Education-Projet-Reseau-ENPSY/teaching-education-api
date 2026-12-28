@@ -15,6 +15,9 @@ import com.yowyob.teachingeducation.acces.application.port.in.AccorderDroitUseCa
 import com.yowyob.teachingeducation.acces.application.port.out.CatalogueUnitesPort;
 import com.yowyob.teachingeducation.acces.application.port.out.CoursDuProgrammePort;
 import com.yowyob.teachingeducation.acces.application.port.out.PhaseCampusPort;
+import com.yowyob.teachingeducation.acces.application.port.out.PrixUnitesPort;
+import com.yowyob.teachingeducation.acces.application.port.out.StructureUnitesPort;
+import com.yowyob.teachingeducation.acces.application.port.out.StructureUnitesPort.StructureUnite;
 import com.yowyob.teachingeducation.acces.domain.DroitAcces;
 import com.yowyob.teachingeducation.acces.domain.OrigineDroit;
 import com.yowyob.teachingeducation.acces.domain.PhaseCampus;
@@ -52,6 +55,7 @@ import org.springframework.transaction.reactive.TransactionalOperator;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
@@ -69,6 +73,8 @@ class AccesIntegrationTest {
     static final RSAKey CLE = genererCle();
     static final String COURS_CAMPUS = "cours-campus";
     static final Map<String, UniteRef> UNITES = new ConcurrentHashMap<>();
+    static final Map<String, StructureUnite> STRUCTURES = new ConcurrentHashMap<>();
+    static final Map<String, Long> PRIX = new ConcurrentHashMap<>();
 
     @Container
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
@@ -99,6 +105,28 @@ class AccesIntegrationTest {
         @Primary
         CatalogueUnitesPort catalogueDeTest() {
             return id -> Mono.justOrEmpty(UNITES.get(id));
+        }
+
+        @Bean
+        @Primary
+        StructureUnitesPort structuresDeTest() {
+            return new StructureUnitesPort() {
+                @Override
+                public Mono<StructureUnite> unite(String uniteId) {
+                    return Mono.justOrEmpty(STRUCTURES.get(uniteId));
+                }
+
+                @Override
+                public Flux<StructureUnite> unitesDuCours(String coursId) {
+                    return Flux.fromIterable(STRUCTURES.values()).filter(u -> u.coursId().equals(coursId));
+                }
+            };
+        }
+
+        @Bean
+        @Primary
+        PrixUnitesPort prixDeTest() {
+            return ids -> Mono.just(Map.copyOf(PRIX));
         }
 
         @Bean
@@ -202,6 +230,125 @@ class AccesIntegrationTest {
     void uneUniteInconnueDonne404() {
         lire(UUID.randomUUID().toString(), null).expectStatus().isNotFound()
                 .expectBody().jsonPath("$.code").isEqualTo("RESSOURCE_INTROUVABLE");
+    }
+
+
+    @Test
+    void unAcheteurSuitSaProgressionEtLaVoitDansMesAchats() {
+        String unite = UUID.randomUUID().toString();
+        String cours = "cours-" + UUID.randomUUID();
+        UNITES.put(unite, new UniteRef(unite, cours, null, false, null));
+        STRUCTURES.put(unite, new StructureUnite(unite, cours, 4, true, true));
+        PRIX.put(unite, 3000L);
+
+        // Sans droit : pas de progression.
+        poster("/api/acces/unites/" + unite + "/progression/elements", "{\"elements\":[1]}")
+                .expectStatus().isForbidden();
+
+        String paiement = UUID.randomUUID().toString();
+        accorder.accorder(new AccorderDroitCommande(etudiant, TypeCible.UNITE, unite, null,
+                OrigineDroit.ACHAT, paiement, null, null)).block();
+
+        poster("/api/acces/unites/" + unite + "/progression/elements", "{\"elements\":[1,2,2]}")
+                .expectStatus().isOk().expectBody().jsonPath("$.elementsConsommes").isEqualTo(2);
+        poster("/api/acces/unites/" + unite + "/progression/elements", "{\"elements\":[2]}")
+                .expectStatus().isOk().expectBody().jsonPath("$.elementsConsommes").isEqualTo(2);
+        poster("/api/acces/unites/" + unite + "/progression/elements", "{\"elements\":[9]}")
+                .expectStatus().isBadRequest();
+
+        obtenir("/api/acces/achats").expectStatus().isOk().expectBody()
+                .jsonPath("$[0].achatId").isEqualTo(paiement)
+                .jsonPath("$[0].progression").isEqualTo(0.5);
+
+        poster("/api/acces/unites/" + unite + "/progression/telechargement", "{\"accord\":false}")
+                .expectStatus().isBadRequest().expectBody().jsonPath("$.code").isEqualTo("ACCORD_REQUIS");
+        poster("/api/acces/unites/" + unite + "/progression/telechargement", "{\"accord\":true}")
+                .expectStatus().isOk().expectBody().jsonPath("$.progression").isEqualTo(1.0);
+    }
+
+    @Test
+    void unPaiementConvertiEnAvoirEstCrediteUneSeuleFoisPuisUtilise() {
+        String paiement = UUID.randomUUID().toString();
+        evenementVente("converti_en_avoir", "paiement-avoir:" + paiement,
+                Map.of("paiementId", paiement, "acheteurId", etudiant, "montantXaf", 5000));
+        evenementVente("converti_en_avoir", "paiement-avoir:" + paiement + ":rejeu",
+                Map.of("paiementId", paiement, "acheteurId", etudiant, "montantXaf", 5000));
+        obtenir("/api/acces/avoir").expectStatus().isOk().expectBody().jsonPath("$.soldeXaf").isEqualTo(5000);
+
+        String achat = UUID.randomUUID().toString();
+        evenementVente("confirme", "paiement-confirme:" + achat, Map.of("paiementId", achat,
+                "acheteurId", etudiant, "avoirUtiliseXaf", 2000, "sousCommandes", List.of()));
+        obtenir("/api/acces/avoir").expectStatus().isOk().expectBody().jsonPath("$.soldeXaf").isEqualTo(3000);
+    }
+
+    @Test
+    void unSequestreLibereAlimenteLeReleveDuVendeurUneSeuleFois() {
+        String sequestre = UUID.randomUUID().toString();
+        Map<String, Object> charge = Map.of("sequestreId", sequestre, "vendeurId", etudiant, "montantXaf", 2500,
+                "partVendeurXaf", 2375, "partPlateformeXaf", 125);
+        evenementVente("sequestre.libere", "sequestre-libere:" + sequestre, charge);
+        evenementVente("sequestre.libere", "sequestre-libere:" + sequestre + ":rejeu", charge);
+
+        obtenir("/api/acces/revenus/vendeurs/" + etudiant).expectStatus().isOk()
+                .expectBody().jsonPath("$.chiffreAffairesXaf").isEqualTo(2375);
+        // Le relevé d'un autre vendeur et celui de la plateforme sont réservés à l'administration.
+        obtenir("/api/acces/revenus/vendeurs/autre-vendeur").expectStatus().isForbidden();
+        obtenir("/api/acces/revenus/plateforme").expectStatus().isForbidden();
+
+        evenementVente("rembourse", "paiement-rembourse:" + sequestre, Map.of("paiementId",
+                UUID.randomUUID().toString(), "acheteurId", "x", "sequestreId", sequestre, "motif", "ANNULATION"));
+        obtenir("/api/acces/revenus/vendeurs/" + etudiant).expectStatus().isOk()
+                .expectBody().jsonPath("$.chiffreAffairesXaf").isEqualTo(0);
+    }
+
+    @Test
+    void unRemboursementRevoqueLeDroitAchatEtRestitueLAvoirUtilise() {
+        String unite = UUID.randomUUID().toString();
+        UNITES.put(unite, new UniteRef(unite, "cours-" + UUID.randomUUID(), null, false, null));
+        String paiement = UUID.randomUUID().toString();
+        evenementVente("converti_en_avoir", "paiement-avoir:" + UUID.randomUUID(),
+                Map.of("paiementId", UUID.randomUUID().toString(), "acheteurId", etudiant, "montantXaf", 5000));
+        evenementVente("confirme", "paiement-confirme:" + paiement, Map.of("paiementId", paiement,
+                "acheteurId", etudiant, "avoirUtiliseXaf", 2000,
+                "sousCommandes", List.of(Map.of("vendeurId", "v", "montantXaf", 2000, "unites", List.of(unite)))));
+        obtenir("/api/acces/unites/" + unite + "/autorisation").expectStatus().isOk()
+                .expectBody().jsonPath("$.autorisee").isEqualTo(true);
+        obtenir("/api/acces/avoir").expectBody().jsonPath("$.soldeXaf").isEqualTo(3000);
+
+        evenementVente("rembourse", "paiement-rembourse:" + paiement, Map.of("paiementId", paiement,
+                "acheteurId", etudiant, "motif", "ANNULATION", "avoirRestitueXaf", 2000));
+        evenementVente("rembourse", "paiement-rembourse:" + paiement + ":rejeu", Map.of("paiementId",
+                paiement, "acheteurId", etudiant, "motif", "ANNULATION", "avoirRestitueXaf", 2000));
+
+        obtenir("/api/acces/unites/" + unite + "/autorisation").expectStatus().isOk()
+                .expectBody().jsonPath("$.autorisee").isEqualTo(false);
+        obtenir("/api/acces/avoir").expectBody().jsonPath("$.soldeXaf").isEqualTo(5000);
+    }
+
+    @Test
+    void leControleDuRegistreEstReserveAuxAdministrateurs() {
+        obtenir("/api/acces/registre/controle").expectStatus().isForbidden();
+    }
+
+    private void evenementVente(String fait, String cle, Map<String, Object> charge) {
+        evenement(fait.startsWith("sequestre.") ? "vente." + fait : "vente.paiement." + fait, cle, charge);
+    }
+
+    private void evenement(String type, String cle, Map<String, Object> charge) {
+        publication.publier(EvenementAPublier.de(type, cle, institutionA, charge)).block();
+        relais.relayer().block();
+    }
+
+    private WebTestClient.ResponseSpec obtenir(String uri) {
+        return client.get().uri(uri).headers(h -> h.setBearerAuth(jeton(etudiant))).exchange();
+    }
+
+    private WebTestClient.ResponseSpec poster(String uri, String json) {
+        return client.post().uri(uri)
+                .headers(h -> h.setBearerAuth(jeton(etudiant)))
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .bodyValue(json)
+                .exchange();
     }
 
     // ------------------------------------------------------------------ outils

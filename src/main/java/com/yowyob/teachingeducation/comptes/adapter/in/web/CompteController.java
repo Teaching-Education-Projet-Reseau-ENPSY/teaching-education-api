@@ -3,9 +3,11 @@ package com.yowyob.teachingeducation.comptes.adapter.in.web;
 import com.yowyob.teachingeducation.comptes.application.port.in.GererDonneesPersonnellesUseCase;
 import com.yowyob.teachingeducation.comptes.application.port.in.GererDonneesPersonnellesUseCase.ConsentirCommande;
 import com.yowyob.teachingeducation.comptes.application.port.in.GererDonneesPersonnellesUseCase.MonCompte;
+import com.yowyob.teachingeducation.comptes.application.port.in.GererDonneesPersonnellesUseCase.SupprimerCommande;
 import com.yowyob.teachingeducation.comptes.domain.Consentement;
 import com.yowyob.teachingeducation.comptes.domain.DocumentConsentement;
 import com.yowyob.teachingeducation.comptes.domain.PolitiqueConfidentialite;
+import com.yowyob.teachingeducation.comptes.domain.SuppressionCompte;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import com.yowyob.teachingeducation.shared.web.PageReponse;
 import io.swagger.v3.oas.annotations.Operation;
@@ -63,6 +65,24 @@ public class CompteController {
         return donnees.consentements(PageDemandee.de(page, taille)).map(p -> p.map(ConsentementReponse::de));
     }
 
+    @PostMapping("/suppression")
+    @Operation(summary = "Supprimer mon compte (200 si effectuée, 202 si différée par un versement en cours)")
+    public Mono<ResponseEntity<SuppressionReponse>> supprimer(@RequestBody SupprimerCompteRequete requete) {
+        return donnees.supprimer(new SupprimerCommande(requete.confirmation()))
+                .map(s -> ResponseEntity.status(s.estEffectuee() ? HttpStatus.OK : HttpStatus.ACCEPTED)
+                        .body(SuppressionReponse.de(s)));
+    }
+
+    @GetMapping("/suppression")
+    @Operation(summary = "État de ma demande de suppression différée")
+    public Mono<SuppressionReponse> suppression() {
+        return donnees.suppression().map(SuppressionReponse::de);
+    }
+
+    /** Chaîne libre : une valeur autre que SUPPRIMER donne 400 CONFIRMATION_INVALIDE (contrat). */
+    public record SupprimerCompteRequete(String confirmation) {
+    }
+
     public record ConsentirRequete(
             @NotNull(message = "Le document est obligatoire.") DocumentConsentement document,
             @NotBlank(message = "La version est obligatoire.") @Size(max = Consentement.VERSION_MAX) String version) {
@@ -82,17 +102,18 @@ public class CompteController {
 
     /** Schéma SuppressionReponse du contrat. */
     public record SuppressionReponse(String etat, String motif, Instant demandeeLe, Instant effectueeLe) {
+        static SuppressionReponse de(SuppressionCompte s) {
+            return s == null ? null : new SuppressionReponse(s.etat().name(),
+                    s.motif() == null ? null : s.motif().name(), s.demandeeLe(), s.effectueeLe());
+        }
     }
 
-    /**
-     * {@code suppression} reste null tant que la suppression de compte (étape suivante du module)
-     * n'est pas livrée : aucune demande différée ne peut exister.
-     */
     public record CompteReponse(String id, String email, String nomUtilisateur, boolean consentementRequis,
             PolitiqueReponse politiqueEnVigueur, ConsentementReponse dernierConsentement, SuppressionReponse suppression) {
         static CompteReponse de(MonCompte c) {
             return new CompteReponse(c.id(), c.email(), c.nomUtilisateur(), c.consentementRequis(),
-                    PolitiqueReponse.de(c.politiqueEnVigueur()), ConsentementReponse.de(c.dernierConsentement()), null);
+                    PolitiqueReponse.de(c.politiqueEnVigueur()), ConsentementReponse.de(c.dernierConsentement()),
+                    SuppressionReponse.de(c.suppression()));
         }
     }
 }

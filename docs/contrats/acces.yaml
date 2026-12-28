@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  title: Module acces — droits d'accès (M8)
+  title: Module acces — droits d'accès, progression et avoirs (M8)
   version: 1.0.0
 security:
   - jeton-kernel: []
@@ -25,6 +25,147 @@ paths:
         '401': { $ref: './exemple.yaml#/components/responses/NonAuthentifie' }
         '403': { $ref: './exemple.yaml#/components/responses/AccesRefuse' }
         '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+  /api/acces/achats:
+    get:
+      summary: Mes achats, avec la progression de chacun (pondérée par les prix, modèle 7.2)
+      responses:
+        '200':
+          description: Un achat par paiement, du plus récent au plus ancien
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Achat' }
+        '401': { $ref: './exemple.yaml#/components/responses/NonAuthentifie' }
+  /api/acces/unites/{uniteId}/progression:
+    get:
+      summary: Progression de l'utilisateur connecté dans une unité
+      parameters:
+        - { name: uniteId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Progression
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProgressionUnite' }
+        '401': { $ref: './exemple.yaml#/components/responses/NonAuthentifie' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+  /api/acces/unites/{uniteId}/progression/elements:
+    post:
+      summary: Enregistre des éléments consommés (pages, minutes, questions). Relire ne compte pas deux fois.
+      parameters:
+        - { name: uniteId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [elements]
+              properties:
+                elements: { type: array, items: { type: integer, minimum: 1 } }
+      responses:
+        '200':
+          description: Progression à jour
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProgressionUnite' }
+        '400': { $ref: './exemple.yaml#/components/responses/RequeteInvalide' }
+        '401': { $ref: './exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: './exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+  /api/acces/unites/{uniteId}/progression/telechargement:
+    post:
+      summary: Téléchargement avec accord explicite, journalisé ; la progression passe à 100 %
+      parameters:
+        - { name: uniteId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accord]
+              properties:
+                accord: { type: boolean }
+      responses:
+        '200':
+          description: Progression à jour
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProgressionUnite' }
+        '400': { $ref: './exemple.yaml#/components/responses/RequeteInvalide' }
+        '403': { $ref: './exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+  /api/acces/avoir:
+    get:
+      summary: Avoir utilisable de l'utilisateur connecté (jamais versé en argent, règle 3.3)
+      responses:
+        '200':
+          description: Solde
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [soldeXaf]
+                properties:
+                  soldeXaf: { type: integer, format: int64 }
+        '401': { $ref: './exemple.yaml#/components/responses/NonAuthentifie' }
+  /api/acces/registre/controle:
+    get:
+      summary: Contrôle de conservation du registre (administrateur de la plateforme)
+      responses:
+        '200':
+          description: Événements dont débits et crédits diffèrent (attendu aucun)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [equilibre, evenementsDesequilibres]
+                properties:
+                  equilibre: { type: boolean }
+                  evenementsDesequilibres: { type: array, items: { type: string } }
+        '403': { $ref: './exemple.yaml#/components/responses/AccesRefuse' }
+  /api/acces/revenus/vendeurs/{vendeurId}:
+    get:
+      summary: Chiffre d'affaires d'un vendeur (séquestres libérés, annulations déduites)
+      description: Lisible par l'administrateur de la plateforme ou par le vendeur lui-même (identifiant ou organisation Kernel de la session).
+      parameters:
+        - { name: vendeurId, in: path, required: true, schema: { type: string } }
+        - { name: du, in: query, required: false, description: Inclus, schema: { type: string, format: date-time } }
+        - { name: au, in: query, required: false, description: Exclu, schema: { type: string, format: date-time } }
+      responses:
+        '200':
+          description: Relevé
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  vendeurId: { type: string }
+                  chiffreAffairesXaf: { type: integer, format: int64 }
+                  du: { type: string, format: date-time, nullable: true }
+                  au: { type: string, format: date-time, nullable: true }
+        '401': { $ref: './exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: './exemple.yaml#/components/responses/AccesRefuse' }
+  /api/acces/revenus/plateforme:
+    get:
+      summary: Commissions de la plateforme (administrateur de la plateforme)
+      parameters:
+        - { name: du, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: au, in: query, required: false, schema: { type: string, format: date-time } }
+      responses:
+        '200':
+          description: Relevé
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  commissionsXaf: { type: integer, format: int64 }
+                  du: { type: string, format: date-time, nullable: true }
+                  au: { type: string, format: date-time, nullable: true }
+        '403': { $ref: './exemple.yaml#/components/responses/AccesRefuse' }
 components:
   securitySchemes:
     jeton-kernel:
@@ -41,3 +182,18 @@ components:
           type: string
           nullable: true
           enum: [COMPTE_NON_ACTIF, AUCUN_DROIT_ACTIF, ISOLATION_INSTITUTION, CAMPUS_NON_LISIBLE]
+    ProgressionUnite:
+      type: object
+      properties:
+        uniteId: { type: string }
+        nombreElements: { type: integer }
+        elementsConsommes: { type: integer }
+        telechargee: { type: boolean }
+        progression: { type: number, description: "Entre 0 et 1" }
+    Achat:
+      type: object
+      properties:
+        achatId: { type: string, description: "Identifiant du paiement" }
+        uniteIds: { type: array, items: { type: string } }
+        progression: { type: number, description: "Entre 0 et 1, moyenne pondérée par les prix de base" }
+        depuis: { type: string, format: date-time }
