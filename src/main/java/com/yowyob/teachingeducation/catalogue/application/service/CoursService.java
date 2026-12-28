@@ -4,6 +4,7 @@ import static com.yowyob.teachingeducation.catalogue.application.service.Traduct
 
 import com.yowyob.teachingeducation.catalogue.application.evenement.RevueDemandee;
 import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseCase;
+import com.yowyob.teachingeducation.catalogue.application.port.out.AttributionsRepositoryPort;
 import com.yowyob.teachingeducation.catalogue.application.port.out.CoursRepositoryPort;
 import com.yowyob.teachingeducation.catalogue.application.port.out.FichiersPort;
 import com.yowyob.teachingeducation.catalogue.domain.Contenu;
@@ -19,7 +20,6 @@ import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
 import com.yowyob.teachingeducation.shared.evenement.EvenementAPublier;
 import com.yowyob.teachingeducation.shared.evenement.PublicationEvenements;
 import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
-import com.yowyob.teachingeducation.shared.web.ErreurApplication;
 import com.yowyob.teachingeducation.shared.web.Erreurs;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import com.yowyob.teachingeducation.shared.web.PageReponse;
@@ -43,21 +43,21 @@ import reactor.core.publisher.Mono;
 @Transactional
 public class CoursService implements GererCoursUseCase {
 
-    private static final String COURS_INTROUVABLE = "Cours introuvable.";
-
     static final String REVUE_DEMANDEE = "catalogue.revue.demandee";
 
     private final ContexteRequete contexte;
     private final CoursRepositoryPort depot;
     private final FichiersPort fichiers;
     private final PublicationEvenements evenements;
+    private final HabilitationCours habilitation;
 
     public CoursService(ContexteRequete contexte, CoursRepositoryPort depot, FichiersPort fichiers,
-            PublicationEvenements evenements) {
+            PublicationEvenements evenements, AttributionsRepositoryPort attributions) {
         this.contexte = contexte;
         this.depot = depot;
         this.fichiers = fichiers;
         this.evenements = evenements;
+        this.habilitation = new HabilitationCours(contexte, depot, attributions);
     }
 
     // ------------------------------------------------------------------ création et lecture
@@ -124,7 +124,7 @@ public class CoursService implements GererCoursUseCase {
 
     @Override
     public Mono<CoursDetail> changerDiffusion(UUID coursId, ModeDiffusion diffusion) {
-        return traduire(habilite(coursId).map(Habilite::cours).flatMap(cours -> derniere(coursId).flatMap(version -> {
+        return traduire(habiliteGestion(coursId).map(Habilite::cours).flatMap(cours -> derniere(coursId).flatMap(version -> {
             // Le mode se choisit avant la première publication : ensuite des apprenants peuvent
             // avoir acheté ou obtenu le cours sous le mode actuel.
             if (version.numero() != 1 || !version.modifiable()) {
@@ -205,7 +205,7 @@ public class CoursService implements GererCoursUseCase {
         // l'administrateur de la plateforme (cours public) ou de l'institution (cours de campus) :
         // voir ModerationService. Seul l'ÉTAT est enregistré, jamais la structure.
         // Dans la même transaction : l'état, la ligne d'historique et l'événement de revue (notifications).
-        return traduire(habilite(coursId).flatMap(h -> derniere(coursId)
+        return traduire(habiliteGestion(coursId).flatMap(h -> derniere(coursId)
                 .map(v -> v.soumettre(h.cours().diffusion().estPublic(), Instant.now()))
                 .flatMap(depot::enregistrerEtat)
                 .flatMap(version -> depot.enregistrerDecision(Decision.de(version, Decision.Type.SOUMISE, h.acteurId()))
@@ -261,41 +261,24 @@ public class CoursService implements GererCoursUseCase {
      * Le cours existe ET l'utilisateur courant peut le modifier. Un cours qu'il n'a pas le droit de
      * voir est « introuvable » (404), jamais « interdit » : on ne révèle pas son existence.
      */
+    /** Auteur, administrateur du campus ou co-formateur : éditer et versionner (CU38). */
     private Mono<Habilite> habilite(UUID coursId) {
-        return depot.trouverCours(coursId)
-                .switchIfEmpty(Mono.error(CoursService::introuvable))
-                .flatMap(cours -> cours.estDuCampus() ? habiliteCampus(cours) : habilitePublic(cours));
+        return habilitation.acteur(coursId).map(a -> new Habilite(a.cours(), a.acteurId()));
     }
 
-    private Mono<Habilite> habilitePublic(Cours cours) {
-        return contexte.utilisateur()
-                .flatMap(moi -> cours.estDe(moi.id()) ? Mono.just(new Habilite(cours, moi.id()))
-                        : Mono.error(introuvable()));
-    }
-
-    private Mono<Habilite> habiliteCampus(Cours cours) {
-        return contexte.institution(RoleCampus.FORMATEUR, RoleCampus.ADMINISTRATEUR)
-                // en-tête absent, non-membre ou rôle insuffisant : le cours reste introuvable
-                .onErrorMap(ErreurApplication.class, e -> introuvable())
-                .flatMap(ctx -> {
-                    if (!ctx.institutionId().equals(cours.institutionId())) {
-                        return Mono.error(introuvable());
-                    }
-                    if (cours.estDe(ctx.utilisateurId()) || ctx.a(RoleCampus.ADMINISTRATEUR)) {
-                        return Mono.just(new Habilite(cours, ctx.utilisateurId()));
-                    }
-                    return Mono.error(new Erreurs.AccesRefuse("Seul l'auteur ou un administrateur peut modifier ce cours."));
-                });
+    /** Auteur ou administrateur du campus : diffusion et soumission. */
+    private Mono<Habilite> habiliteGestion(UUID coursId) {
+        return habilitation.gestionnaire(coursId).map(a -> new Habilite(a.cours(), a.acteurId()));
     }
 
     private static Erreurs.RessourceIntrouvable introuvable() {
-        return new Erreurs.RessourceIntrouvable(COURS_INTROUVABLE);
+        return HabilitationCours.introuvable();
     }
 
     private record Auteur(String utilisateurId, UUID institutionId) {
     }
 
-    /** Cours contrôlé et utilisateur qui agit dessus (l'auteur, ou un administrateur du campus). */
+    /** Cours contrôlé et utilisateur qui agit dessus (auteur, administrateur du campus, co-formateur). */
     private record Habilite(Cours cours, String acteurId) {
     }
 }

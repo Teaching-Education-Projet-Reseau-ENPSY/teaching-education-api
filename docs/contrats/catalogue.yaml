@@ -1,9 +1,10 @@
 openapi: 3.0.3
 info:
   title: Module catalogue — cours, publication et catalogue public (M6)
-  version: 1.1.0
+  version: 1.4.0
   description: |
-    M6, catalogue : cours, modération et recherche (la certification fera l'objet d'un contrat à part).
+    M6, catalogue : cours, modération, recherche et reconnaissance des cours publics (la certification
+    est décrite dans `certification.yaml`).
 
     - Cours PUBLIC (PUBLIC_GRATUIT, PUBLIC_PAYANT) : seul son auteur le voit et le modifie ; publié
       par un administrateur de la plateforme (RF-CTN-02, CU36, CU39).
@@ -22,13 +23,25 @@ info:
     - Un cours PUBLIC se soumet avec une catégorie et un niveau (sinon 422 `COURS_INCOMPLET`).
     - Une décision peut porter la `revision` de la version examinée : si elle a changé, 409
       `REVISION_DEPASSEE` et rien n'est décidé.
+    - Reconnaissance (TE-15-01..04) : l'auteur d'un cours public publié dépose 1 à 10 justificatifs
+      (fichiers M9 hors campus, usage `JUSTIFICATIF`, qui lui appartiennent) ; un administrateur de la
+      plateforme accepte ou refuse avec motif. Une seule demande en attente par cours (409
+      `RECONNAISSANCE_EN_ATTENTE`). La décision publie `catalogue.reconnaissance.decidee` et notifie
+      l'auteur (modèle M9 `RECONNAISSANCE_DECIDEE`).
+    - Badges publics : `reconnue` (reconnaissance acceptée) et `certifiante` (une règle de certification
+      existe pour la version publiée).
 
     Codes d'erreur propres (champ `code` de `ErreurApi`) :
     `VERSION_NON_MODIFIABLE`, `TRANSITION_INTERDITE`, `COURS_INCOMPLET`, `MOTIF_OBLIGATOIRE`,
     `VERSION_DEJA_EN_COURS`, `VERSION_NON_PUBLIEE`, `DIFFUSION_FIGEE`, `DIFFUSION_NON_MODIFIABLE`,
     `APERCU_INTERDIT_CAMPUS`, `TYPE_INCOMPATIBLE_AVEC_LE_CONTENU`, `TROP_DE_SECTIONS`, `TROP_D_UNITES`,
-    `FICHIER_REFUSE` (422) ; `MODIFICATION_CONCURRENTE`, `VERSION_DEJA_CREEE`, `PUBLICATION_CONCURRENTE`,
-    `REVISION_DEPASSEE` (409).
+    `FICHIER_REFUSE`, `JUSTIFICATIFS_INVALIDES` (422) ; `MODIFICATION_CONCURRENTE`, `VERSION_DEJA_CREEE`,
+    `PUBLICATION_CONCURRENTE`, `REVISION_DEPASSEE`, `RECONNAISSANCE_EN_ATTENTE`, `CO_FORMATEUR_DEJA_ATTRIBUE` (409) ;
+    `CO_FORMATEUR_INVALIDE`, `CO_FORMATEUR_EST_AUTEUR`, `CO_FORMATEUR_HORS_CAMPUS` (422) ; `CO_FORMATEUR_LIMITE` (403).
+    - Co-formateur (CU38) : l'auteur, ou un administrateur du campus, attribue le cours ; le co-formateur
+      consulte, édite et crée une nouvelle version, mais ne change ni la diffusion ni ne soumet (403
+      `CO_FORMATEUR_LIMITE`) et n'a accès ni aux revenus ni aux notes. Le module acces (M8) lui donne le
+      droit de lecture `CO_FORMATEUR` (événements `catalogue.co_formateur.attribue` / `.retire`).
 security:
   - jeton-kernel: []
 tags:
@@ -36,6 +49,9 @@ tags:
   - name: Catalogue — édition
   - name: Catalogue — campus
   - name: Catalogue — modération
+  - name: Catalogue — reconnaissance
+  - name: Catalogue — lecture
+  - name: Catalogue — co-formateurs
 paths:
   # ------------------------------------------------------------------ public (sans jeton)
   /api/public/catalogue/cours:
@@ -54,6 +70,7 @@ paths:
         - { name: categorie, in: query, schema: { type: string, maxLength: 60 } }
         - { name: niveau, in: query, schema: { $ref: '#/components/schemas/Niveau' } }
         - { name: auteur, in: query, schema: { type: string, maxLength: 64 }, description: Identifiant de l'auteur }
+        - { name: reconnue, in: query, schema: { type: boolean }, description: Seulement les formations reconnues (true) ou non (false) }
         - $ref: './exemple.yaml#/components/parameters/Page'
         - $ref: './exemple.yaml#/components/parameters/Taille'
       responses:
@@ -171,7 +188,7 @@ paths:
       - $ref: '#/components/parameters/InstitutionFacultative'
     get:
       tags: [Catalogue — édition]
-      summary: Consulter un cours, contenus compris (dernière version, ou `?version=n`)
+      summary: Consulter un cours, contenus compris (dernière version, ou `?version=n`), avec les liens de lecture
       parameters:
         - { name: version, in: query, schema: { type: integer, minimum: 1 } }
       responses:
@@ -492,7 +509,7 @@ paths:
       - $ref: '#/components/parameters/InstitutionFacultative'
     get:
       tags: [Catalogue — modération]
-      summary: Examiner la version en revue, contenus compris
+      summary: Examiner la version en revue, contenus compris, avec un lien de lecture par fichier
       responses:
         '200': { $ref: '#/components/responses/Cours' }
         '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
@@ -558,6 +575,261 @@ paths:
         '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
         '409': { $ref: '#/components/responses/Conflit' }
         '422': { $ref: '#/components/responses/RegleMetier' }
+  # ------------------------------------------------------------------ lecture (TE-08-10)
+  /api/catalogue/lecture/unites/{uniteId}:
+    parameters:
+      - $ref: '#/components/parameters/UniteId'
+      - $ref: '#/components/parameters/InstitutionFacultative'
+    get:
+      tags: [Catalogue — lecture]
+      summary: Lire une unité (achat, inscription, classe, co-formateur ou son propre cours)
+      description: |
+        Le droit est décidé par le module acces (M8). Le contenu est celui de la plus récente version
+        publiée une fois qui contient l'unité : un cours retiré reste lisible par ses détenteurs. Un
+        fichier est servi par un lien de lecture signé (15 minutes au plus). Unité d'un cours de campus :
+        en-tête `X-Institution-Id`.
+      responses:
+        '200':
+          description: L'unité et son contenu
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  uniteId: { type: string, format: uuid }
+                  coursId: { type: string, format: uuid }
+                  version: { type: integer }
+                  institutionId: { type: string, format: uuid, nullable: true }
+                  titre: { type: string }
+                  type: { $ref: '#/components/schemas/TypeUnite' }
+                  telechargeable: { type: boolean }
+                  nombreElements: { type: integer, nullable: true }
+                  texte: { type: string, nullable: true }
+                  url: { type: string, nullable: true }
+                  fichierId: { type: string, format: uuid, nullable: true }
+                  lienLecture: { type: string, nullable: true }
+        '403':
+          description: Lecture refusée ; `code` porte le motif de M8 (AUCUN_DROIT_ACTIF, COMPTE_NON_ACTIF, CAMPUS_NON_LISIBLE…)
+          content:
+            application/json:
+              schema: { $ref: './exemple.yaml#/components/schemas/ErreurApi' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+
+  # ------------------------------------------------------------------ co-formateurs (CU38)
+  /api/catalogue/cours/{coursId}/co-formateurs:
+    parameters:
+      - $ref: '#/components/parameters/CoursId'
+      - $ref: '#/components/parameters/InstitutionFacultative'
+    post:
+      tags: [Catalogue — co-formateurs]
+      summary: Attribuer le cours à un co-formateur (auteur ou administrateur du campus)
+      description: Cours de campus — le co-formateur doit être formateur de l'institution (422 `CO_FORMATEUR_HORS_CAMPUS`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [utilisateurId]
+              properties:
+                utilisateurId: { type: string, maxLength: 64 }
+      responses:
+        '201':
+          description: L'attribution
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Attribution' }
+        '403': { $ref: './exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+        '409': { $ref: '#/components/responses/Conflit' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+    get:
+      tags: [Catalogue — co-formateurs]
+      summary: Co-formateurs actifs du cours
+      responses:
+        '200':
+          description: Attributions actives
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Attribution' } }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+  /api/catalogue/cours/{coursId}/co-formateurs/{utilisateurId}/retrait:
+    parameters:
+      - $ref: '#/components/parameters/CoursId'
+      - { name: utilisateurId, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      - $ref: '#/components/parameters/InstitutionFacultative'
+    post:
+      tags: [Catalogue — co-formateurs]
+      summary: Retirer l'attribution (TE-15-11), motif facultatif ; définitif
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                motif: { type: string, maxLength: 1000 }
+      responses:
+        '200':
+          description: L'attribution retirée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Attribution' }
+        '403': { $ref: './exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+  /api/catalogue/cours/{coursId}/permissions:
+    parameters:
+      - $ref: '#/components/parameters/CoursId'
+      - $ref: '#/components/parameters/InstitutionFacultative'
+    get:
+      tags: [Catalogue — co-formateurs]
+      summary: Rôle et actions permises à l'utilisateur connecté sur le cours (TE-08-52)
+      responses:
+        '200':
+          description: Permissions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  coursId: { type: string, format: uuid }
+                  role: { type: string, enum: [AUTEUR, ADMINISTRATEUR, CO_FORMATEUR] }
+                  actions:
+                    type: array
+                    items: { type: string, enum: [CONSULTER, EDITER, NOUVELLE_VERSION, CHANGER_DIFFUSION, SOUMETTRE, GERER_CO_FORMATEURS] }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+  /api/catalogue/co-formateur/cours:
+    get:
+      tags: [Catalogue — co-formateurs]
+      summary: Cours qui me sont attribués comme co-formateur
+      responses:
+        '200':
+          description: Attributions actives, les plus récentes d'abord
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Attribution' } }
+
+  # ------------------------------------------------------------------ reconnaissance (TE-15-01..04)
+  /api/catalogue/cours/{coursId}/reconnaissance:
+    parameters:
+      - $ref: '#/components/parameters/CoursId'
+    post:
+      tags: [Catalogue — reconnaissance]
+      summary: Demander la reconnaissance d'un cours public publié (son auteur), justificatifs à l'appui
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [justificatifs]
+              properties:
+                justificatifs:
+                  type: array
+                  minItems: 1
+                  maxItems: 10
+                  items: { type: string, format: uuid, description: Fichier M9 hors campus, usage JUSTIFICATIF }
+      responses:
+        '201':
+          description: La demande déposée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DemandeReconnaissance' }
+        '400': { $ref: './exemple.yaml#/components/responses/RequeteInvalide' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+        '409': { $ref: '#/components/responses/Conflit' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+    get:
+      tags: [Catalogue — reconnaissance]
+      summary: Historique des demandes du cours (son auteur), les plus récentes d'abord
+      parameters:
+        - $ref: './exemple.yaml#/components/parameters/Page'
+        - $ref: './exemple.yaml#/components/parameters/Taille'
+      responses:
+        '200':
+          description: Page de demandes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageReconnaissances' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+  /api/catalogue/moderation/reconnaissances:
+    get:
+      tags: [Catalogue — reconnaissance]
+      summary: File des demandes (administrateur de la plateforme), les plus anciennes d'abord
+      parameters:
+        - { name: etat, in: query, schema: { type: string, enum: [EN_ATTENTE, ACCEPTEE, REFUSEE] } }
+        - $ref: './exemple.yaml#/components/parameters/Page'
+        - $ref: './exemple.yaml#/components/parameters/Taille'
+      responses:
+        '200':
+          description: Page de demandes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageReconnaissances' }
+        '403': { $ref: './exemple.yaml#/components/responses/AccesRefuse' }
+  /api/catalogue/moderation/reconnaissances/{demandeId}:
+    parameters:
+      - $ref: '#/components/parameters/DemandeId'
+    get:
+      tags: [Catalogue — reconnaissance]
+      summary: Examiner une demande, avec un lien de lecture pour chaque justificatif
+      responses:
+        '200':
+          description: La demande à examiner
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  demande: { $ref: '#/components/schemas/DemandeReconnaissance' }
+                  titreCours: { type: string }
+                  justificatifs:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        fichierId: { type: string, format: uuid }
+                        lienLecture: { type: string, nullable: true }
+        '403': { $ref: './exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+  /api/catalogue/moderation/reconnaissances/{demandeId}/acceptation:
+    parameters:
+      - $ref: '#/components/parameters/DemandeId'
+    post:
+      tags: [Catalogue — reconnaissance]
+      summary: Accepter (administrateur de la plateforme) ; le cours porte le badge « reconnue »
+      responses:
+        '200':
+          description: La demande acceptée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DemandeReconnaissance' }
+        '403': { $ref: './exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+        '409': { $ref: '#/components/responses/Conflit' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+  /api/catalogue/moderation/reconnaissances/{demandeId}/refus:
+    parameters:
+      - $ref: '#/components/parameters/DemandeId'
+    post:
+      tags: [Catalogue — reconnaissance]
+      summary: Refuser avec motif (administrateur de la plateforme) ; l'auteur peut redéposer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MotifRequete' }
+      responses:
+        '200':
+          description: La demande refusée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DemandeReconnaissance' }
+        '400': { $ref: './exemple.yaml#/components/responses/RequeteInvalide' }
+        '403': { $ref: './exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+        '409': { $ref: '#/components/responses/Conflit' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
 
 components:
   securitySchemes:
@@ -566,6 +838,11 @@ components:
       scheme: bearer
       bearerFormat: JWT
   parameters:
+    DemandeId:
+      name: demandeId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     CoursId:
       name: coursId
       in: path
@@ -647,6 +924,11 @@ components:
         fichierId: { type: string, format: uuid, nullable: true, description: Fichier rattaché chez M9 }
         texte: { type: string, maxLength: 50000, nullable: true }
         url: { type: string, maxLength: 2048, nullable: true }
+        lienLecture:
+          type: string
+          nullable: true
+          readOnly: true
+          description: Lien signé (15 minutes au plus) du fichier ; rempli à la consultation et à l'examen seulement
     MotifRequete:
       type: object
       required: [motif]
@@ -701,6 +983,7 @@ components:
         categorie: { type: string, nullable: true }
         niveau: { allOf: [{ $ref: '#/components/schemas/Niveau' }], nullable: true }
         motifDecision: { type: string, nullable: true, description: Motif du dernier refus ou retrait }
+        creeLe: { type: string, format: date-time }
         soumiseLe: { type: string, format: date-time, nullable: true, description: Dernière soumission ; effacée au refus }
         publieeLe: { type: string, format: date-time, nullable: true }
         revision: { type: integer, format: int64, description: À renvoyer avec une décision (verrou optimiste) }
@@ -709,11 +992,13 @@ components:
           items: { $ref: '#/components/schemas/Section' }
     Cours:
       type: object
-      description: Vue de l'auteur (ou du modérateur) — contenus compris
+      description: Vue de l'auteur, de l'administrateur du campus ou du modérateur — contenus compris
       properties:
         id: { type: string, format: uuid }
+        auteurId: { type: string }
         diffusion: { $ref: '#/components/schemas/Diffusion' }
         institutionId: { type: string, format: uuid, nullable: true }
+        creeLe: { type: string, format: date-time }
         version: { $ref: '#/components/schemas/Version' }
     CoursEdition:
       type: object
@@ -758,6 +1043,8 @@ components:
         categorie: { type: string, nullable: true }
         niveau: { allOf: [{ $ref: '#/components/schemas/Niveau' }], nullable: true }
         publieeLe: { type: string, format: date-time }
+        reconnue: { type: boolean, description: Reconnaissance acceptée par la plateforme }
+        certifiante: { type: boolean, description: La version publiée délivre une attestation ou un certificat }
     FichePublique:
       type: object
       properties:
@@ -770,6 +1057,8 @@ components:
         categorie: { type: string, nullable: true }
         niveau: { allOf: [{ $ref: '#/components/schemas/Niveau' }], nullable: true }
         publieeLe: { type: string, format: date-time }
+        reconnue: { type: boolean, description: Reconnaissance acceptée par la plateforme }
+        certifiante: { type: boolean, description: La version publiée délivre une attestation ou un certificat }
         sections:
           type: array
           items:
@@ -832,6 +1121,38 @@ components:
             elements:
               type: array
               items: { $ref: '#/components/schemas/Decision' }
+    Attribution:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        coursId: { type: string, format: uuid }
+        institutionId: { type: string, format: uuid, nullable: true }
+        coFormateurId: { type: string }
+        attribueePar: { type: string }
+        attribueeLe: { type: string, format: date-time }
+        retireeLe: { type: string, format: date-time, nullable: true }
+        retireePar: { type: string, nullable: true }
+        motifRetrait: { type: string, nullable: true }
+    DemandeReconnaissance:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        coursId: { type: string, format: uuid }
+        auteurId: { type: string }
+        etat: { type: string, enum: [EN_ATTENTE, ACCEPTEE, REFUSEE] }
+        motif: { type: string, nullable: true }
+        deposeeLe: { type: string, format: date-time }
+        decideeLe: { type: string, format: date-time, nullable: true }
+        decideurId: { type: string, nullable: true }
+        justificatifs: { type: array, items: { type: string, format: uuid } }
+    PageReconnaissances:
+      allOf:
+        - $ref: '#/components/schemas/PageBase'
+        - type: object
+          properties:
+            elements:
+              type: array
+              items: { $ref: '#/components/schemas/DemandeReconnaissance' }
     PageBase:
       type: object
       properties:
@@ -846,7 +1167,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Cours' }
     Conflit:
-      description: Modification simultanée (MODIFICATION_CONCURRENTE, VERSION_DEJA_CREEE, PUBLICATION_CONCURRENTE, REVISION_DEPASSEE)
+      description: Modification simultanée (MODIFICATION_CONCURRENTE, VERSION_DEJA_CREEE, PUBLICATION_CONCURRENTE, REVISION_DEPASSEE, RECONNAISSANCE_EN_ATTENTE)
       content:
         application/json:
           schema: { $ref: './exemple.yaml#/components/schemas/ErreurApi' }

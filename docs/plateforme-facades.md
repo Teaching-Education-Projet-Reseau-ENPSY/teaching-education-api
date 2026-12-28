@@ -20,7 +20,8 @@ n'applique **aucun plafond** sur l'URL Kernel. RNF-07 (15 minutes au plus) n'est
 de notre côté : à confirmer auprès de Yowyob.
 
 Usages campus : `JUSTIFICATIF`, `RESSOURCE_CAMPUS`, `CONTENU`, `AVATAR`.
-Fichiers publics : seulement `CONTENU` et `AVATAR`.
+Fichiers publics (hors campus) : `CONTENU`, `AVATAR` et `JUSTIFICATIF` (pièces d'une demande de
+reconnaissance M6, lues par les administrateurs de la plateforme via `ouvrirPublicApresControle`, après contrôle par M6).
 
 Métadonnées FILE (`GET /api/files/{id}/metadata`) : propriétaire dans `uploadedByUserId`, type dans
 `contentType`, organisation dans `organizationId` (il n'y a pas de `tenantId`). Si le Kernel ne
@@ -38,7 +39,7 @@ Modèles par module (à compléter avec eux) :
 | M3 | `INVITATION_MEMBRE`, `INSTITUTION_VERIFIEE`, `ABONNEMENT_ECHEANCE` |
 | M4 | `RESSOURCE_DISPONIBLE` |
 | M5 | `NOTE_PUBLIEE` |
-| M6 | `COURS_SOUMIS` (administrateurs du campus), `COURS_DECIDE` (auteur) |
+| M6 | `COURS_SOUMIS` (administrateurs du campus), `COURS_DECIDE` (auteur), `DOCUMENT_DELIVRE` (titulaire), `RECONNAISSANCE_DECIDEE` (auteur) |
 | M7 | `PAIEMENT_CONFIRME` |
 | M9 | `FICHIER_REFUSE`, `SUPPORT_PLATEFORME` |
 

@@ -1,5 +1,8 @@
 package com.yowyob.teachingeducation.catalogue.application.port.out;
 
+import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterUnitesUseCase.UniteCatalogue;
+import com.yowyob.teachingeducation.catalogue.application.port.in.LireUniteUseCase;
+import com.yowyob.teachingeducation.catalogue.domain.BadgesCours;
 import com.yowyob.teachingeducation.catalogue.domain.CategorieUtilisee;
 import com.yowyob.teachingeducation.catalogue.domain.Cours;
 import com.yowyob.teachingeducation.catalogue.domain.Decision;
@@ -88,6 +91,18 @@ public interface CoursRepositoryPort {
     Flux<Decision> decisions(UUID coursId, PageDemandee page);
 
     Mono<Long> compterDecisions(UUID coursId);
+
+    /** Badges d'une version : reconnaissance du cours, règle d'un émetteur vérifié sur cette version. */
+    Mono<BadgesCours> badges(UUID coursId, int numero);
+
+    /** Voir {@code ConsulterUnitesUseCase} : l'unité dans la plus récente version publiée une fois. */
+    Mono<UniteCatalogue> unite(UUID uniteId);
+
+    /** Unités de la plus récente version publiée une fois du cours, dans l'ordre du plan. */
+    Flux<UniteCatalogue> unitesDuCours(UUID coursId);
+
+    /** Contenu de l'unité dans la plus récente version publiée une fois (sans lien de lecture). */
+    Mono<LireUniteUseCase.UniteLue> uniteALire(UUID uniteId);
 
     /** Cours publics dont la dernière version attend la modération, de la plus ancienne soumission à la plus récente. */
     Flux<ResumeCours> publicsEnRevue(PageDemandee page);
