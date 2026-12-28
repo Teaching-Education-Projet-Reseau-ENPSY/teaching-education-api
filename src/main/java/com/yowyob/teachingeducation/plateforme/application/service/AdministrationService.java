@@ -7,7 +7,6 @@ import com.yowyob.teachingeducation.plateforme.application.port.in.LireParametre
 import com.yowyob.teachingeducation.plateforme.application.port.out.JournalRepositoryPort;
 import com.yowyob.teachingeducation.plateforme.application.port.out.NotificationRepositoryPort;
 import com.yowyob.teachingeducation.plateforme.application.port.out.ParametreRepositoryPort;
-import com.yowyob.teachingeducation.plateforme.application.port.out.SessionsKernelPort;
 import com.yowyob.teachingeducation.plateforme.application.port.out.SuspensionRepositoryPort;
 import com.yowyob.teachingeducation.plateforme.domain.ActionJournal;
 import com.yowyob.teachingeducation.plateforme.domain.CleParametre;
@@ -35,20 +34,18 @@ public class AdministrationService
     private final ParametreRepositoryPort parametres;
     private final JournalRepositoryPort journal;
     private final NotificationRepositoryPort notifications;
-    private final SessionsKernelPort sessions;
     private final ConsultationSuspensionsPort cacheSuspensions;
     private final PlateformeProperties defauts;
 
     public AdministrationService(ContexteRequete contexte, SuspensionRepositoryPort suspensions,
             ParametreRepositoryPort parametres, JournalRepositoryPort journal,
-            NotificationRepositoryPort notifications, SessionsKernelPort sessions,
-            ConsultationSuspensionsPort cacheSuspensions, PlateformeProperties defauts) {
+            NotificationRepositoryPort notifications, ConsultationSuspensionsPort cacheSuspensions,
+            PlateformeProperties defauts) {
         this.contexte = contexte;
         this.suspensions = suspensions;
         this.parametres = parametres;
         this.journal = journal;
         this.notifications = notifications;
-        this.sessions = sessions;
         this.cacheSuspensions = cacheSuspensions;
         this.defauts = defauts;
     }
@@ -67,10 +64,7 @@ public class AdministrationService
                         return suspensions.enregistrer(s)
                                 .flatMap(enregistree -> {
                                     cacheSuspensions.invalider(utilisateurId);
-                                    return sessions.revoquerSessions(utilisateurId)
-                                            .onErrorResume(e -> journaliser(admin.id(), "REVOCATION_SESSIONS_ECHEC",
-                                                    utilisateurId, e.getMessage(), adresseIp).then())
-                                            .then(journaliser(admin.id(), "SUSPENSION", utilisateurId, motif, adresseIp))
+                                    return journaliser(admin.id(), "SUSPENSION", utilisateurId, motif, adresseIp)
                                             .thenReturn(enregistree);
                                 });
                     } catch (IllegalArgumentException e) {
