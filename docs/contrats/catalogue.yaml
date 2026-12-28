@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Module catalogue — cours, publication et catalogue public (M6)
-  version: 1.5.0
+  version: 1.6.0
   description: |
     M6, catalogue : cours, modération, recherche et reconnaissance des cours publics (la certification
     est décrite dans `certification.yaml`).
@@ -52,6 +52,7 @@ tags:
   - name: Catalogue — reconnaissance
   - name: Catalogue — lecture
   - name: Catalogue — co-formateurs
+  - name: Catalogue — prévisualisation
 paths:
   # ------------------------------------------------------------------ public (sans jeton)
   /api/public/catalogue/cours:
@@ -734,6 +735,47 @@ paths:
           content:
             application/json:
               schema: { type: array, items: { $ref: '#/components/schemas/Attribution' } }
+
+  # ------------------------------------------------------------------ prévisualisation (TE-08-13)
+  /api/catalogue/cours/{coursId}/previsualisations:
+    parameters:
+      - $ref: '#/components/parameters/CoursId'
+      - $ref: '#/components/parameters/InstitutionFacultative'
+    post:
+      tags: [Catalogue — prévisualisation]
+      summary: Créer un lien de prévisualisation de la dernière version (auteur, co-formateur, administrateur du campus)
+      description: Valable 7 jours. Le jeton n'est montré qu'une fois ; seule son empreinte SHA-256 est gardée.
+      responses:
+        '201':
+          description: Le lien
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  jeton: { type: string }
+                  coursId: { type: string, format: uuid }
+                  version: { type: integer }
+                  expireLe: { type: string, format: date-time }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+  /api/public/catalogue/previsualisations/{jeton}:
+    parameters:
+      - { name: jeton, in: path, required: true, schema: { type: string, maxLength: 64 } }
+    get:
+      tags: [Catalogue — prévisualisation]
+      summary: Lire une prévisualisation, sans compte (la version telle qu'elle est maintenant, avec ses liens de lecture)
+      security: []
+      responses:
+        '200':
+          description: Le rendu
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cours: { $ref: '#/components/schemas/Cours' }
+                  expireLe: { type: string, format: date-time }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
 
   # ------------------------------------------------------------------ reconnaissance (TE-15-01..04)
   /api/catalogue/cours/{coursId}/reconnaissance:

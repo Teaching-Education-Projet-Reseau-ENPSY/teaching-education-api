@@ -422,6 +422,16 @@ class CatalogueIntegrationTest {
         // jamais publiée : inconnue de tous, même de M8
         lire("acheteur-l", chemin).expectStatus().isNotFound();
 
+        // prévisualisation sans publication (TE-08-13) : lien partageable, lu sans compte
+        String jeton = post(vendeur, "/api/catalogue/cours/" + coursId + "/previsualisations", null)
+                .expectStatus().isCreated().expectBody(Map.class).returnResult().getResponseBody().get("jeton").toString();
+        client.get().uri("/api/public/catalogue/previsualisations/{j}", jeton).exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$.cours.version.etat").isEqualTo("BROUILLON")
+                .jsonPath("$.cours.version.sections[0].unites[0].contenu.lienLecture")
+                .value(l -> assertThat((String) l).startsWith("https://files.test/"));
+        client.get().uri("/api/public/catalogue/previsualisations/{j}", "inconnu").exchange().expectStatus().isNotFound();
+        post("acheteur-l", "/api/catalogue/cours/" + coursId + "/previsualisations", null).expectStatus().isNotFound();
+
         post(vendeur, "/api/catalogue/cours/" + coursId + "/soumission", null).expectStatus().isOk();
         post("admin-p", "/api/catalogue/moderation/cours/" + coursId + "/publication", null).expectStatus().isOk();
 
