@@ -51,7 +51,8 @@ public class CatalogueService implements ConsulterCatalogueUseCase {
     public Mono<FichePublique> fiche(UUID coursId) {
         return depot.trouverCours(coursId)
                 .filter(cours -> cours.diffusion().estPublic())
-                .flatMap(cours -> depot.versionPubliee(coursId).map(version -> new FichePublique(cours, version)))
+                .flatMap(cours -> depot.versionPubliee(coursId).flatMap(version -> depot.badges(coursId, version.numero())
+                        .map(badges -> new FichePublique(cours, version, badges))))
                 .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Formation introuvable.")));
     }
 

@@ -25,7 +25,9 @@ import com.yowyob.teachingeducation.plateforme.application.port.out.EnvoiNotific
 import com.yowyob.teachingeducation.plateforme.application.port.out.MetadonneesFichier;
 import com.yowyob.teachingeducation.plateforme.application.port.out.StockageFichiersPort;
 import com.yowyob.teachingeducation.plateforme.domain.Fichier;
+import com.yowyob.teachingeducation.plateforme.domain.CanalNotification;
 import com.yowyob.teachingeducation.plateforme.domain.ModeleNotification;
+import com.yowyob.teachingeducation.plateforme.domain.TicketTempsReel;
 import com.yowyob.teachingeducation.plateforme.domain.UsageFichier;
 import com.yowyob.teachingeducation.shared.autorisation.application.port.in.GererAutorisationsUseCase;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
@@ -172,13 +174,14 @@ class InstitutionsIntegrationTest {
             return new EnvoiNotificationsPort() {
                 @Override
                 public Mono<String> livrer(String destinataireId, ModeleNotification modele, String titre, String corps,
-                        Map<String, String> variables, boolean email) {
+                        Map<String, String> variables, CanalNotification canal) {
                     return Mono.just("deliv-" + destinataireId);
                 }
 
                 @Override
-                public Mono<String> ticketTempsReel(KernelAppel appel, UUID institutionId) {
-                    return Mono.just("ticket");
+                public Mono<TicketTempsReel> ticketTempsReel(KernelAppel appel, String organisationKernelId) {
+                    return Mono.just(new TicketTempsReel("wss://kernel.test/realtime",
+                            Instant.parse("2026-12-28T12:00:00Z")));
                 }
             };
         }

@@ -2,16 +2,22 @@ package com.yowyob.teachingeducation.plateforme.application.port.out;
 
 import java.util.Map;
 
-/** Métadonnées renvoyées par GET /api/files/{id}/metadata. */
-public record MetadonneesFichier(String id, String proprietaireId, String tenantId, String typeMime, long tailleOctets) {
+/**
+ * Métadonnées renvoyées par {@code GET /api/files/{id}/metadata} (enveloppe déjà ouverte).
+ *
+ * <p>Le Kernel de développement expose le propriétaire dans {@code uploadedByUserId}, le type dans
+ * {@code contentType}, et l'organisation dans {@code organizationId} (pas de {@code tenantId}).
+ */
+public record MetadonneesFichier(String id, String proprietaireId, String organizationId, String typeMime,
+        long tailleOctets) {
 
     public static MetadonneesFichier de(Map<?, ?> brut) {
         String id = texte(brut, "id", "fileId", "uuid");
-        String proprio = texte(brut, "ownerId", "owner", "userId", "createdBy", "proprietaireId");
-        String tenant = texte(brut, "tenantId", "tenant", "workspaceId");
-        String mime = texte(brut, "mimeType", "contentType", "typeMime", "mediaType");
+        String proprio = texte(brut, "uploadedByUserId", "ownerId", "owner", "userId", "createdBy", "proprietaireId");
+        String organisation = texte(brut, "organizationId");
+        String mime = texte(brut, "contentType", "mimeType", "typeMime", "mediaType");
         long taille = nombre(brut, "size", "sizeBytes", "tailleOctets", "contentLength");
-        return new MetadonneesFichier(id, proprio, tenant, mime, taille);
+        return new MetadonneesFichier(id, proprio, organisation, mime, taille);
     }
 
     private static String texte(Map<?, ?> m, String... cles) {

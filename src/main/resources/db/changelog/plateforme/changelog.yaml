@@ -169,3 +169,12 @@ databaseChangeLog:
             columns:
               - column: { name: institution_id }
               - column: { name: demande_le, descending: true }
+  - changeSet:
+      id: plateforme-010-notification-canaux
+      author: M9
+      changes:
+        - addColumn:
+            tableName: plateforme_notification
+            columns:
+              - column: { name: in_app_livre, type: boolean, constraints: { nullable: false }, defaultValueBoolean: false }
+              - column: { name: email_livre, type: boolean, constraints: { nullable: false }, defaultValueBoolean: false }

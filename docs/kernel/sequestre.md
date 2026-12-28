@@ -52,8 +52,9 @@ compte : à vérifier en développement dès que Yowyob nous aura fourni le comp
 6. **Vérification puis libération, tout de suite** (décision du 27/12 : paiement définitif, sans délai de
    rétractation). Juste avant, M7 vérifie que l'acheteur ne possède pas déjà l'unité par un autre achat et
    que le cours est toujours disponible. Si oui : `POST /api/payments/escrows/{id}/release` (compte de
-   service), chaque part va dans son portefeuille, puis `vente.sequestre.libere`. Sinon (doublon ou panne) :
-   `POST /api/payments/escrows/{id}/refund`, puis `vente.paiement.rembourse`.
+   service), chaque part va dans son portefeuille, puis `vente.sequestre.libere`. Sinon (doublon, panne ou
+   cours devenu indisponible) : `POST /api/payments/escrows/{id}/refund`, puis `vente.paiement.rembourse`
+   avec le motif `DOUBLON`, `PANNE` ou `COURS_INDISPONIBLE`.
 
 **États d'un séquestre** : *tenu* (l'argent a quitté le portefeuille de l'acheteur et reste bloqué chez
 Yowyob : personne ne l'a), puis *libéré* (versé au vendeur et à la plateforme, définitif) ou *remboursé*
@@ -81,7 +82,7 @@ n'est plus publié ; le code d'avoir de M8 reste en place sans être appelé.
 
 ## Cas particuliers
 
-- **Remboursement** (doublon ou panne seulement) : `POST /api/payments/escrows/{id}/refund` avec
+- **Remboursement** (doublon, panne ou cours devenu indisponible seulement) : `POST /api/payments/escrows/{id}/refund` avec
   `{ "reason": "…" }`. Il est toujours **total** : M7 crée donc un séquestre par vendeur.
 - **Gel** (`/freeze`, `/unfreeze`) : pas utilisé dans le parcours, puisque la libération est immédiate.
 - **Solde insuffisant** : renvoyer l'acheteur vers la recharge de son portefeuille (mobile money), puis

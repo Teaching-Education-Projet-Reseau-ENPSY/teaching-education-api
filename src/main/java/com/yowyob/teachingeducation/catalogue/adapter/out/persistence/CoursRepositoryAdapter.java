@@ -3,7 +3,10 @@ package com.yowyob.teachingeducation.catalogue.adapter.out.persistence;
 import static org.springframework.data.relational.core.query.Criteria.where;
 import static org.springframework.data.relational.core.query.Query.query;
 
+import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterUnitesUseCase.UniteCatalogue;
+import com.yowyob.teachingeducation.catalogue.application.port.in.LireUniteUseCase;
 import com.yowyob.teachingeducation.catalogue.application.port.out.CoursRepositoryPort;
+import com.yowyob.teachingeducation.catalogue.domain.BadgesCours;
 import com.yowyob.teachingeducation.catalogue.domain.CategorieUtilisee;
 import com.yowyob.teachingeducation.catalogue.domain.Contenu;
 import com.yowyob.teachingeducation.catalogue.domain.Cours;
@@ -121,7 +124,8 @@ class CoursRepositoryAdapter implements CoursRepositoryPort {
     private static final String DEPUIS = " FROM catalogue_cours_version v JOIN catalogue_cours c ON c.id = v.cours_id ";
     private static final String CHAMPS = "SELECT c.id AS cours_id, c.auteur_id, c.institution_id, c.diffusion, "
             + "v.numero, v.etat, v.titre, v.description, v.langue, v.cree_le, v.publiee_le, v.categorie, v.niveau, "
-            + "v.soumise_le";
+            + "v.soumise_le, " + DocumentsBadges.RECONNUE + " AS reconnue, " + DocumentsBadges.CERTIFIANTE
+            + " AS certifiante";
     private static final String PUBLICS_PUBLIES = " WHERE v.etat = 'PUBLIE' AND c.diffusion <> 'PRIVE_CAMPUS' ";
     private static final String PUBLICS_EN_REVUE = " WHERE v.etat = 'EN_REVUE' AND c.diffusion <> 'PRIVE_CAMPUS' ";
     private static final String CAMPUS_EN_REVUE = " WHERE v.etat = 'EN_REVUE' AND c.institution_id = :institution ";
@@ -276,6 +280,9 @@ class CoursRepositoryAdapter implements CoursRepositoryPort {
         if (criteres.auteurId() != null) {
             filtre.append(" AND c.auteur_id = :auteur ");
         }
+        if (criteres.reconnue() != null) {
+            filtre.append(criteres.reconnue() ? " AND " : " AND NOT ").append(DocumentsBadges.RECONNUE).append(' ');
+        }
         return filtre.toString();
     }
 
@@ -347,7 +354,73 @@ class CoursRepositoryAdapter implements CoursRepositoryPort {
                 row.get("titre", String.class), row.get("description", String.class),
                 row.get("langue", String.class), row.get("cree_le", Instant.class),
                 row.get("publiee_le", Instant.class), row.get("categorie", String.class),
-                niveau(row.get("niveau", String.class)), row.get("soumise_le", Instant.class));
+                niveau(row.get("niveau", String.class)), row.get("soumise_le", Instant.class),
+                Boolean.TRUE.equals(row.get("reconnue", Boolean.class)),
+                Boolean.TRUE.equals(row.get("certifiante", Boolean.class)));
+    }
+
+    @Override
+    public Mono<BadgesCours> badges(UUID coursId, int numero) {
+        return template.getDatabaseClient().sql("SELECT " + DocumentsBadges.RECONNUE + " AS reconnue, "
+                        + DocumentsBadges.CERTIFIANTE + " AS certifiante FROM catalogue_cours c "
+                        + "JOIN catalogue_cours_version v ON v.cours_id = c.id WHERE c.id = :c AND v.numero = :n")
+                .bind("c", coursId).bind("n", numero)
+                .map((row, meta) -> new BadgesCours(Boolean.TRUE.equals(row.get("reconnue", Boolean.class)),
+                        Boolean.TRUE.equals(row.get("certifiante", Boolean.class))))
+                .one().defaultIfEmpty(BadgesCours.aucun());
+    }
+
+    @Override
+    public Mono<UniteCatalogue> unite(UUID uniteId) {
+        // Versions publiées une fois (publiée, remplacée, retirée) : la plus récente qui contient l'unité.
+        return template.getDatabaseClient().sql(UNITE_PUBLIEE + "WHERE u.unite_id = :u AND " + PUBLIEE_UNE_FOIS
+                        + "ORDER BY v.numero DESC LIMIT 1")
+                .bind("u", uniteId)
+                .map((row, meta) -> uniteCatalogue(row))
+                .one();
+    }
+
+    @Override
+    public Flux<UniteCatalogue> unitesDuCours(UUID coursId) {
+        return template.getDatabaseClient().sql(UNITE_PUBLIEE + "JOIN catalogue_section s ON s.id = u.section_id "
+                        + "WHERE c.id = :c AND v.numero = (SELECT max(v2.numero) FROM catalogue_cours_version v2 "
+                        + "WHERE v2.cours_id = :c AND v2.etat IN ('PUBLIE', 'REMPLACEE', 'RETIRE')) "
+                        + "ORDER BY s.ordre, u.ordre")
+                .bind("c", coursId)
+                .map((row, meta) -> uniteCatalogue(row))
+                .all();
+    }
+
+    @Override
+    public Mono<LireUniteUseCase.UniteLue> uniteALire(UUID uniteId) {
+        return template.getDatabaseClient().sql(UNITE_PUBLIEE + "WHERE u.unite_id = :u AND " + PUBLIEE_UNE_FOIS
+                        + "ORDER BY v.numero DESC LIMIT 1")
+                .bind("u", uniteId)
+                .map((row, meta) -> new LireUniteUseCase.UniteLue(row.get("unite_id", UUID.class),
+                        row.get("cours_id", UUID.class), row.get("numero", Integer.class),
+                        row.get("institution_id", UUID.class), row.get("titre", String.class),
+                        TypeUnite.valueOf(row.get("type", String.class)),
+                        Boolean.TRUE.equals(row.get("telechargeable", Boolean.class)),
+                        row.get("nombre_elements", Integer.class), row.get("texte", String.class),
+                        row.get("url", String.class), row.get("fichier_id", UUID.class), null))
+                .one();
+    }
+
+    /** Unités des versions publiées une fois (publiée, remplacée, retirée) : un brouillon n'est jamais servi. */
+    private static final String UNITE_PUBLIEE = "SELECT u.unite_id, c.id AS cours_id, v.numero, c.institution_id, "
+            + "c.auteur_id, u.titre, u.type, u.obligatoire, u.telechargeable, u.apercu, u.nombre_elements, "
+            + "u.fichier_id, u.texte, u.url FROM catalogue_unite u "
+            + "JOIN catalogue_cours_version v ON v.id = u.version_id "
+            + "JOIN catalogue_cours c ON c.id = v.cours_id ";
+    private static final String PUBLIEE_UNE_FOIS = "v.etat IN ('PUBLIE', 'REMPLACEE', 'RETIRE') ";
+
+    private static UniteCatalogue uniteCatalogue(io.r2dbc.spi.Readable row) {
+        return new UniteCatalogue(row.get("unite_id", UUID.class), row.get("cours_id", UUID.class),
+                row.get("numero", Integer.class), row.get("institution_id", UUID.class),
+                row.get("auteur_id", String.class), TypeUnite.valueOf(row.get("type", String.class)),
+                Boolean.TRUE.equals(row.get("obligatoire", Boolean.class)),
+                Boolean.TRUE.equals(row.get("apercu", Boolean.class)), row.get("nombre_elements", Integer.class),
+                Boolean.TRUE.equals(row.get("telechargeable", Boolean.class)));
     }
 
     private static Niveau niveau(String valeur) {

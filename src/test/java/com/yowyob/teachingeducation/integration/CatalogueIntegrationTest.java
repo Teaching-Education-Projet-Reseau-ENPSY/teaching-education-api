@@ -45,6 +45,10 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import com.yowyob.teachingeducation.acces.application.port.in.AccorderDroitUseCase;
+import com.yowyob.teachingeducation.acces.domain.OrigineDroit;
+import com.yowyob.teachingeducation.acces.domain.TypeCible;
+import com.yowyob.teachingeducation.shared.evenement.RelaisEvenements;
 import org.springframework.transaction.NoTransactionException;
 import org.springframework.transaction.reactive.TransactionSynchronizationManager;
 import reactor.core.publisher.Mono;
@@ -123,6 +127,15 @@ class CatalogueIntegrationTest {
 
     @Autowired
     GererAutorisationsUseCase autorisations;
+
+    @Autowired
+    AccorderDroitUseCase droits;
+
+    @Autowired
+    com.yowyob.teachingeducation.catalogue.application.port.out.ProgressionPort progressionM8;
+
+    @Autowired
+    RelaisEvenements relais;
 
     @Autowired
     DatabaseClient base;
@@ -276,9 +289,16 @@ class CatalogueIntegrationTest {
         assertThat(ids.indexOf(second)).isLessThan(ids.indexOf(premier)).isNotNegative();
 
         // révision examinée dépassée : 409, rien n'est décidé
-        Number revision = (Number) ((Map<?, ?>) client.get().uri("/api/catalogue/moderation/cours/{id}", premier)
+        Map<?, ?> examen = client.get().uri("/api/catalogue/moderation/cours/{id}", premier)
                 .headers(h -> h.setBearerAuth(jeton("admin-p"))).exchange().expectStatus().isOk()
-                .expectBody(Map.class).returnResult().getResponseBody().get("version")).get("revision");
+                .expectBody(Map.class).returnResult().getResponseBody();
+        Number revision = (Number) ((Map<?, ?>) examen.get("version")).get("revision");
+        // le modérateur voit l'auteur et peut ouvrir le fichier qu'il examine
+        assertThat(examen.get("auteurId")).isEqualTo(vendeur);
+        assertThat(examen.get("creeLe")).isNotNull();
+        Map<?, ?> contenu = (Map<?, ?>) ((Map<?, ?>) ((List<?>) ((Map<?, ?>) ((List<?>) ((Map<?, ?>) examen
+                .get("version")).get("sections")).get(0)).get("unites")).get(0)).get("contenu");
+        assertThat((String) contenu.get("lienLecture")).startsWith("https://files.test/");
         post("admin-p", "/api/catalogue/moderation/cours/" + premier + "/refus",
                 Map.of("motif", "Trop court", "revision", revision.longValue() + 1))
                 .expectStatus().isEqualTo(409).expectBody().jsonPath("$.code").isEqualTo("REVISION_DEPASSEE");
@@ -388,6 +408,105 @@ class CatalogueIntegrationTest {
     }
 
     // ------------------------------------------------------------------ aides
+
+    @Test
+    void uneUniteAcheteeSeLitAvecLeDroitDuModuleAcces() {
+        String coursId = creerCours(vendeur, "Lecture " + UUID.randomUUID(), "PUBLIC_PAYANT");
+        String[] su = sectionEtVideo(vendeur, coursId);
+        put(vendeur, "/api/catalogue/cours/" + coursId + "/unites/" + su[1], Map.of("titre", "Introduction",
+                "type", "VIDEO", "obligatoire", true, "apercu", false, "nombreElements", 12)).expectStatus().isOk();
+        put(vendeur, "/api/catalogue/cours/" + coursId + "/unites/" + su[1] + "/contenu",
+                Map.of("fichierId", rattacherFichierPublic(vendeur))).expectStatus().isOk();
+        String chemin = "/api/catalogue/lecture/unites/" + su[1];
+
+        // jamais publiée : inconnue de tous, même de M8
+        lire("acheteur-l", chemin).expectStatus().isNotFound();
+
+        post(vendeur, "/api/catalogue/cours/" + coursId + "/soumission", null).expectStatus().isOk();
+        post("admin-p", "/api/catalogue/moderation/cours/" + coursId + "/publication", null).expectStatus().isOk();
+
+        // l'auteur lit son propre cours ; un visiteur sans droit reçoit le motif de M8
+        lire(vendeur, chemin).expectStatus().isOk().expectBody()
+                .jsonPath("$.version").isEqualTo(1)
+                .jsonPath("$.lienLecture").value(l -> assertThat((String) l).startsWith("https://files.test/"));
+        lire("acheteur-l", chemin).expectStatus().isForbidden()
+                .expectBody().jsonPath("$.code").isEqualTo("AUCUN_DROIT_ACTIF");
+
+        // droit d'achat créé par M8 (comme après un paiement confirmé) : la lecture est ouverte
+        droits.accorder(new AccorderDroitUseCase.AccorderDroitCommande("acheteur-l", TypeCible.UNITE, su[1], null,
+                OrigineDroit.ACHAT, "paiement-" + UUID.randomUUID(), null, null)).block();
+        lire("acheteur-l", chemin).expectStatus().isOk().expectBody()
+                .jsonPath("$.uniteId").isEqualTo(su[1])
+                .jsonPath("$.titre").isEqualTo("Introduction")
+                .jsonPath("$.lienLecture").value(l -> assertThat((String) l).startsWith("https://files.test/"));
+
+        // branchement réel M6 → M8 (ProgressionAcces) : l'unité obligatoire est terminée une fois ses
+        // 12 éléments consommés chez M8 ; un inconnu n'a rien terminé, et une version sans unité ne donne rien
+        java.util.Set<UUID> obligatoires = java.util.Set.of(UUID.fromString(su[1]));
+        UUID cours = UUID.fromString(coursId);
+        assertThat(progressionM8.aTermine("acheteur-l", cours, obligatoires, obligatoires).block()).isFalse();
+        // sans unité obligatoire : le droit actif suffit à l'attestation de suivi
+        assertThat(progressionM8.aTermine("acheteur-l", cours, java.util.Set.of(), obligatoires).block()).isTrue();
+        client.post().uri("/api/acces/unites/" + su[1] + "/progression/elements")
+                .headers(h -> h.setBearerAuth(jeton("acheteur-l")))
+                .bodyValue(Map.of("elements", java.util.stream.IntStream.rangeClosed(1, 12).boxed().toList()))
+                .exchange().expectStatus().isOk();
+        assertThat(progressionM8.aTermine("acheteur-l", cours, obligatoires, obligatoires).block()).isTrue();
+        assertThat(progressionM8.aTermine("identifiant-invente", cours, obligatoires, obligatoires).block()).isFalse();
+        assertThat(progressionM8.aTermine("identifiant-invente", cours, java.util.Set.of(), obligatoires).block())
+                .isFalse();
+        assertThat(progressionM8.aTermine("acheteur-l", cours, java.util.Set.of(), java.util.Set.of()).block())
+                .isFalse();
+
+        // retrait du cours : le détenteur garde sa lecture
+        post("admin-p", "/api/catalogue/moderation/cours/" + coursId + "/retrait", Map.of("motif", "Signalement"))
+                .expectStatus().isOk();
+        lire("acheteur-l", chemin).expectStatus().isOk();
+        lire("acheteur-l", "/api/catalogue/lecture/unites/" + UUID.randomUUID()).expectStatus().isNotFound();
+    }
+
+    @Test
+    void unCoFormateurEditeLeCoursEtLitSesUnitesGraceAuDroitDeM8() {
+        String coursId = creerCours(vendeur, "Co-formation " + UUID.randomUUID(), "PUBLIC_PAYANT");
+        String[] su = sectionEtVideo(vendeur, coursId);
+        put(vendeur, "/api/catalogue/cours/" + coursId + "/unites/" + su[1], Map.of("titre", "Introduction",
+                "type", "VIDEO", "obligatoire", true, "apercu", false, "nombreElements", 12)).expectStatus().isOk();
+        put(vendeur, "/api/catalogue/cours/" + coursId + "/unites/" + su[1] + "/contenu",
+                Map.of("fichierId", rattacherFichierPublic(vendeur))).expectStatus().isOk();
+        post(vendeur, "/api/catalogue/cours/" + coursId + "/soumission", null).expectStatus().isOk();
+        post("admin-p", "/api/catalogue/moderation/cours/" + coursId + "/publication", null).expectStatus().isOk();
+        String lecture = "/api/catalogue/lecture/unites/" + su[1];
+        String co = "co-" + UUID.randomUUID();
+
+        lire(co, lecture).expectStatus().isForbidden();
+        post(vendeur, "/api/catalogue/cours/" + coursId + "/co-formateurs", Map.of("utilisateurId", co))
+                .expectStatus().isCreated().expectBody().jsonPath("$.coFormateurId").isEqualTo(co);
+        post(vendeur, "/api/catalogue/cours/" + coursId + "/co-formateurs", Map.of("utilisateurId", co))
+                .expectStatus().isEqualTo(409).expectBody().jsonPath("$.code").isEqualTo("CO_FORMATEUR_DEJA_ATTRIBUE");
+        relais.relayer().block();
+
+        // droit CO_FORMATEUR créé par M8 : lecture ouverte ; édition et nouvelle version, pas de soumission
+        lire(co, lecture).expectStatus().isOk();
+        lire(co, "/api/catalogue/cours/" + coursId + "/permissions").expectStatus().isOk()
+                .expectBody().jsonPath("$.role").isEqualTo("CO_FORMATEUR");
+        post(co, "/api/catalogue/cours/" + coursId + "/versions", null).expectStatus().isCreated();
+        post(co, "/api/catalogue/cours/" + coursId + "/sections", Map.of("titre", "Exercices")).expectStatus().isCreated();
+        post(co, "/api/catalogue/cours/" + coursId + "/soumission", null).expectStatus().isForbidden()
+                .expectBody().jsonPath("$.code").isEqualTo("CO_FORMATEUR_LIMITE");
+        lire(co, "/api/catalogue/co-formateur/cours").expectStatus().isOk()
+                .expectBody().jsonPath("$[0].coursId").isEqualTo(coursId);
+
+        // retrait : plus d'édition, droit révoqué par M8
+        post(vendeur, "/api/catalogue/cours/" + coursId + "/co-formateurs/" + co + "/retrait",
+                Map.of("motif", "Fin de mission")).expectStatus().isOk();
+        relais.relayer().block();
+        post(co, "/api/catalogue/cours/" + coursId + "/sections", Map.of("titre", "Trop tard")).expectStatus().isNotFound();
+        lire(co, lecture).expectStatus().isForbidden();
+    }
+
+    private WebTestClient.ResponseSpec lire(String utilisateur, String chemin) {
+        return client.get().uri(chemin).headers(h -> h.setBearerAuth(jeton(utilisateur))).exchange();
+    }
 
     private String creerCoursCompletAvecApercu(String auteur, String titre) {
         return creerCoursCompletAvecApercu(auteur, titre, "Informatique", "DEBUTANT");

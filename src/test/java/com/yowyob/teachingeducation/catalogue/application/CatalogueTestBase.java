@@ -34,8 +34,9 @@ abstract class CatalogueTestBase {
     final FauxEvenements evenements = new FauxEvenements();
     final FauxJournal journal = new FauxJournal();
     final FauxFichiers fichiers = new FauxFichiers();
-    private final ContexteRequete contexte = new ContexteRequete(autorisations);
-    final CoursService service = new CoursService(contexte, depot, fichiers, evenements);
+    final ContexteRequete contexte = new ContexteRequete(autorisations);
+    final FaussesAttributions attributions = new FaussesAttributions();
+    final CoursService service = new CoursService(contexte, depot, fichiers, evenements, attributions);
     final ModerationService moderation = new ModerationService(contexte, depot, evenements, journal);
     final CatalogueService catalogue = new CatalogueService(depot, fichiers);
 

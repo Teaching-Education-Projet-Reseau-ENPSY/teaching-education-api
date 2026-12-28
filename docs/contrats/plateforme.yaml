@@ -5,7 +5,8 @@ info:
   description: |
     M9. Seul module autorisé à appeler FILE et NOTIFICATION.
     Upload binaire : BFF Kernel (`POST /api/files`), puis rattachement ici via `kernelFileId`.
-    Liens signés : 15 minutes au plus (RNF-07).
+    Liens signés : le Kernel fixe seul la durée ; l'API n'applique aucun plafond.
+    RNF-07 (15 minutes au plus) reste à confirmer auprès de Yowyob.
 security:
   - jeton-kernel: []
 paths:
@@ -56,7 +57,7 @@ paths:
       - { name: fichierId, in: path, required: true, schema: { type: string, format: uuid } }
       - { name: dureeSecondes, in: query, schema: { type: integer, maximum: 900 } }
     get:
-      summary: Lien signé FILE (15 min au plus)
+      summary: Lien signé FILE (durée fixée par le Kernel)
       responses:
         '200':
           content:
@@ -126,15 +127,21 @@ paths:
         '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
   /api/plateforme/notifications/ticket-temps-reel:
     post:
-      summary: Ticket Kernel pour le canal temps réel
+      summary: Ticket Kernel pour le canal temps réel de l'institution
+      description: >
+        Exige `X-Institution-Id`. Le canal Kernel est l'`organisationKernelId` de l'institution.
+        Le Kernel ne renvoie pas de champ `ticket` : le client ouvre `webSocketUrl` jusqu'à
+        `ticketExpiresAt`.
       responses:
         '200':
           content:
             application/json:
               schema:
                 type: object
+                required: [webSocketUrl, ticketExpiresAt]
                 properties:
-                  ticket: { type: string }
+                  webSocketUrl: { type: string }
+                  ticketExpiresAt: { type: string, format: date-time }
   /api/plateforme/admin/suspensions:
     post:
       summary: Suspendre un utilisateur

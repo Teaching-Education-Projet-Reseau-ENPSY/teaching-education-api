@@ -102,29 +102,44 @@ Toute modification d'une charge publiée se fait en **ajoutant** des champs, jam
 | `vente.paiement.confirme` | M7 (une seule fois, quand le séquestre est tenu) | M8 (droits, avoir utilisé), M9 (notification) | `paiement-confirme:<paiementId>` | paiementId, commandeId, acheteurId, montantXaf, sousCommandes[vendeurId, montantXaf, unites[]] ; ajoutés par M7 : avoirUtiliseXaf (toujours 0 depuis le 27/12), montantTotalXaf, operateur, confirmeLe, sousCommandes[].lignes[coursId, uniteIds[], coursComplet, montantXaf] |
 | ~~`vente.paiement.converti_en_avoir`~~ | M7 | — | — | **Abandonné le 27/12/2026** : plus d'avoir avec le séquestre (`docs/kernel/sequestre.md`). Plus publié ; l'abonné de M8 reste sans effet |
 | `vente.sequestre.libere` | M7 | M8 (registre : vente, part vendeur, commission) | `sequestre-libere:<sequestreId>` | sequestreId, paiementId, commandeId, vendeurId (organisation Yowyob du vendeur), acheteurId, montantXaf, partVendeurXaf, partPlateformeXaf, libereLe. Règle : montantXaf = partVendeurXaf + partPlateformeXaf (sinon refusé par M8). Publié après `POST /escrows/{id}/release` réussi (`docs/kernel/sequestre.md`) |
-| `vente.paiement.rembourse` | M7 (doublon ou panne seulement) | M8 (droit `ACHAT` révoqué, vente annulée au registre) | `paiement-rembourse:<paiementId>`, ou `paiement-rembourse:<paiementId>:<sequestreId>` si le paiement couvre plusieurs séquestres | paiementId, commandeId, acheteurId, sequestreId, montantXaf, avoirRestitueXaf (toujours 0 depuis l'abandon de l'avoir), motif (`DOUBLON` ou `PANNE` ; M8 accepte un texte libre), rembourseLe ; facultatif : lignes[coursId, uniteIds[], coursComplet] quand plusieurs séquestres : seuls ces droits sont révoqués. Remboursement toujours total (Kernel) |
+| `vente.paiement.rembourse` | M7 (doublon, panne ou cours devenu indisponible, avant la libération) | M8 (droit `ACHAT` révoqué, vente annulée au registre) | `paiement-rembourse:<paiementId>`, ou `paiement-rembourse:<paiementId>:<sequestreId>` si le paiement couvre plusieurs séquestres | paiementId, commandeId, acheteurId, sequestreId, montantXaf, avoirRestitueXaf (toujours 0 depuis l'abandon de l'avoir), motif (`DOUBLON`, `PANNE` ou `COURS_INDISPONIBLE` ; M8 accepte un texte libre), rembourseLe ; facultatif : lignes[coursId, uniteIds[], coursComplet] quand plusieurs séquestres : seuls ces droits sont révoqués. Remboursement toujours total (Kernel) |
 | `campus.inscription.creee` | M4 | M8 (droit campus) | `inscription-creee:<inscriptionId>` | inscriptionId, institutionId, etudiantId, programmeVersionId |
 | `campus.inscription.retiree` | M4 | M8 (révocation du droit) | `inscription-retiree:<inscriptionId>` | inscriptionId, institutionId, etudiantId |
 | `campus.inscription.suspendue` | M4 | M8 (droit campus gelé), M5 (plus de quiz ni de dépôt) | `inscription-suspendue:<inscriptionId>:<depuis>` | inscriptionId, institutionId, etudiantId, depuis |
 | `campus.inscription.reactivee` | M4 | M8 (droit campus rouvert), M5 | `inscription-reactivee:<inscriptionId>:<depuis>` | inscriptionId, institutionId, etudiantId, depuis |
-| `evaluation.resultats.publies` | M5 | M6 (certificat de réussite) | `resultats-publies:<calculId>` | institutionId, etudiantId, programmeVersionId, semestreId, moyenne, creditsAcquis, valide |
+| `campus.ressource.publiee` | M4 | M4 (notification des étudiants actifs de la classe, par `NotifierUseCase`) | `ressource-publiee:<ressourceId>` | ressourceId, classeId, institutionId, titre, publieeLe. **Proposé le 28/12/2026** : la publication répond sans attendre les notifications ; l'abonné relit les membres actifs au moment de l'envoi |
+| `evaluation.resultats.publies` | M5 | M6 (certificat de réussite : résultats gardés par M6) | `resultats-publies:<calculId>` | institutionId, etudiantId, programmeVersionId, semestreId, moyenne, creditsAcquis, valide |
 | `catalogue.cours.publie` | M6 | M7 (offre), M8 | `cours-publie:<coursId>:v<version>` | coursId, version, vendeurId, unites[] ; ajoutés par M6 : titre, diffusion, institutionId, unites[].{id, titre, type, obligatoire, telechargeable, apercu, nombreElements}. Cours PUBLICS seulement : un cours privé campus n'est jamais annoncé (il ne doit pas devenir vendable) |
 | `catalogue.cours.retire` | M6 | M7 (retrait de l'offre) | `cours-retire:<coursId>:v<version>` | coursId, version, motif ; ajoutés par M6 : diffusion, institutionId. Cours PUBLICS seulement |
 | `catalogue.revue.demandee` | M6 | M6 (notification aux administrateurs du campus) | `revue-demandee:<decisionId>` | coursId, version, auteurId, institutionId, diffusion, titre, soumiseLe. Tous les cours ; une version refusée puis resoumise est une nouvelle demande (chaque ligne d'historique a son identifiant) |
 | `catalogue.revue.decidee` | M6 | M6 (notification à l'auteur) | `revue-decidee:<decisionId>` | coursId, version, decision (PUBLIEE, REFUSEE, RETIREE), motif, auteurId, institutionId, titre, decideLe. Tous les cours |
+| `catalogue.reconnaissance.decidee` | M6 | M6 (notification à l'auteur) | `reconnaissance-decidee:<demandeId>` | demandeId, coursId, auteurId, decision (ACCEPTEE, REFUSEE), motif, decideeLe |
+| `catalogue.co_formateur.attribue` | M6 | M8 (droit `CO_FORMATEUR` sur le cours, référence `attribution:<attributionId>`) | `co-formateur-attribue:<attributionId>` | attributionId, coursId, institutionId (nul pour un cours public), coFormateurId, attribueLe |
+| `catalogue.co_formateur.retire` | M6 | M8 (révocation du droit) | `co-formateur-retire:<attributionId>` | attributionId, coursId, institutionId, coFormateurId, motif, retireLe |
+| `certification.document.emis` | M6 | M6 (notification au titulaire) | `document-emis:<documentId>` | documentId, type (ATTESTATION_SUIVI, CERTIFICAT_REUSSITE), coursId, version, institutionId, titulaireId, emisLe. Le code de vérification n'y figure pas (le titulaire le lit dans ses documents) |
+| `certification.document.revoque` | M6 | — (registre ; abonnés futurs) | `document-revoque:<documentId>` | documentId, type, coursId, version, institutionId, titulaireId, motif, revoqueLe |
 | `comptes.compte.supprime` | M2 | M6, M7, M8 (données conservées sans données personnelles, droits clos), M9 | `compte-supprime:<utilisateurId>` | utilisateurId, supprimeLe |
 | `institutions.institution.soumise` | M3 | M3 (Kernel), M9 (notification) | `institution-soumise:<institutionId>:<depuis>` | institutionId, depuis |
-| `institutions.institution.verifiee` | M3 | M3 (Kernel), M9 (notification) | `institution-verifiee:<institutionId>` | institutionId, motif, depuis |
+| `institutions.institution.verifiee` | M3 | M3 (Kernel), M6 (émetteur de certificats habilité), M9 (notification) | `institution-verifiee:<institutionId>` | institutionId, motif, depuis |
 | `institutions.institution.refusee` | M3 | M3 (Kernel), M9 (notification) | `institution-refusee:<institutionId>:<depuis>` | institutionId, motif, depuis |
 | `institutions.institution.suspendue` | M3 | M3 (Kernel), M4, M5, M6, M8 (campus fermé, données gardées), M9 (notification) | `institution-suspendue:<institutionId>:<depuis>` | institutionId, motif, depuis |
 | `institutions.institution.retablie` | M3 | M3 (Kernel), M4, M5, M6, M8 (campus rouvert), M9 (notification) | `institution-retablie:<institutionId>:<depuis>` | institutionId, depuis |
 | `institutions.institution.revoquee` | M3 | M3 (Kernel), M4, M5, M6, M8 (fermeture définitive), M9 (notification) | `institution-revoquee:<institutionId>` | institutionId, motif, depuis |
 | `institutions.abonnement.etat_change` | M3 | M4, M5, M6, M8 (lecture seule, blocage) | `abonnement-etat:<abonnementId>:<etat>:<depuis>` | institutionId, etat (ACTIF, LECTURE_SEULE, BLOQUE, ANONYMISE), depuis |
+| `institutions.invitation.acceptee` | M3 (une seule fois, à l'acceptation par un compte Yowyob dont l'e-mail vérifié est l'e-mail invité) | M4 (si role = ETUDIANT : inscription au programme, qui publie `campus.inscription.creee`) | `invitation-acceptee:<invitationId>` | invitationId, institutionId, utilisateurId (sujet Yowyob du compte qui accepte), role (ETUDIANT, FORMATEUR, ADMINISTRATEUR), programmeVersionId (étudiant seulement, sinon absent), accepteeLe. **Proposé le 28/12/2026** (comptes campus par invitation) : l'acceptation répond sans attendre l'inscription ; une seconde acceptation est sans effet et ne republie rien |
 | `acces.droit.revoque` | M8 | M9 (notification) | `droit-revoque:<droitId>` | droitId, apprenantId, motif |
 
 **Ventes par séquestre (décisions des 25 et 27/12/2026, `docs/kernel/sequestre.md`).** Paiement
 définitif : M7 libère le séquestre aussitôt après `vente.paiement.confirme`. `vente.paiement.rembourse`
-ne sert qu'à un doublon ou une panne détectés avant la libération. Aucun gel, donc aucun événement de gel.
+ne sert qu'à un doublon, une panne ou un cours devenu indisponible (`COURS_INDISPONIBLE`, ajouté le
+28/12), détectés avant la libération. Aucun gel, donc aucun événement de gel.
+
+**Comptes campus par invitation (décision du 28/12/2026).** L'administrateur n'ouvre aucun compte
+Yowyob : M3 enregistre l'étudiant ou le membre en attente et envoie un lien d'invitation (usage unique,
+7 jours, lié à l'e-mail importé, seule l'empreinte du jeton est gardée). L'invité crée son compte chez
+Yowyob avec cet e-mail, ou se connecte, puis accepte : M3 attribue le rôle et publie
+`institutions.invitation.acceptee`. M4 crée alors l'inscription au programme ; les droits campus
+suivent par `campus.inscription.creee` (M8).
 
 **États qui vont et viennent** (suspendue / réactivée, suspendue / rétablie). Une suspension peut
 être levée puis reprise : la date `depuis` entre dans la clé pour que chaque changement soit un

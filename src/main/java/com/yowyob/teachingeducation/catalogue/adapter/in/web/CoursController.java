@@ -5,6 +5,7 @@ import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseC
 import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseCase.CreerCoursCommande;
 import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseCase.DescriptifCommande;
 import com.yowyob.teachingeducation.catalogue.application.port.in.GererCoursUseCase.UniteCommande;
+import com.yowyob.teachingeducation.catalogue.application.port.in.LireContenusUseCase;
 import com.yowyob.teachingeducation.catalogue.domain.EtatVersion;
 import com.yowyob.teachingeducation.catalogue.domain.FiltreEdition;
 import com.yowyob.teachingeducation.catalogue.domain.ModeDiffusion;
@@ -50,9 +51,11 @@ import reactor.core.publisher.Mono;
 public class CoursController {
 
     private final GererCoursUseCase cours;
+    private final LireContenusUseCase contenus;
 
-    public CoursController(GererCoursUseCase cours) {
+    public CoursController(GererCoursUseCase cours, LireContenusUseCase contenus) {
         this.cours = cours;
+        this.contenus = contenus;
     }
 
     @PostMapping
@@ -84,9 +87,11 @@ public class CoursController {
     }
 
     @GetMapping("/{coursId}")
-    @Operation(summary = "Consulter un cours (dernière version, ou ?version=n)")
+    @Operation(summary = "Consulter un cours (dernière version, ou ?version=n), avec un lien de lecture de 15 minutes "
+            + "par fichier de contenu")
     public Mono<CoursReponse> consulter(@PathVariable UUID coursId, @RequestParam(required = false) Integer version) {
-        return cours.consulter(coursId, version).map(CoursReponse::de);
+        return cours.consulter(coursId, version)
+                .flatMap(d -> contenus.liensDeLecture(d).map(liens -> CoursReponse.de(d, liens)));
     }
 
     @PutMapping("/{coursId}/descriptif")

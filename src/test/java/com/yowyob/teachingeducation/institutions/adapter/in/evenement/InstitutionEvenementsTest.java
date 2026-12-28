@@ -15,6 +15,7 @@ import com.yowyob.teachingeducation.plateforme.application.port.in.NotifierUseCa
 import com.yowyob.teachingeducation.plateforme.domain.EtatEnvoi;
 import com.yowyob.teachingeducation.plateforme.domain.ModeleNotification;
 import com.yowyob.teachingeducation.plateforme.domain.NotificationMetier;
+import com.yowyob.teachingeducation.plateforme.domain.TicketTempsReel;
 import com.yowyob.teachingeducation.shared.autorisation.application.port.out.AutorisationRepositoryPort;
 import com.yowyob.teachingeducation.shared.autorisation.application.service.AutorisationService;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
@@ -257,7 +258,7 @@ class InstitutionEvenementsTest {
                 envoyees.add(commande);
                 return Mono.just(new NotificationMetier(UUID.randomUUID(), commande.destinataireId(),
                         commande.institutionId(), commande.modele(), commande.titre(), commande.corps(),
-                        null, false, Instant.now(), EtatEnvoi.ENVOYEE, 1, null, null));
+                        null, true, true, false, Instant.now(), EtatEnvoi.ENVOYEE, 1, null, null));
             }
 
             @Override
@@ -276,7 +277,7 @@ class InstitutionEvenementsTest {
             }
 
             @Override
-            public Mono<String> ticketTempsReel() {
+            public Mono<TicketTempsReel> ticketTempsReel() {
                 return Mono.empty();
             }
 

@@ -1,6 +1,8 @@
 package com.yowyob.teachingeducation.catalogue.application;
 
+import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterUnitesUseCase.UniteCatalogue;
 import com.yowyob.teachingeducation.catalogue.application.port.out.CoursRepositoryPort;
+import com.yowyob.teachingeducation.catalogue.domain.BadgesCours;
 import com.yowyob.teachingeducation.catalogue.domain.CategorieUtilisee;
 import com.yowyob.teachingeducation.catalogue.domain.Cours;
 import com.yowyob.teachingeducation.catalogue.domain.Decision;
@@ -246,7 +248,62 @@ final class FauxDepot implements CoursRepositoryPort {
         return Flux.fromStream(tous.stream().sorted(ordre).skip(page.decalage()).limit(page.taille()));
     }
 
+    private final Map<UUID, BadgesCours> badges = new HashMap<>();
+
+    @Override
+    public Mono<BadgesCours> badges(UUID coursId, int numero) {
+        return Mono.just(badges.getOrDefault(coursId, BadgesCours.aucun()));
+    }
+
+    @Override
+    public Mono<UniteCatalogue> unite(UUID uniteId) {
+        return versions.values().stream().flatMap(List::stream)
+                .filter(v -> v.etat() == EtatVersion.PUBLIE || v.etat() == EtatVersion.REMPLACEE
+                        || v.etat() == EtatVersion.RETIRE)
+                .sorted(Comparator.comparingInt(VersionCours::numero).reversed())
+                .flatMap(v -> v.sections().stream().flatMap(s -> s.unites().stream())
+                        .filter(u -> u.id().equals(uniteId))
+                        .map(u -> {
+                            Cours c = cours.get(v.coursId());
+                            return new UniteCatalogue(u.id(), c.id(), v.numero(), c.institutionId(), c.auteurId(),
+                                    u.type(), u.obligatoire(), u.apercu(), u.nombreElements(), u.telechargeable());
+                        }))
+                .findFirst().map(Mono::just).orElse(Mono.empty());
+    }
+
+    @Override
+    public Flux<UniteCatalogue> unitesDuCours(UUID coursId) {
+        return Flux.fromStream(versions.getOrDefault(coursId, List.of()).stream()
+                .filter(v -> v.etat() == EtatVersion.PUBLIE || v.etat() == EtatVersion.REMPLACEE
+                        || v.etat() == EtatVersion.RETIRE)
+                .max(Comparator.comparingInt(VersionCours::numero)).stream()
+                .flatMap(v -> v.sections().stream().flatMap(s -> s.unites().stream()).map(u -> {
+                    Cours c = cours.get(coursId);
+                    return new UniteCatalogue(u.id(), c.id(), v.numero(), c.institutionId(), c.auteurId(),
+                            u.type(), u.obligatoire(), u.apercu(), u.nombreElements(), u.telechargeable());
+                })));
+    }
+
+    @Override
+    public Mono<com.yowyob.teachingeducation.catalogue.application.port.in.LireUniteUseCase.UniteLue> uniteALire(
+            UUID uniteId) {
+        return unite(uniteId).map(uc -> {
+            VersionCours v = versions.get(uc.coursId()).stream().filter(x -> x.numero() == uc.numero()).findFirst()
+                    .orElseThrow();
+            var u = v.unite(uniteId).orElseThrow();
+            var contenu = u.contenu();
+            return new com.yowyob.teachingeducation.catalogue.application.port.in.LireUniteUseCase.UniteLue(u.id(),
+                    uc.coursId(), uc.numero(), uc.institutionId(), u.titre(), u.type(), u.telechargeable(),
+                    u.nombreElements(), contenu == null ? null : contenu.texte(), contenu == null ? null : contenu.url(),
+                    contenu == null ? null : contenu.fichierId(), null);
+        });
+    }
+
     // ------------------------------------------------------------------ aides de test
+
+    void badges(UUID coursId, BadgesCours valeur) {
+        badges.put(coursId, valeur);
+    }
 
     /** Remplace la version, sans contrôle de révision (préparer un état de test). */
     void forcer(VersionCours v) {

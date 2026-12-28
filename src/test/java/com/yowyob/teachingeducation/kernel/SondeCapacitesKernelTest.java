@@ -22,6 +22,8 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
  * Sonde de la matrice des capacités du Kernel (docs/matrice-kernel.md) : appelle en LECTURE SEULE
  * (GET) un point d'API par capacité et consigne le statut HTTP dans
  * {@code target/sonde-kernel.md}. Aucun appel ne crée, modifie ni supprime de donnée.
+ * {@code POST /api/realtime/tickets} (K26) n'y figure pas : l'isolation du canal d'une autre
+ * organisation se vérifie en parcours, et dans {@code EnvoiNotificationsKernelTest} avec un Kernel simulé.
  *
  * <p>Ignorée par défaut, et donc en CI. Pour la lancer, avec ses propres variables (la clé n'est
  * jamais écrite dans le rapport ni dans les journaux) :
@@ -55,7 +57,7 @@ class SondeCapacitesKernelTest {
             new Sonde("K15 PLAN catalogue des plans", "/api/plans"),
             new Sonde("K16 PLAN souscriptions", "/api/plans/subscriptions"),
             new Sonde("K18 FILE métadonnées", "/api/files/" + INCONNU + "/metadata"),
-            new Sonde("K19 FILE lien signé", "/api/files/" + INCONNU + "/signed-url?ttlSeconds=60"),
+            new Sonde("K19 FILE lien signé", "/api/files/" + INCONNU + "/signed-url"),
             new Sonde("K22 NOTIFICATION modèles", "/api/notifications/templates"),
             new Sonde("K23 NOTIFICATION fournisseurs (e-mail…)", "/api/notifications/providers"),
             new Sonde("K24 NOTIFICATION envois", "/api/notifications/deliveries"),

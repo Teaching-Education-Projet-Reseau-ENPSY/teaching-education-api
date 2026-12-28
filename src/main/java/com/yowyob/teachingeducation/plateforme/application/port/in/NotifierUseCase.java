@@ -3,6 +3,7 @@ package com.yowyob.teachingeducation.plateforme.application.port.in;
 import com.yowyob.teachingeducation.plateforme.application.port.out.PreferenceNotificationPort.Preference;
 import com.yowyob.teachingeducation.plateforme.domain.ModeleNotification;
 import com.yowyob.teachingeducation.plateforme.domain.NotificationMetier;
+import com.yowyob.teachingeducation.plateforme.domain.TicketTempsReel;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import com.yowyob.teachingeducation.shared.web.PageReponse;
 import java.util.Map;
@@ -20,7 +21,7 @@ public interface NotifierUseCase {
 
     Mono<NotificationMetier> marquerLue(UUID notificationId);
 
-    Mono<String> ticketTempsReel();
+    Mono<TicketTempsReel> ticketTempsReel();
 
     Mono<Long> relancerEnAttente();
 

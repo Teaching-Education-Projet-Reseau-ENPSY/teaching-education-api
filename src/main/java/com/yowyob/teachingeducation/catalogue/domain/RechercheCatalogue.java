@@ -11,9 +11,10 @@ package com.yowyob.teachingeducation.catalogue.domain;
  * @param categorie égalité sans tenir compte de la casse (TE-09-05)
  * @param niveau    niveau de la formation (TE-09-05)
  * @param auteurId  formations d'un auteur : son profil public (TE-09-09)
+ * @param reconnue  {@code true} : formations reconnues seulement (justificatifs acceptés, CU26)
  */
 public record RechercheCatalogue(String texte, String langue, ModeDiffusion diffusion, String categorie,
-        Niveau niveau, String auteurId) {
+        Niveau niveau, String auteurId, Boolean reconnue) {
 
     public static final int TEXTE_MAX = 200;
 
@@ -39,6 +40,11 @@ public record RechercheCatalogue(String texte, String langue, ModeDiffusion diff
         }
     }
 
+    public RechercheCatalogue(String texte, String langue, ModeDiffusion diffusion, String categorie, Niveau niveau,
+            String auteurId) {
+        this(texte, langue, diffusion, categorie, niveau, auteurId, null);
+    }
+
     /** Texte, langue et diffusion seulement. */
     public RechercheCatalogue(String texte, String langue, ModeDiffusion diffusion) {
         this(texte, langue, diffusion, null, null, null);
@@ -50,6 +56,6 @@ public record RechercheCatalogue(String texte, String langue, ModeDiffusion diff
 
     /** Les mêmes critères, limités à un auteur. */
     public RechercheCatalogue deAuteur(String auteur) {
-        return new RechercheCatalogue(texte, langue, diffusion, categorie, niveau, auteur);
+        return new RechercheCatalogue(texte, langue, diffusion, categorie, niveau, auteur, reconnue);
     }
 }

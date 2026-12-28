@@ -29,8 +29,9 @@ partagée entre le backend et le frontend.
 | comptes | `comptes.yaml` | M2 | validé (contrat), à implémenter |
 | institutions | `institutions.yaml` | M3 | implémenté (inscription, vérification, états) |
 | campus | `campus.yaml` | M4 | à rédiger |
-| catalogue | `catalogue.yaml` | M6 | rédigé et implémenté (catalogue ; certification à venir), à valider avec le frontend |
 | evaluation | `evaluation.yaml` | M5 | implémenté |
+| catalogue | `catalogue.yaml` | M6 | rédigé et implémenté (cours, modération, recherche, reconnaissance), à valider avec le frontend |
+| certification | `certification.yaml` | M6 | rédigé et implémenté (règles, documents, vérification publique), à valider avec le frontend |
 | vente | `vente.yaml` | M7 | rédigé et implémenté, à valider (M1, M2) |
 | acces | `acces.yaml` | M8 | rédigé (à valider avec le frontend) | main
 | plateforme | `plateforme.yaml` | M9 | rédigé (façades + admin) |

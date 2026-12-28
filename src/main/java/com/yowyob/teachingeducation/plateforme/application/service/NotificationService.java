@@ -1,12 +1,16 @@
 package com.yowyob.teachingeducation.plateforme.application.service;
 
+import com.yowyob.teachingeducation.institutions.application.port.in.LireOrganisationKernelInstitutionUseCase;
+import com.yowyob.teachingeducation.kernel.KernelAppel;
 import com.yowyob.teachingeducation.plateforme.application.port.in.NotifierUseCase;
 import com.yowyob.teachingeducation.plateforme.application.port.out.EnvoiNotificationsPort;
 import com.yowyob.teachingeducation.plateforme.application.port.out.NotificationRepositoryPort;
 import com.yowyob.teachingeducation.plateforme.application.port.out.PreferenceNotificationPort;
 import com.yowyob.teachingeducation.plateforme.application.port.out.PreferenceNotificationPort.Preference;
+import com.yowyob.teachingeducation.plateforme.domain.CanalNotification;
 import com.yowyob.teachingeducation.plateforme.domain.ModeleNotification;
 import com.yowyob.teachingeducation.plateforme.domain.NotificationMetier;
+import com.yowyob.teachingeducation.plateforme.domain.TicketTempsReel;
 import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
 import com.yowyob.teachingeducation.shared.web.Erreurs;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
@@ -28,13 +32,16 @@ public class NotificationService implements NotifierUseCase {
     private final NotificationRepositoryPort notifications;
     private final EnvoiNotificationsPort envoi;
     private final PreferenceNotificationPort preferences;
+    private final LireOrganisationKernelInstitutionUseCase organisations;
 
     public NotificationService(ContexteRequete contexte, NotificationRepositoryPort notifications,
-            EnvoiNotificationsPort envoi, PreferenceNotificationPort preferences) {
+            EnvoiNotificationsPort envoi, PreferenceNotificationPort preferences,
+            LireOrganisationKernelInstitutionUseCase organisations) {
         this.contexte = contexte;
         this.notifications = notifications;
         this.envoi = envoi;
         this.preferences = preferences;
+        this.organisations = organisations;
     }
 
     @Override
@@ -56,12 +63,29 @@ public class NotificationService implements NotifierUseCase {
     Mono<NotificationMetier> tenterEnvoi(NotificationMetier n) {
         return preferences.emailActif(n.destinataireId(), n.modele())
                 .defaultIfEmpty(true)
-                .flatMap(email -> envoi.livrer(n.destinataireId(), n.modele(), n.titre(), n.corps(), null, email))
-                .flatMap(id -> notifications.enregistrer(n.envoyee(id)))
+                .flatMap(email -> livrerCanauxRestants(n, email)
+                        .flatMap(livree -> notifications.enregistrer(livree.envoyee(livree.kernelDeliveryId()))))
                 .onErrorResume(e -> {
                     JOURNAL.warn("Échec d'envoi de notification {} : {}", n.id(), e.toString());
-                    return notifications.enregistrer(n.echec(e.getMessage()));
+                    return notifications.trouver(n.id(), n.destinataireId())
+                            .defaultIfEmpty(n)
+                            .flatMap(actuelle -> notifications.enregistrer(actuelle.echec(e.getMessage())));
                 });
+    }
+
+    private Mono<NotificationMetier> livrerCanauxRestants(NotificationMetier n, boolean email) {
+        return livrerSiBesoin(n, CanalNotification.IN_APP)
+                .flatMap(apresInApp -> email
+                        ? livrerSiBesoin(apresInApp, CanalNotification.EMAIL)
+                        : Mono.just(apresInApp));
+    }
+
+    private Mono<NotificationMetier> livrerSiBesoin(NotificationMetier n, CanalNotification canal) {
+        if (n.canalDejaLivre(canal)) {
+            return Mono.just(n);
+        }
+        return envoi.livrer(n.destinataireId(), n.modele(), n.titre(), n.corps(), null, canal)
+                .flatMap(id -> notifications.enregistrer(n.canalLivre(canal, id)));
     }
 
     @Override
@@ -84,9 +108,24 @@ public class NotificationService implements NotifierUseCase {
     }
 
     @Override
-    public Mono<String> ticketTempsReel() {
-        return contexte.institution().flatMap(ctx -> contexte.appelKernel()
-                .flatMap(appel -> envoi.ticketTempsReel(appel, ctx.institutionId())));
+    public Mono<TicketTempsReel> ticketTempsReel() {
+        return contexte.institution().flatMap(ctx -> organisations.organisationKernelDe(ctx.institutionId())
+                .switchIfEmpty(Mono.error(new Erreurs.RegleMetier("ORGANISATION_KERNEL_MANQUANTE",
+                        "L'institution n'a pas encore d'organisation Kernel.")))
+                .flatMap(organisation -> contexte.appelKernel()
+                        .flatMap(appel -> ticketPourOrganisation(appel, organisation))));
+    }
+
+    private Mono<TicketTempsReel> ticketPourOrganisation(KernelAppel appel, String organisationKernelId) {
+        String session = appel.organisationId();
+        if (session != null && !session.isBlank() && !session.equals(organisationKernelId)) {
+            return Mono.error(new Erreurs.AccesRefuse(
+                    "Le ticket temps réel est limité au canal de l'organisation de l'institution."));
+        }
+        KernelAppel appelCanal = (session == null || session.isBlank())
+                ? KernelAppel.utilisateur(appel.jetonUtilisateur(), organisationKernelId)
+                : appel;
+        return envoi.ticketTempsReel(appelCanal, organisationKernelId);
     }
 
     @Override

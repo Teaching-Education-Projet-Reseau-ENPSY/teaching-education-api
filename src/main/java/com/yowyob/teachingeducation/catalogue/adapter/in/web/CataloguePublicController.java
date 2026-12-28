@@ -44,9 +44,10 @@ public class CataloguePublicController {
             @Parameter(description = "Catégorie, sans tenir compte de la casse") @RequestParam(required = false) String categorie,
             @Parameter(description = "DEBUTANT, INTERMEDIAIRE ou AVANCE") @RequestParam(required = false) Niveau niveau,
             @Parameter(description = "Identifiant de l'auteur") @RequestParam(required = false) String auteur,
+            @Parameter(description = "true : formations reconnues seulement") @RequestParam(required = false) Boolean reconnue,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer taille) {
-        return Mono.fromCallable(() -> new RechercheCatalogue(q, langue, diffusion, categorie, niveau, auteur))
+        return Mono.fromCallable(() -> new RechercheCatalogue(q, langue, diffusion, categorie, niveau, auteur, reconnue))
                 .flatMap(criteres -> catalogue.publiees(criteres, PageDemandee.de(page, taille)))
                 .map(p -> p.map(ResumeReponse.Publique::de));
     }
