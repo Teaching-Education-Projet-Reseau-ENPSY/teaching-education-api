@@ -283,6 +283,13 @@ class CoursRepositoryAdapter implements CoursRepositoryPort {
         if (criteres.reconnue() != null) {
             filtre.append(criteres.reconnue() ? " AND " : " AND NOT ").append(DocumentsBadges.RECONNUE).append(' ');
         }
+        if (criteres.certifiante() != null) {
+            filtre.append(criteres.certifiante() ? " AND " : " AND NOT ").append(DocumentsBadges.CERTIFIANTE)
+                    .append(' ');
+        }
+        if (criteres.institutionId() != null) {
+            filtre.append(" AND ").append(DocumentsBadges.CERTIFIEE_PAR).append(' ');
+        }
         return filtre.toString();
     }
 
@@ -305,6 +312,9 @@ class CoursRepositoryAdapter implements CoursRepositoryPort {
         }
         if (criteres.auteurId() != null) {
             parametres.put("auteur", criteres.auteurId());
+        }
+        if (criteres.institutionId() != null) {
+            parametres.put("certifiee_par", criteres.institutionId());
         }
         return parametres;
     }

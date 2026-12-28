@@ -13,6 +13,11 @@ final class DocumentsBadges {
             + "ON e.institution_id = g.institution_id AND e.etat = 'VERIFIEE' WHERE g.cours_id = c.id "
             + "AND g.numero = v.numero)";
 
+    /** Certifiante par l'institution {@code :certifiee_par} (émetteur vérifié), sur cette version. */
+    static final String CERTIFIEE_PAR = "EXISTS (SELECT 1 FROM certification_regle g2 JOIN certification_emetteur e2 "
+            + "ON e2.institution_id = g2.institution_id AND e2.etat = 'VERIFIEE' WHERE g2.cours_id = c.id "
+            + "AND g2.numero = v.numero AND g2.institution_id = :certifiee_par)";
+
     private DocumentsBadges() {
     }
 }

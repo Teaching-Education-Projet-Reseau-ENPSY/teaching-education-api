@@ -36,6 +36,24 @@ public interface ConsulterCatalogueUseCase {
     /** Contenu d'une unité marquée « aperçu libre » ; 404 pour toute autre unité. */
     Mono<ApercuUnite> apercu(UUID coursId, UUID uniteId);
 
+    /**
+     * Disponibilité d'une unité d'une formation publique (TE-09-11) : dans la version en ligne, retirée
+     * avec la formation, ou absente de la version en ligne (supprimée depuis). 404 si l'unité n'a jamais
+     * été publiée dans cette formation.
+     *
+     * @param versionOffre version connue de l'appelant (panier, offre) ; nulle si aucune
+     */
+    Mono<Disponibilite> disponibilite(UUID coursId, UUID uniteId, Integer versionOffre);
+
+    enum StatutUnite { DISPONIBLE, RETIREE, SUPPRIMEE }
+
+    /**
+     * @param versionEnLigne version publiée actuelle, nulle si la formation est retirée
+     * @param aJour          la version de l'offre est la version en ligne (vrai si aucune n'est donnée)
+     */
+    record Disponibilite(UUID coursId, UUID uniteId, StatutUnite statut, Integer versionEnLigne, boolean aJour) {
+    }
+
     /** @param badges « reconnue » et « certifiante », deux statuts distincts (TE-09-08) */
     record FichePublique(Cours cours, VersionCours version, BadgesCours badges) {
 

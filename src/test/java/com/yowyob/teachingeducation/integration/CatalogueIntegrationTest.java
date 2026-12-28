@@ -463,6 +463,13 @@ class CatalogueIntegrationTest {
                 .expectStatus().isOk();
         lire("acheteur-l", chemin).expectStatus().isOk();
         lire("acheteur-l", "/api/catalogue/lecture/unites/" + UUID.randomUUID()).expectStatus().isNotFound();
+
+        // disponibilité publique de l'unité (TE-09-11) et filtres de badges (TE-09-07)
+        client.get().uri("/api/public/catalogue/cours/{c}/unites/{u}/disponibilite", coursId, su[1]).exchange()
+                .expectStatus().isOk().expectBody().jsonPath("$.statut").isEqualTo("RETIREE");
+        client.get().uri(u -> u.path("/api/public/catalogue/cours").queryParam("certifiante", true)
+                        .queryParam("institution", UUID.randomUUID()).build())
+                .exchange().expectStatus().isOk().expectBody().jsonPath("$.total").isEqualTo(0);
     }
 
     @Test
