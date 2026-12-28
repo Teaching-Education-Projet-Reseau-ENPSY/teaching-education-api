@@ -126,15 +126,20 @@ paths:
         '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
   /api/plateforme/notifications/ticket-temps-reel:
     post:
-      summary: Ticket Kernel pour le canal temps réel
+      summary: Ticket Kernel pour le canal temps réel de l'institution
+      description: >
+        Exige `X-Institution-Id`. Le Kernel ne renvoie pas de champ `ticket` : le client ouvre
+        `webSocketUrl` jusqu'à `ticketExpiresAt`.
       responses:
         '200':
           content:
             application/json:
               schema:
                 type: object
+                required: [webSocketUrl, ticketExpiresAt]
                 properties:
-                  ticket: { type: string }
+                  webSocketUrl: { type: string }
+                  ticketExpiresAt: { type: string, format: date-time }
   /api/plateforme/admin/suspensions:
     post:
       summary: Suspendre un utilisateur

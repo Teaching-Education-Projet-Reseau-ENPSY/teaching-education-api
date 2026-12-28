@@ -12,9 +12,9 @@ import com.yowyob.teachingeducation.kernel.KernelAppel;
 import com.yowyob.teachingeducation.kernel.KernelClientProperties;
 import com.yowyob.teachingeducation.plateforme.application.port.out.EnvoiNotificationsPort;
 import com.yowyob.teachingeducation.plateforme.application.port.out.MetadonneesFichier;
-import com.yowyob.teachingeducation.plateforme.application.port.out.SessionsKernelPort;
 import com.yowyob.teachingeducation.plateforme.application.port.out.StockageFichiersPort;
 import com.yowyob.teachingeducation.plateforme.domain.ModeleNotification;
+import com.yowyob.teachingeducation.plateforme.domain.TicketTempsReel;
 import com.yowyob.teachingeducation.shared.autorisation.application.port.in.GererAutorisationsUseCase;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RolePlateforme;
@@ -111,16 +111,11 @@ class PlateformeIntegrationTest {
                 }
 
                 @Override
-                public Mono<String> ticketTempsReel(KernelAppel appel, UUID institutionId) {
-                    return Mono.just("ticket-" + institutionId);
+                public Mono<TicketTempsReel> ticketTempsReel(KernelAppel appel, UUID institutionId) {
+                    return Mono.just(new TicketTempsReel("wss://kernel.test/realtime/" + institutionId,
+                            Instant.now().plusSeconds(60)));
                 }
             };
-        }
-
-        @Bean
-        @Primary
-        SessionsKernelPort sessionsKernelDeTest() {
-            return utilisateurId -> Mono.empty();
         }
     }
 

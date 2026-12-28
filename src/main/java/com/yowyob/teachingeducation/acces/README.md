@@ -286,7 +286,7 @@ versements aux vendeurs et leur seuil (K31, le vendeur retire sa part lui-même)
 double et en ajout seul : le prix, la part du vendeur (compte `REVENU_VENDEUR:<vendeurId>`), la part de la
 plateforme (compte `COMMISSION_PLATEFORME`) et la date. Le prix doit valoir exactement part vendeur + part
 plateforme, sinon l'événement est refusé (conservation, modèle 4.1). Relevés : `GET /api/acces/revenus/vendeurs/{id}`
-(le vendeur lui-même ou l'administrateur de la plateforme) et `GET /api/acces/revenus/plateforme`
+(administrateur de la plateforme, administrateur de l'institution propriétaire de l'organisation, ou formateur pour son organisation personnelle : un simple membre de l'institution reçoit 403) et `GET /api/acces/revenus/plateforme`
 (administrateur), avec `du` et `au` facultatifs.
 
 **Remboursement.** Un séquestre remboursé avant libération n'est pas un revenu : la vente est annulée. Le
@@ -313,3 +313,7 @@ suivi d'un déblocage ne doit pas avoir privé l'acheteur de son cours ; un gel 
 le droit de toute façon. Si l'équipe préfère suspendre, il suffit de deux abonnés qui appellent
 `SuspendreDroitUseCase.suspendreParReference` / `reactiverParReference` (déjà en place) sur de nouveaux
 événements `vente.paiement.gele` et `vente.paiement.degele`.
+
+**Avoir et séquestre (décision du 27/12).** Avec le séquestre, l'avoir n'est plus utilisé pour les nouveaux achats
+(M7 envoie `avoirUtiliseXaf` à 0 et ne publie plus `vente.paiement.converti_en_avoir`). Le code reste en place,
+sans être appelé. `GET /api/acces/unites/{id}/progression` exige désormais le droit de lecture, comme les `POST`.

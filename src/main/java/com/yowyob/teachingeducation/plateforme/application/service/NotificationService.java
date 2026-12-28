@@ -7,6 +7,7 @@ import com.yowyob.teachingeducation.plateforme.application.port.out.PreferenceNo
 import com.yowyob.teachingeducation.plateforme.application.port.out.PreferenceNotificationPort.Preference;
 import com.yowyob.teachingeducation.plateforme.domain.ModeleNotification;
 import com.yowyob.teachingeducation.plateforme.domain.NotificationMetier;
+import com.yowyob.teachingeducation.plateforme.domain.TicketTempsReel;
 import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
 import com.yowyob.teachingeducation.shared.web.Erreurs;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
@@ -84,7 +85,7 @@ public class NotificationService implements NotifierUseCase {
     }
 
     @Override
-    public Mono<String> ticketTempsReel() {
+    public Mono<TicketTempsReel> ticketTempsReel() {
         return contexte.institution().flatMap(ctx -> contexte.appelKernel()
                 .flatMap(appel -> envoi.ticketTempsReel(appel, ctx.institutionId())));
     }

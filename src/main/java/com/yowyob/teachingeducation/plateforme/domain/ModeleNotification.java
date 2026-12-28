@@ -3,6 +3,7 @@ package com.yowyob.teachingeducation.plateforme.domain;
 /**
  * Modèles utilisés par les modules (à compléter avec eux) :
  * <ul>
+ *   <li>M2 comptes : {@link #EXPORT_PRET}</li>
  *   <li>M3 institutions : notifications de vérification et de cycle de vie</li>
  *   <li>M4 campus : {@link #RESSOURCE_DISPONIBLE}</li>
  *   <li>M5 évaluation : {@link #NOTE_PUBLIEE}</li>
@@ -29,5 +30,6 @@ public enum ModeleNotification {
     SUPPORT_PLATEFORME,
     ABONNEMENT_ECHEANCE,
     COURS_SOUMIS,
-    COURS_DECIDE
+    COURS_DECIDE,
+    EXPORT_PRET
 }

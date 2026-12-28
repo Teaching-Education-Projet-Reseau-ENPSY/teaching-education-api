@@ -74,9 +74,8 @@ public class ProgressionService implements SuivreProgressionUseCase, LireSuiviIn
 
     @Override
     public Mono<ProgressionUniteVue> progressionUnite(String utilisateurId, String uniteId) {
-        return structure.unite(uniteId)
-                .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Unité introuvable.")))
-                .flatMap(unite -> vue(utilisateurId, unite));
+        // Même contrôle que pour écrire : sans droit de lecture, pas de progression (403).
+        return lireAutorise(uniteId).flatMap(unite -> vue(utilisateurId, unite));
     }
 
     @Override

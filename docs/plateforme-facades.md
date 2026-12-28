@@ -14,15 +14,19 @@ Ils injectent les ports d'entrée du module `plateforme`.
    du contenu d'une unité : propriétaire = celui qui dépose, usage `CONTENU` (ou `RESSOURCE_CAMPUS`
    dans un cours de campus). L'aperçu public passe par `ouvrirPublicApresControle`.
 
-Durée max des liens : 15 minutes.
+Durée max des liens côté API : 15 minutes. Le Kernel n'accepte **aucun** paramètre de durée
+(`ttlSeconds` est ignoré) : `GET /api/files/{id}/signed-url` renvoie `{ "url" }` et fixe lui-même
+la validité du lien.
 
 Usages campus : `JUSTIFICATIF`, `RESSOURCE_CAMPUS`, `CONTENU`, `AVATAR`.
 Fichiers publics (hors campus) : `CONTENU`, `AVATAR` et `JUSTIFICATIF` (pièces d'une demande de
 reconnaissance M6, lues par les administrateurs de la plateforme via `ouvrirPublicApresControle`, après contrôle par M6).
 
-Si le Kernel ne renvoie pas le propriétaire dans les métadonnées, le rattachement **accepte** le
-fichier sans contrôle d'appartenance (seul le tenant est vérifié s'il est présent). À revalider
-quand le core FILE sera testable.
+Métadonnées FILE (`GET /api/files/{id}/metadata`) : propriétaire dans `uploadedByUserId`, type dans
+`contentType`, organisation dans `organizationId` (il n'y a pas de `tenantId`). Si le Kernel ne
+renvoie pas le propriétaire, le rattachement **accepte** le fichier sans contrôle d'appartenance.
+Si `organizationId` et l'organisation Kernel de la session sont tous deux connus, ils doivent
+coïncider.
 
 ## Notifications — `NotifierUseCase`
 
@@ -30,6 +34,7 @@ Modèles par module (à compléter avec eux) :
 
 | Module | Modèles |
 |---|---|
+| M2 | `EXPORT_PRET` (compte public : l'archive de ses données est prête) |
 | M3 | `INVITATION_MEMBRE`, `INSTITUTION_VERIFIEE`, `ABONNEMENT_ECHEANCE` |
 | M4 | `RESSOURCE_DISPONIBLE` |
 | M5 | `NOTE_PUBLIEE` |
@@ -40,7 +45,12 @@ Modèles par module (à compléter avec eux) :
 États d'envoi : `EN_ATTENTE`, `ENVOYEE`, `ECHEC`. Relance automatique. Échecs visibles sous
 `GET /api/plateforme/admin/notifications-echec`.
 
-Ticket temps réel : exige `X-Institution-Id`.
+Envoi Kernel : une requête `POST /api/notifications/deliveries` **par canal** (`IN_APP`, puis
+`EMAIL` si l'e-mail est actif), avec `channel`, `body` (obligatoire), `subject` et `templateCode`.
+
+Ticket temps réel : exige `X-Institution-Id`. L'appel Kernel est `POST /api/realtime/tickets` avec
+`{ "channels": ["<institutionId>"] }`. La réponse expose `webSocketUrl` et `ticketExpiresAt`
+(pas de champ `ticket`).
 
 Préférences : `PUT /api/plateforme/notifications/preferences/{modele}` pour couper l'e-mail.
 

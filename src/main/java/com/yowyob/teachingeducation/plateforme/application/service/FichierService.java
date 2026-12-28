@@ -1,7 +1,6 @@
 package com.yowyob.teachingeducation.plateforme.application.service;
 
 import com.yowyob.teachingeducation.kernel.KernelAppel;
-import com.yowyob.teachingeducation.kernel.KernelClientProperties;
 import com.yowyob.teachingeducation.plateforme.application.port.in.GererFichiersUseCase;
 import com.yowyob.teachingeducation.plateforme.application.port.out.FichierRepositoryPort;
 import com.yowyob.teachingeducation.plateforme.application.port.out.MetadonneesFichier;
@@ -26,14 +25,11 @@ public class FichierService implements GererFichiersUseCase {
     private final ContexteRequete contexte;
     private final FichierRepositoryPort fichiers;
     private final StockageFichiersPort stockage;
-    private final KernelClientProperties kernel;
 
-    public FichierService(ContexteRequete contexte, FichierRepositoryPort fichiers, StockageFichiersPort stockage,
-            KernelClientProperties kernel) {
+    public FichierService(ContexteRequete contexte, FichierRepositoryPort fichiers, StockageFichiersPort stockage) {
         this.contexte = contexte;
         this.fichiers = fichiers;
         this.stockage = stockage;
-        this.kernel = kernel;
     }
 
     @Override
@@ -89,11 +85,11 @@ public class FichierService implements GererFichiersUseCase {
                 .switchIfEmpty(stockage.metadonnees(commande.kernelFileId(), appel)
                         .onErrorMap(e -> new Erreurs.RequeteInvalide("FICHIER_KERNEL_INTROUVABLE",
                                 "Le fichier n'existe pas auprès du core FILE."))
-                        .flatMap(meta -> validerMeta(meta, proprietaireId)
+                        .flatMap(meta -> validerMeta(meta, proprietaireId, appel)
                                 .then(Mono.defer(() -> creer(commande, institutionId, proprietaireId, meta)))));
     }
 
-    private Mono<Void> validerMeta(MetadonneesFichier meta, String proprietaireId) {
+    private Mono<Void> validerMeta(MetadonneesFichier meta, String proprietaireId, KernelAppel appel) {
         if (meta.id() == null) {
             return Mono.error(new Erreurs.RequeteInvalide("FICHIER_KERNEL_INTROUVABLE",
                     "Le fichier n'existe pas auprès du core FILE."));
@@ -101,8 +97,11 @@ public class FichierService implements GererFichiersUseCase {
         if (meta.proprietaireId() != null && !meta.proprietaireId().equals(proprietaireId)) {
             return Mono.error(new Erreurs.AccesRefuse("Ce fichier Kernel n'appartient pas à l'utilisateur connecté."));
         }
-        if (meta.tenantId() != null && kernel.tenantId() != null && !meta.tenantId().equals(kernel.tenantId())) {
-            return Mono.error(new Erreurs.AccesRefuse("Ce fichier n'appartient pas à cet espace de travail."));
+        // FILE n'expose plus de tenantId : l'isolation se fait sur organizationId, comparé à
+        // l'organisation Kernel de la session lorsque les deux sont connus.
+        if (meta.organizationId() != null && appel != null && appel.organisationId() != null
+                && !meta.organizationId().equals(appel.organisationId())) {
+            return Mono.error(new Erreurs.AccesRefuse("Ce fichier n'appartient pas à cette organisation."));
         }
         return Mono.empty();
     }

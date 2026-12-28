@@ -55,7 +55,7 @@ class SondeCapacitesKernelTest {
             new Sonde("K15 PLAN catalogue des plans", "/api/plans"),
             new Sonde("K16 PLAN souscriptions", "/api/plans/subscriptions"),
             new Sonde("K18 FILE métadonnées", "/api/files/" + INCONNU + "/metadata"),
-            new Sonde("K19 FILE lien signé", "/api/files/" + INCONNU + "/signed-url?ttlSeconds=60"),
+            new Sonde("K19 FILE lien signé", "/api/files/" + INCONNU + "/signed-url"),
             new Sonde("K22 NOTIFICATION modèles", "/api/notifications/templates"),
             new Sonde("K23 NOTIFICATION fournisseurs (e-mail…)", "/api/notifications/providers"),
             new Sonde("K24 NOTIFICATION envois", "/api/notifications/deliveries"),

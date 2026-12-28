@@ -203,6 +203,30 @@ paths:
             application/json:
               schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
 
+  /api/public/comptes/exports/{exportId}/archive:
+    parameters:
+      - { name: exportId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: expire, in: query, required: true, schema: { type: integer, format: int64 } }
+      - { name: signature, in: query, required: true, schema: { type: string } }
+    get:
+      summary: Télécharger l'archive par son lien signé (provisoire)
+      description: |
+        Adresse délivrée par `/api/comptes/moi/exports/{exportId}/lien`, sans jeton : la signature
+        tient lieu d'autorisation. Provisoire, en attendant que la façade fichiers de M9 range un
+        fichier produit par le serveur ; le lien deviendra alors une URL signée du core FILE. Le
+        client ne construit jamais cette adresse lui-même.
+      security: []
+      responses:
+        '200':
+          description: Archive ZIP (un fichier JSON par section, et LISEZMOI.txt)
+          content:
+            application/zip:
+              schema: { type: string, format: binary }
+        '404':
+          description: Signature fausse, lien échu, ou archive expirée (`RESSOURCE_INTROUVABLE`)
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
   /api/comptes/moi/suppression:
     post:
       summary: Supprimer mon compte (CU02, 3a ; différé si un versement est en cours, 3a1)

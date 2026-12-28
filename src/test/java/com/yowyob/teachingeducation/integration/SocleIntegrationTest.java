@@ -21,6 +21,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -121,6 +122,17 @@ class SocleIntegrationTest {
                 .jsonPath("$.success").isEqualTo(false)
                 .jsonPath("$.code").isEqualTo("NON_AUTHENTIFIE")
                 .jsonPath("$.correlationId").exists();
+    }
+
+    @Test
+    void unJetonVolumineuxDuKernelEstAccepte() {
+        // Les jetons du Kernel listent toutes les permissions : plus de 8 Ko d'en-tête, la limite
+        // par défaut de Netty (431 avant la correction de server.max-http-request-header-size).
+        List<String> permissions = IntStream.range(0, 400).mapToObj(i -> "organization:resource-" + i + ":read").toList();
+        String volumineux = jeton("formateur-a", TENANT, "kernel-core", permissions);
+        assertThat(volumineux.length()).isGreaterThan(12_000);
+        client.get().uri("/api/moi").headers(h -> h.setBearerAuth(volumineux))
+                .exchange().expectStatus().isOk();
     }
 
     @Test
@@ -263,6 +275,10 @@ class SocleIntegrationTest {
 
     /** Jeton au format du Kernel Yowyob (mêmes claims). */
     private static String jeton(String utilisateur, String tenant, String emetteur) {
+        return jeton(utilisateur, tenant, emetteur, List.of());
+    }
+
+    private static String jeton(String utilisateur, String tenant, String emetteur, List<String> permissions) {
         try {
             Instant maintenant = Instant.now();
             JWTClaimsSet claims = new JWTClaimsSet.Builder()
@@ -273,7 +289,7 @@ class SocleIntegrationTest {
                     .claim("tenantId", tenant)
                     .claim("preferredUsername", utilisateur)
                     .claim("email", utilisateur + "@exemple.test")
-                    .claim("permissions", List.of())
+                    .claim("permissions", permissions)
                     .build();
             SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(CLE.getKeyID()).build(), claims);
             jwt.sign(new RSASSASigner(CLE));
