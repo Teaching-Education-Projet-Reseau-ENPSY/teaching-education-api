@@ -7,7 +7,9 @@ import com.yowyob.teachingeducation.catalogue.application.port.out.Notifications
 import com.yowyob.teachingeducation.catalogue.application.port.out.NotificationsPort.Sujet;
 import com.yowyob.teachingeducation.shared.autorisation.application.port.in.GererAutorisationsUseCase;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
+import com.yowyob.teachingeducation.shared.autorisation.domain.RolePlateforme;
 import org.springframework.stereotype.Service;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
@@ -31,13 +33,14 @@ public class RevuesService implements SuivreRevuesUseCase {
 
     @Override
     public Mono<Void> revueDemandee(RevueDemandee revue) {
-        if (revue.institutionId() == null) {
-            return Mono.empty();
-        }
         String titre = "Cours à valider : " + revue.titre();
         String corps = "La version " + revue.version() + " du cours « " + revue.titre()
                 + " » attend votre validation.";
-        return autorisations.utilisateursAyant(revue.institutionId(), RoleCampus.ADMINISTRATEUR)
+        // cours public : les administrateurs de la plateforme le modèrent (CU39) ; campus : ceux de l'institution
+        Flux<String> moderateurs = revue.institutionId() == null
+                ? autorisations.utilisateursPlateforme(RolePlateforme.ADMINISTRATEUR)
+                : autorisations.utilisateursAyant(revue.institutionId(), RoleCampus.ADMINISTRATEUR);
+        return moderateurs
                 .filter(admin -> !admin.equals(revue.auteurId()))
                 .concatMap(admin -> notifications.notifier(admin, revue.institutionId(), Sujet.COURS_SOUMIS, titre,
                         corps))

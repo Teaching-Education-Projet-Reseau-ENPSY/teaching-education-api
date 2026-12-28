@@ -18,8 +18,8 @@ info:
     - Publication et retrait d'un cours public écrivent `catalogue.cours.publie` /
       `catalogue.cours.retire` dans la boîte d'envoi (docs/evenements.md).
     - Toute soumission et toute décision (public ou campus) écrivent `catalogue.revue.demandee` /
-      `catalogue.revue.decidee` ; le catalogue s'y abonne pour notifier (modèles M9 `COURS_SOUMIS`,
-      `COURS_DECIDE`) et les trace dans l'historique (`/decisions`).
+      `catalogue.revue.decidee` ; le catalogue s'y abonne pour notifier (modèles M9 `COURS_SOUMIS` aux
+      administrateurs du campus ou de la plateforme, `COURS_DECIDE` à l'auteur) et les trace dans l'historique (`/decisions`).
     - Un cours PUBLIC se soumet avec une catégorie et un niveau (sinon 422 `COURS_INCOMPLET`).
     - Une décision peut porter la `revision` de la version examinée : si elle a changé, 409
       `REVISION_DEPASSEE` et rien n'est décidé.

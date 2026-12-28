@@ -67,7 +67,8 @@ final class FausseAutorisation implements GererAutorisationsUseCase {
 
     @Override
     public Flux<String> utilisateursPlateforme(RolePlateforme role) {
-        return Flux.empty();
+        return Flux.fromStream(rolesPlateforme.entrySet().stream().filter(e -> e.getValue().contains(role))
+                .map(Map.Entry::getKey).sorted());
     }
 
     @Override
