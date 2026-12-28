@@ -258,7 +258,7 @@ class InstitutionEvenementsTest {
                 envoyees.add(commande);
                 return Mono.just(new NotificationMetier(UUID.randomUUID(), commande.destinataireId(),
                         commande.institutionId(), commande.modele(), commande.titre(), commande.corps(),
-                        null, false, Instant.now(), EtatEnvoi.ENVOYEE, 1, null, null));
+                        null, true, true, false, Instant.now(), EtatEnvoi.ENVOYEE, 1, null, null));
             }
 
             @Override
