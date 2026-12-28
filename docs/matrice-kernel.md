@@ -81,7 +81,7 @@ responsable.
 | K17 | Téléversement présigné, type et taille contrôlés (RF-STO-01) | M9 | `POST /api/files` | Oui | Parcours | — |
 | K17b | Téléversement **avec reprise** (expérience réseau O7) | M9, M10 | non documenté | **Non** (à vérifier) | — | Découpage en morceaux côté client, assemblage côté API |
 | K18 | Métadonnées réelles avant rattachement (type, taille, propriétaire) | M9 | `GET /api/files/{fileId}/metadata` | Oui | Code, Sonde | — |
-| K19 | Liens signés de 15 min au plus (RNF-07) | M9, M8 | `GET /api/files/{fileId}/signed-url` | Oui (nom du paramètre de durée à confirmer) | Code, Sonde | Durée plafonnée chez nous à 15 min |
+| K19 | Liens signés de 15 min au plus (RNF-07) | M9, M8 | `GET /api/files/{fileId}/signed-url` | Oui (aucun paramètre de durée : le Kernel fixe la sienne) | Code, Sonde | Durée plafonnée chez nous à 15 min |
 | K20 | Fichiers publics (aperçus, avatars) | M6 | `GET /api/public/files/{tenantId}/{fileId}` | Oui | Parcours | — |
 | K21 | Lecture vidéo à qualité adaptative (expérience O7) | M8, M10 | `GET /api/files/{fileId}/content` ; découpage HLS non documenté | **Partiel** | Parcours | Plusieurs qualités préparées, requêtes `Range` |
 
@@ -199,11 +199,11 @@ Source : `https://kernel-core-dev.yowyob.com/v3/api-docs`. Toutes les réponses 
 
 | Appel | Module | Écart avec la spécification | À faire |
 |---|---|---|---|
-| `GET /api/files/{id}/metadata` (K18) | M9 | propriétaire dans `uploadedByUserId` ; pas de `tenantId` mais `organizationId` ; type dans `contentType` | lire ces champs dans `MetadonneesFichier` |
-| `GET /api/files/{id}/signed-url` (K19) | M9 | aucun paramètre de durée (`ttlSeconds` ignoré) ; réponse `{ url }` | durée fixée par le Kernel : à confirmer |
-| `POST /api/notifications/deliveries` (K24) | M9 | attend **un** `channel` (`EMAIL`, `IN_APP`…), `body` obligatoire, `subject`, `templateCode` ; nous envoyons `channels[]`, `template`, `title` | une requête par canal, noms de champs à corriger |
-| `POST /api/realtime/tickets` (K26) | M9 | corps `{ channels: [...] }` ; réponse `webSocketUrl`, `ticketExpiresAt` ; pas de champ `ticket` | corriger le corps et la lecture |
-| `POST /api/auth/users/{id}/revoke-sessions` (K05b) | M9 | **n'existe pas** | retirer l'appel (K05b reste « Non ») |
+| `GET /api/files/{id}/metadata` (K18) | M9 | propriétaire dans `uploadedByUserId` ; pas de `tenantId` mais `organizationId` ; type dans `contentType` | **fait** : `MetadonneesFichier` lit ces champs |
+| `GET /api/files/{id}/signed-url` (K19) | M9 | aucun paramètre de durée (`ttlSeconds` ignoré) ; réponse `{ url }` | **fait** : appel sans paramètre, lecture de `url` |
+| `POST /api/notifications/deliveries` (K24) | M9 | attend **un** `channel` (`EMAIL`, `IN_APP`…), `body` obligatoire, `subject`, `templateCode` | **fait** : une requête par canal, champs Kernel |
+| `POST /api/realtime/tickets` (K26) | M9 | corps `{ channels: [...] }` ; réponse `webSocketUrl`, `ticketExpiresAt` ; pas de champ `ticket` | **fait** : corps et lecture alignés |
+| `POST /api/auth/users/{id}/revoke-sessions` (K05b) | M9 | **n'existe pas** | **fait** : appel retiré ; `SuspensionFilter` suffit (K05b) |
 | `POST /api/organizations` (K08) | M3 | obligatoires : `businessActorId`, `code`, `shortName`, `longName`, `service` ; nous envoyons `name`, `country`, `type` | corriger le corps |
 | `POST /api/kyc/verify` (K13) | M3 | attend un **fichier** (`multipart`, champ `file`) ; réponse `isValid`, `holderName`, `documentNumber` ; nous envoyons du JSON et lisons `verified` | envoyer la pièce, lire `isValid` et comparer `holderName` |
 | `POST /api/payments/checkout-sessions`, `guest-checkout/{id}/mobile-money` (`PaiementKernel`) | M7 | remplacés par le séquestre (K27) | à réécrire par M7 (`docs/kernel/sequestre.md`) |
