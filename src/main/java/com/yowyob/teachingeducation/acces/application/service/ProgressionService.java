@@ -1,5 +1,6 @@
 package com.yowyob.teachingeducation.acces.application.service;
 
+import com.yowyob.teachingeducation.acces.application.port.in.LireSuiviInterneUseCase;
 import com.yowyob.teachingeducation.acces.application.port.in.SuivreProgressionUseCase;
 import com.yowyob.teachingeducation.acces.application.port.in.VerifierLectureUseCase;
 import com.yowyob.teachingeducation.acces.application.port.out.DroitAccesRepositoryPort;
@@ -28,7 +29,7 @@ import reactor.core.publisher.Mono;
 
 /** Progression par unité et par achat (modèle mathématique, section 7). */
 @Service
-public class ProgressionService implements SuivreProgressionUseCase {
+public class ProgressionService implements SuivreProgressionUseCase, LireSuiviInterneUseCase {
 
     private final VerifierLectureUseCase lecture;
     private final StructureUnitesPort structure;
@@ -76,6 +77,15 @@ public class ProgressionService implements SuivreProgressionUseCase {
         return structure.unite(uniteId)
                 .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Unité introuvable.")))
                 .flatMap(unite -> vue(utilisateurId, unite));
+    }
+
+    @Override
+    public Mono<SuiviUnite> suivi(String utilisateurId, String uniteId) {
+        Instant maintenant = horloge.instant();
+        return structure.unite(uniteId).flatMap(unite -> Mono.zip(
+                droits.droitsActifsPourUnite(utilisateurId, uniteId, unite.coursId()).any(d -> d.actifA(maintenant)),
+                etat(utilisateurId, unite).map(ProgressionUnite::ratio))
+                .map(t -> new SuiviUnite(uniteId, t.getT1(), t.getT2())));
     }
 
     @Override

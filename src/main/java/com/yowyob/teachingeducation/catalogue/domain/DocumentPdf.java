@@ -20,6 +20,10 @@ import java.util.Locale;
  * Helvetica (polices standard, encodage WinAnsi). Le fichier ne dépend QUE des champs figés du
  * document (aucune date de production, aucun identifiant aléatoire) : il est reproductible octet pour
  * octet, ce qui permet de recalculer l'empreinte à la vérification (RF-CRT-02).
+ *
+ * <p>La mise en page est versionnée ({@link DocumentCertification#gabarit()}) : un gabarit publié ne
+ * change JAMAIS (DocumentPdfTest fige son empreinte). Pour une nouvelle mise en page, ajouter un
+ * gabarit et augmenter {@link #GABARIT_ACTUEL} ; les documents déjà délivrés gardent le leur.
  */
 public final class DocumentPdf {
 
@@ -34,11 +38,24 @@ public final class DocumentPdf {
     private DocumentPdf() {
     }
 
+    /** Gabarit des documents délivrés à partir de maintenant. */
+    public static final int GABARIT_ACTUEL = 1;
+
     public static byte[] generer(DocumentCertification d) {
+        return switch (d.gabarit()) {
+            case 1 -> gabarit1(d);
+            default -> throw new IllegalStateException("Gabarit de document inconnu : " + d.gabarit());
+        };
+    }
+
+    /** Gabarit 1 (décembre 2026). Ne pas modifier. */
+    private static byte[] gabarit1(DocumentCertification d) {
         StringBuilder flux = new StringBuilder("BT\n");
         texte(flux, "F2", 30, 70, 500, d.type().libelle());
         texte(flux, "F1", 14, 70, 450, d.type() == TypeDocument.CERTIFICAT_REUSSITE ? "Décerné à" : "Délivrée à");
         texte(flux, "F2", 22, 70, 422, d.titulaireNom());
+        texte(flux, "F1", 9, 70, 404, "(nom déclaré par l'institution qui délivre ; la plateforme contrôle le compte "
+                + "du titulaire)");
         int y = 385;
         for (String ligne : couper("pour la formation « " + d.formationTitre() + " » (version " + d.numero() + ")")) {
             texte(flux, "F1", 14, 70, y, ligne);

@@ -85,23 +85,27 @@ public class VerificationPublicController {
     /**
      * Document VALIDE : tout ce qui figure sur le PDF, l'état de l'émetteur (actuel et à l'émission)
      * et le contrôle d'intégrité. Document RÉVOQUÉ : type, état, date de révocation et émetteur.
+     * {@code origineNom} : le nom est déclaré par l'institution qui délivre, la plateforme ne contrôle
+     * que le compte du titulaire.
      */
     public record VerificationReponse(String code, String type, String etat, Instant revoqueLe, String titulaireNom,
             String formationTitre, UUID coursId, Integer version, BigDecimal moyenne, BigDecimal seuil, Instant emisLe,
             UUID institutionId, String etatEmetteur, String etatEmetteurALEmission, String integrite,
-            String empreinte) {
+            String empreinte, String origineNom) {
+
+        static final String NOM_DECLARE = "DECLARE_PAR_L_INSTITUTION";
 
         static VerificationReponse de(Verification v) {
             DocumentCertification d = v.document();
             String code = CodeDocument.lisible(d.code());
             if (!d.estValide()) {
                 return new VerificationReponse(code, d.type().name(), d.etat().name(), d.revoqueLe(), null, null, null,
-                        null, null, null, null, d.institutionId(), v.emetteurActuel().etat().name(), null, null, null);
+                        null, null, null, null, d.institutionId(), v.emetteurActuel().etat().name(), null, null, null, null);
             }
             return new VerificationReponse(code, d.type().name(), d.etat().name(), null, d.titulaireNom(),
                     d.formationTitre(), d.coursId(), d.numero(), d.moyenne(), d.seuil(), d.emisLe(), d.institutionId(),
                     v.emetteurActuel().etat().name(), d.etatEmetteur().name(), v.integre() ? "INTACTE" : "ALTEREE",
-                    d.empreinte());
+                    d.empreinte(), NOM_DECLARE);
         }
     }
 }

@@ -164,7 +164,7 @@ final class FausseCertification implements CertificationRepositoryPort {
         documents.put(documentId, new DocumentCertification(d.id(), d.code(), d.type(), d.coursId(), d.numero(),
                 d.formationTitre(), d.institutionId(), d.titulaireId(), nouveauNom, d.moyenne(), d.seuil(),
                 d.etatEmetteur(), d.emisLe(), d.emisPar(), d.etat(), d.revoqueLe(), d.revoquePar(),
-                d.motifRevocation(), d.empreinte(), d.revision()));
+                d.motifRevocation(), d.empreinte(), d.revision(), d.gabarit()));
     }
 
     List<DocumentCertification> tous() {
@@ -175,6 +175,6 @@ final class FausseCertification implements CertificationRepositoryPort {
         return new DocumentCertification(d.id(), d.code(), d.type(), d.coursId(), d.numero(), d.formationTitre(),
                 d.institutionId(), d.titulaireId(), d.titulaireNom(), d.moyenne(), d.seuil(), d.etatEmetteur(),
                 d.emisLe(), d.emisPar(), d.etat(), d.revoqueLe(), d.revoquePar(), d.motifRevocation(), d.empreinte(),
-                revision);
+                revision, d.gabarit());
     }
 }

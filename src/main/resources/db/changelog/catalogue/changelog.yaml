@@ -438,3 +438,18 @@ databaseChangeLog:
         - dropTable: { tableName: certification_regle }
         - dropTable: { tableName: certification_resultat }
         - dropTable: { tableName: certification_emetteur }
+
+  - changeSet:
+      id: catalogue-003-gabarit-document
+      author: M6
+      comment: >-
+        Version de la mise en page du PDF d'un document délivré : la vérification régénère le PDF avec
+        le gabarit de son émission, une nouvelle mise en page ne marque donc pas les anciens documents
+        comme altérés.
+      changes:
+        - addColumn:
+            tableName: certification_document
+            columns:
+              - column: { name: gabarit, type: int, defaultValueNumeric: 1, constraints: { nullable: false } }
+      rollback:
+        - dropColumn: { tableName: certification_document, columnName: gabarit }

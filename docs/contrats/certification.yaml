@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Module catalogue — certification et vérification publique (M6)
-  version: 1.0.0
+  version: 1.1.0
   description: |
     M6, certification : règles de certification d'un cours, délivrance et révocation d'attestations de
     suivi et de certificats de réussite, vérification publique par code (TE-14), reconnaissance des
@@ -112,7 +112,7 @@ paths:
               properties:
                 type: { $ref: '#/components/schemas/TypeDocument' }
                 titulaireId: { type: string, maxLength: 64 }
-                nomTitulaire: { type: string, maxLength: 150, description: Nom imprimé sur le document }
+                nomTitulaire: { type: string, maxLength: 150, description: "Nom imprimé sur le document, déclaré par l'institution (la plateforme ne contrôle que titulaireId) ; le PDF et la vérification publique le disent" }
       responses:
         '201':
           description: Le document délivré
@@ -367,7 +367,8 @@ components:
         type: { $ref: '#/components/schemas/TypeDocument' }
         etat: { $ref: '#/components/schemas/EtatDocument' }
         revoqueLe: { type: string, format: date-time, nullable: true }
-        titulaireNom: { type: string, nullable: true }
+        titulaireNom: { type: string, nullable: true, description: Nom déclaré par l'institution qui délivre }
+        origineNom: { type: string, enum: [DECLARE_PAR_L_INSTITUTION], nullable: true, description: "Le nom n'est pas vérifié par la plateforme : seul le compte du titulaire l'est" }
         formationTitre: { type: string, nullable: true }
         coursId: { type: string, format: uuid, nullable: true }
         version: { type: integer, nullable: true }

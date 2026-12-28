@@ -49,9 +49,14 @@ class CertificationTest extends CatalogueTestBase {
     private final boolean[] mandat = {false};
     private final MandatsCertificationPort mandats = (i, c, d) -> Mono.just(mandat[0]);
     private final FaussesNotifications notifications = new FaussesNotifications();
+    /** État des institutions chez M3 et résultats définitifs chez M5 (lus quand aucun événement n'est reçu). */
+    private final java.util.Map<UUID, EtatEmetteur> etatsM3 = new java.util.HashMap<>();
+    private final java.util.Map<String, ResultatPublie> resultatsM5 = new java.util.HashMap<>();
     private final CertificationService certifier = new CertificationService(new com.yowyob.teachingeducation.shared
-            .securite.ContexteRequete(autorisations), depot, certification, progression, mandats, evenements, journal);
-    private final VerificationService verification = new VerificationService(certification);
+            .securite.ContexteRequete(autorisations), depot, certification, progression, mandats, evenements, journal,
+            i -> Mono.justOrEmpty(etatsM3.get(i)), (i, e, p, sem) -> Mono.justOrEmpty(resultatsM5.get(e + "/" + sem)));
+    private final VerificationService verification = new VerificationService(certification,
+            i -> Mono.justOrEmpty(etatsM3.get(i)));
     private final SuiviCertificationService suivi = new SuiviCertificationService(certification,
             new FaussesReconnaissances(), notifications);
 
@@ -100,6 +105,36 @@ class CertificationTest extends CatalogueTestBase {
         suivi.etatInstitution(institutionA, EtatEmetteur.SUSPENDUE, Instant.now()).block();
         assertThatThrownBy(() -> admin(certifier.definirRegle(cours, new RegleCommande(true, false, null, null, null,
                 null)))).isInstanceOf(Erreurs.RegleMetier.class);
+    }
+
+    @Test
+    void uneInstitutionVerifieeAvantLeDeploiementEstLueChezM3EtGardeeDansLeMiroir() {
+        etatsM3.put(institutionA, EtatEmetteur.VERIFIEE);
+
+        assertThat(admin(certifier.definirRegle(cours, new RegleCommande(true, false, null, null, null, null)))
+                .numero()).isEqualTo(1);
+        assertThat(verification.emetteur(institutionA).block().etat()).isEqualTo(EtatEmetteur.VERIFIEE);
+        assertThat(certification.emetteur(institutionA).block().etat()).isEqualTo(EtatEmetteur.VERIFIEE);
+
+        // un événement réel de M3, même daté d'avant, remplace l'état lu
+        suivi.etatInstitution(institutionA, EtatEmetteur.SUSPENDUE, Instant.parse("2026-01-01T00:00:00Z")).block();
+        assertThat(certification.emetteur(institutionA).block().etat()).isEqualTo(EtatEmetteur.SUSPENDUE);
+    }
+
+    @Test
+    void desResultatsPubliesAvantLeDeploiementSontLusChezM5() {
+        verifiee(institutionA);
+        admin(certifier.definirRegle(cours, new RegleCommande(false, true, BigDecimal.valueOf(10), PROGRAMME, "S1",
+                null)));
+        progression.terminer("etudiant1");
+        assertThatThrownBy(() -> admin(certifier.emettre(cours, new EmissionCommande(TypeDocument.CERTIFICAT_REUSSITE,
+                "etudiant1", "Awa Ndiaye")))).isInstanceOf(Erreurs.RegleMetier.class);
+
+        resultatsM5.put("etudiant1/S1", new ResultatPublie(institutionA, "etudiant1", PROGRAMME, "S1",
+                BigDecimal.valueOf(13.5), 30, true, Instant.now()));
+        DocumentCertification d = admin(certifier.emettre(cours, new EmissionCommande(TypeDocument.CERTIFICAT_REUSSITE,
+                "etudiant1", "Awa Ndiaye")));
+        assertThat(d.moyenne()).isEqualByComparingTo("13.50");
     }
 
     @Test
@@ -332,7 +367,7 @@ class CertificationTest extends CatalogueTestBase {
         }
 
         @Override
-        public Mono<Boolean> aTermine(String apprenantId, UUID coursId, Set<UUID> unites) {
+        public Mono<Boolean> aTermine(String apprenantId, UUID coursId, Set<UUID> obligatoires, Set<UUID> unites) {
             return Mono.just(termines.contains(apprenantId));
         }
     }

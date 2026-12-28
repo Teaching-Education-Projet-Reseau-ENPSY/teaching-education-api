@@ -2,6 +2,7 @@ package com.yowyob.teachingeducation.catalogue.application.service;
 
 import com.yowyob.teachingeducation.catalogue.application.port.in.VerifierDocumentUseCase;
 import com.yowyob.teachingeducation.catalogue.application.port.out.CertificationRepositoryPort;
+import com.yowyob.teachingeducation.catalogue.application.port.out.EtatInstitutionsPort;
 import com.yowyob.teachingeducation.catalogue.domain.CodeDocument;
 import com.yowyob.teachingeducation.catalogue.domain.DocumentCertification;
 import com.yowyob.teachingeducation.catalogue.domain.DocumentPdf;
@@ -21,15 +22,17 @@ import reactor.core.publisher.Mono;
 public class VerificationService implements VerifierDocumentUseCase {
 
     private final CertificationRepositoryPort depot;
+    private final EtatInstitutionsPort institutions;
 
-    public VerificationService(CertificationRepositoryPort depot) {
+    public VerificationService(CertificationRepositoryPort depot, EtatInstitutionsPort institutions) {
         this.depot = depot;
+        this.institutions = institutions;
     }
 
     @Override
     @Transactional(readOnly = true)
     public Mono<Verification> verifier(String code) {
-        return trouver(code).flatMap(d -> depot.emetteur(d.institutionId())
+        return trouver(code).flatMap(d -> Emetteurs.courant(depot, institutions, d.institutionId())
                 .map(emetteur -> new Verification(d, emetteur, integre(d))));
     }
 
@@ -55,7 +58,7 @@ public class VerificationService implements VerifierDocumentUseCase {
     @Override
     @Transactional(readOnly = true)
     public Mono<Emetteur> emetteur(UUID institutionId) {
-        return depot.emetteur(institutionId);
+        return Emetteurs.courant(depot, institutions, institutionId);
     }
 
     private Mono<DocumentCertification> trouver(String saisi) {

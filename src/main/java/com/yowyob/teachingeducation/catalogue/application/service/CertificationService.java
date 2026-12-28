@@ -7,13 +7,16 @@ import com.yowyob.teachingeducation.catalogue.application.evenement.DocumentRevo
 import com.yowyob.teachingeducation.catalogue.application.port.in.CertifierUseCase;
 import com.yowyob.teachingeducation.catalogue.application.port.out.CertificationRepositoryPort;
 import com.yowyob.teachingeducation.catalogue.application.port.out.CoursRepositoryPort;
+import com.yowyob.teachingeducation.catalogue.application.port.out.EtatInstitutionsPort;
 import com.yowyob.teachingeducation.catalogue.application.port.out.JournalPort;
 import com.yowyob.teachingeducation.catalogue.application.port.out.MandatsCertificationPort;
 import com.yowyob.teachingeducation.catalogue.application.port.out.ProgressionPort;
+import com.yowyob.teachingeducation.catalogue.application.port.out.ResultatsDefinitifsPort;
 import com.yowyob.teachingeducation.catalogue.domain.Cours;
 import com.yowyob.teachingeducation.catalogue.domain.DocumentCertification;
 import com.yowyob.teachingeducation.catalogue.domain.DocumentPdf;
 import com.yowyob.teachingeducation.catalogue.domain.Emetteur;
+import com.yowyob.teachingeducation.catalogue.domain.EtatEmetteur;
 import com.yowyob.teachingeducation.catalogue.domain.RegleCertification;
 import com.yowyob.teachingeducation.catalogue.domain.ResultatPublie;
 import com.yowyob.teachingeducation.catalogue.domain.TypeDocument;
@@ -56,10 +59,14 @@ public class CertificationService implements CertifierUseCase {
     private final MandatsCertificationPort mandats;
     private final PublicationEvenements evenements;
     private final JournalPort journal;
+    private final EtatInstitutionsPort institutions;
+    private final ResultatsDefinitifsPort resultatsM5;
 
     public CertificationService(ContexteRequete contexte, CoursRepositoryPort cours, CertificationRepositoryPort depot,
             ProgressionPort progression, MandatsCertificationPort mandats, PublicationEvenements evenements,
-            JournalPort journal) {
+            JournalPort journal, EtatInstitutionsPort institutions, ResultatsDefinitifsPort resultatsM5) {
+        this.institutions = institutions;
+        this.resultatsM5 = resultatsM5;
         this.contexte = contexte;
         this.cours = cours;
         this.depot = depot;
@@ -122,7 +129,8 @@ public class CertificationService implements CertifierUseCase {
      * tous valides et au seuil. Renvoie la moyenne retenue (-1 pour une attestation), vide si non éligible.
      */
     private Mono<BigDecimal> eligibilite(Contexte x, TypeDocument type, String apprenant) {
-        return progression.aTermine(apprenant, x.cv().cours().id(), obligatoires(x.cv().version()))
+        return progression.aTermine(apprenant, x.cv().cours().id(), unites(x.cv().version(), true),
+                        unites(x.cv().version(), false))
                 .flatMap(termine -> termine ? moyenneSiReussi(x, type, apprenant) : Mono.empty());
     }
 
@@ -133,6 +141,10 @@ public class CertificationService implements CertifierUseCase {
         RegleCertification r = x.regle();
         return depot.derniersResultats(r.institutionId(), r.programmeVersionId(), r.semestreId(), apprenant)
                 .collectList()
+                .flatMap(miroir -> !miroir.isEmpty() || r.semestreId() == null ? Mono.just(miroir)
+                        // aucun événement reçu (résultats publiés avant le déploiement) : lu chez M5
+                        : resultatsM5.definitif(r.institutionId(), apprenant, r.programmeVersionId(), r.semestreId())
+                                .map(List::of).defaultIfEmpty(List.of()))
                 .flatMap(resultats -> {
                     boolean reussi = !resultats.isEmpty() && resultats.stream()
                             .allMatch(res -> res.valide() && res.moyenne().compareTo(r.seuil()) >= 0);
@@ -145,8 +157,9 @@ public class CertificationService implements CertifierUseCase {
         return somme.divide(BigDecimal.valueOf(resultats.size()), 2, RoundingMode.HALF_UP);
     }
 
-    private static Set<UUID> obligatoires(VersionCours v) {
-        return v.sections().stream().flatMap(s -> s.unites().stream()).filter(Unite::obligatoire).map(Unite::id)
+    private static Set<UUID> unites(VersionCours v, boolean obligatoiresSeulement) {
+        return v.sections().stream().flatMap(s -> s.unites().stream())
+                .filter(u -> !obligatoiresSeulement || u.obligatoire()).map(Unite::id)
                 .collect(Collectors.toUnmodifiableSet());
     }
 
@@ -257,7 +270,12 @@ public class CertificationService implements CertifierUseCase {
 
     /** TE-14-03 : seule une institution vérifiée définit des règles et délivre. */
     private Mono<Emetteur> exigerHabilite(UUID institutionId) {
-        return depot.emetteur(institutionId).flatMap(e -> e.etat().habilite() ? Mono.just(e)
+        return Emetteurs.courant(depot, institutions, institutionId)
+                // état lu chez M3 : gardé dans le miroir (daté de l'origine, tout événement réel le remplace),
+                // pour que le badge « certifiante » du catalogue public le voie aussi
+                .flatMap(e -> e.depuis() != null || e.etat() == EtatEmetteur.INCONNUE ? Mono.just(e)
+                        : depot.enregistrerEmetteur(institutionId, e.etat(), Instant.EPOCH).thenReturn(e))
+                .flatMap(e -> e.etat().habilite() ? Mono.just(e)
                 : Mono.error(new Erreurs.RegleMetier("EMETTEUR_NON_HABILITE",
                         "L'institution doit être vérifiée pour certifier (état : " + e.etat() + ").")));
     }

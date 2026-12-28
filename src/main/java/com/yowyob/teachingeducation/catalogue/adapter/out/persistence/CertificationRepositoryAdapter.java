@@ -41,8 +41,13 @@ class CertificationRepositoryAdapter implements CertificationRepositoryPort {
         return base.sql("SELECT etat, depuis FROM certification_emetteur WHERE institution_id = :i")
                 .bind("i", institutionId)
                 .map((row, meta) -> new Emetteur(institutionId, EtatEmetteur.valueOf(row.get("etat", String.class)),
-                        row.get("depuis", Instant.class)))
+                        depuis(row.get("depuis", Instant.class))))
                 .one().defaultIfEmpty(Emetteur.inconnu(institutionId));
+    }
+
+    /** Un état lu chez M3 est gardé daté de l'origine (voir CertificationService) : sans date connue. */
+    private static Instant depuis(Instant valeur) {
+        return Instant.EPOCH.equals(valeur) ? null : valeur;
     }
 
     @Override
@@ -148,11 +153,11 @@ class CertificationRepositoryAdapter implements CertificationRepositoryPort {
                 .avec("c", d.coursId()).avec("n", d.numero()).avec("ft", d.formationTitre()).avec("i", d.institutionId())
                 .avec("ti", d.titulaireId()).avec("tn", d.titulaireNom()).avec("m", d.moyenne(), BigDecimal.class)
                 .avec("s", d.seuil(), BigDecimal.class).avec("ee", d.etatEmetteur().name()).avec("el", d.emisLe())
-                .avec("ep", d.emisPar()).avec("e", d.etat().name()).avec("em", d.empreinte())
+                .avec("ep", d.emisPar()).avec("e", d.etat().name()).avec("em", d.empreinte()).avec("g", d.gabarit())
                 .lier(base.sql("INSERT INTO certification_document (id, code, type, cours_id, numero, formation_titre, "
                         + "institution_id, titulaire_id, titulaire_nom, moyenne, seuil, etat_emetteur, emis_le, emis_par, "
-                        + "etat, empreinte, revision) VALUES (:id, :code, :t, :c, :n, :ft, :i, :ti, :tn, :m, :s, :ee, "
-                        + ":el, :ep, :e, :em, 1)"))
+                        + "etat, empreinte, revision, gabarit) VALUES (:id, :code, :t, :c, :n, :ft, :i, :ti, :tn, :m, :s, "
+                        + ":ee, :el, :ep, :e, :em, 1, :g)"))
                 .then().thenReturn(avecRevision(d, 1));
     }
 
@@ -249,13 +254,13 @@ class CertificationRepositoryAdapter implements CertificationRepositoryPort {
                 row.get("emis_le", Instant.class), row.get("emis_par", String.class),
                 EtatDocument.valueOf(row.get("etat", String.class)), row.get("revoque_le", Instant.class),
                 row.get("revoque_par", String.class), row.get("motif_revocation", String.class),
-                row.get("empreinte", String.class), row.get("revision", Long.class));
+                row.get("empreinte", String.class), row.get("revision", Long.class), row.get("gabarit", Integer.class));
     }
 
     private static DocumentCertification avecRevision(DocumentCertification d, long revision) {
         return new DocumentCertification(d.id(), d.code(), d.type(), d.coursId(), d.numero(), d.formationTitre(),
                 d.institutionId(), d.titulaireId(), d.titulaireNom(), d.moyenne(), d.seuil(), d.etatEmetteur(),
                 d.emisLe(), d.emisPar(), d.etat(), d.revoqueLe(), d.revoquePar(), d.motifRevocation(), d.empreinte(),
-                revision);
+                revision, d.gabarit());
     }
 }

@@ -131,6 +131,9 @@ class CatalogueIntegrationTest {
     AccorderDroitUseCase droits;
 
     @Autowired
+    com.yowyob.teachingeducation.catalogue.application.port.out.ProgressionPort progressionM8;
+
+    @Autowired
     DatabaseClient base;
 
     WebTestClient client;
@@ -432,6 +435,24 @@ class CatalogueIntegrationTest {
                 .jsonPath("$.uniteId").isEqualTo(su[1])
                 .jsonPath("$.titre").isEqualTo("Introduction")
                 .jsonPath("$.lienLecture").value(l -> assertThat((String) l).startsWith("https://files.test/"));
+
+        // branchement réel M6 → M8 (ProgressionAcces) : l'unité obligatoire est terminée une fois ses
+        // 12 éléments consommés chez M8 ; un inconnu n'a rien terminé, et une version sans unité ne donne rien
+        java.util.Set<UUID> obligatoires = java.util.Set.of(UUID.fromString(su[1]));
+        UUID cours = UUID.fromString(coursId);
+        assertThat(progressionM8.aTermine("acheteur-l", cours, obligatoires, obligatoires).block()).isFalse();
+        // sans unité obligatoire : le droit actif suffit à l'attestation de suivi
+        assertThat(progressionM8.aTermine("acheteur-l", cours, java.util.Set.of(), obligatoires).block()).isTrue();
+        client.post().uri("/api/acces/unites/" + su[1] + "/progression/elements")
+                .headers(h -> h.setBearerAuth(jeton("acheteur-l")))
+                .bodyValue(Map.of("elements", java.util.stream.IntStream.rangeClosed(1, 12).boxed().toList()))
+                .exchange().expectStatus().isOk();
+        assertThat(progressionM8.aTermine("acheteur-l", cours, obligatoires, obligatoires).block()).isTrue();
+        assertThat(progressionM8.aTermine("identifiant-invente", cours, obligatoires, obligatoires).block()).isFalse();
+        assertThat(progressionM8.aTermine("identifiant-invente", cours, java.util.Set.of(), obligatoires).block())
+                .isFalse();
+        assertThat(progressionM8.aTermine("acheteur-l", cours, java.util.Set.of(), java.util.Set.of()).block())
+                .isFalse();
 
         // retrait du cours : le détenteur garde sa lecture
         post("admin-p", "/api/catalogue/moderation/cours/" + coursId + "/retrait", Map.of("motif", "Signalement"))

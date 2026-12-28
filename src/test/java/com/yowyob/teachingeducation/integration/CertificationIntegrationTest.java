@@ -119,7 +119,7 @@ class CertificationIntegrationTest {
         ProgressionPort progressionDeTest() {
             return new ProgressionPort() {
                 @Override
-                public Mono<Boolean> aTermine(String apprenantId, UUID coursId, Set<UUID> unites) {
+                public Mono<Boolean> aTermine(String apprenantId, UUID coursId, Set<UUID> obligatoires, Set<UUID> unites) {
                     return Mono.just(apprenantId.startsWith("fini-"));
                 }
             };

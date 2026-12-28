@@ -1,9 +1,8 @@
 package com.yowyob.teachingeducation.catalogue.adapter.out.acces;
 
-import com.yowyob.teachingeducation.acces.application.port.in.SuivreProgressionUseCase;
+import com.yowyob.teachingeducation.acces.application.port.in.LireSuiviInterneUseCase;
+import com.yowyob.teachingeducation.acces.application.port.in.LireSuiviInterneUseCase.SuiviUnite;
 import com.yowyob.teachingeducation.catalogue.application.port.out.ProgressionPort;
-import com.yowyob.teachingeducation.shared.web.Erreurs;
-import java.math.BigDecimal;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
@@ -11,27 +10,30 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
- * Progression lue chez M8 par son port d'entrée : une unité est terminée quand sa progression atteint
- * 100 % (éléments consommés ou téléchargement accepté). Une unité que M8 ne connaît pas, ou dont il
- * refuse la lecture à l'appelant, compte comme non terminée.
+ * Progression lue chez M8 par sa lecture interne (sans contrôle de l'appelant : l'administrateur qui
+ * délivre n'a pas le droit de lire l'unité). Une unité est terminée quand M8 la donne à 100 %
+ * (éléments consommés ou téléchargement accepté) ; une unité que M8 ne connaît pas n'est pas suivie.
  */
 @Component
 class ProgressionAcces implements ProgressionPort {
 
-    private final SuivreProgressionUseCase progression;
+    private final LireSuiviInterneUseCase suivi;
 
-    ProgressionAcces(SuivreProgressionUseCase progression) {
-        this.progression = progression;
+    ProgressionAcces(LireSuiviInterneUseCase suivi) {
+        this.suivi = suivi;
     }
 
     @Override
-    public Mono<Boolean> aTermine(String apprenantId, UUID coursId, Set<UUID> unites) {
-        return Flux.fromIterable(unites)
-                .concatMap(unite -> progression.progressionUnite(apprenantId, unite.toString())
-                        .map(vue -> vue.progression() != null && vue.progression().compareTo(BigDecimal.ONE) >= 0)
-                        .onErrorResume(Erreurs.RessourceIntrouvable.class, e -> Mono.just(false))
-                        .onErrorResume(Erreurs.AccesRefuse.class, e -> Mono.just(false))
-                        .defaultIfEmpty(false))
-                .all(Boolean::booleanValue);
+    public Mono<Boolean> aTermine(String apprenantId, UUID coursId, Set<UUID> obligatoires, Set<UUID> unites) {
+        if (!obligatoires.isEmpty()) {
+            return suivis(apprenantId, obligatoires).collectList()
+                    .map(liste -> liste.size() == obligatoires.size() && liste.stream().allMatch(SuiviUnite::terminee));
+        }
+        // Flux.empty().any(...) vaut faux : une version sans unité ne donne rien.
+        return suivis(apprenantId, unites).any(s -> s.droitActif() || s.commencee());
+    }
+
+    private Flux<SuiviUnite> suivis(String apprenantId, Set<UUID> unites) {
+        return Flux.fromIterable(unites).concatMap(u -> suivi.suivi(apprenantId, u.toString()));
     }
 }
