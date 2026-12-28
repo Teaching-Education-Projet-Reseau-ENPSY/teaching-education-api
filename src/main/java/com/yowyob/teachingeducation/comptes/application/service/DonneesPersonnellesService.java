@@ -118,10 +118,6 @@ public class DonneesPersonnellesService implements GererDonneesPersonnellesUseCa
     }
 
     private Mono<UtilisateurCourant> comptePublic() {
-        return contexte.utilisateur().flatMap(moi -> autorisations.appartenancesDe(moi.id()).hasElements()
-                .flatMap(campus -> campus
-                        ? Mono.error(new Erreurs.AccesRefuse("COMPTE_CAMPUS",
-                                "Ces données relèvent de votre campus : adressez-vous à son administrateur."))
-                        : Mono.just(moi)));
+        return ComptePublic.courant(contexte, autorisations);
     }
 }

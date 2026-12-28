@@ -10,9 +10,12 @@ import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
+import com.yowyob.teachingeducation.comptes.application.port.in.TraiterExportsUseCase;
 import com.yowyob.teachingeducation.comptes.application.port.in.TraiterSuppressionsUseCase;
+import com.yowyob.teachingeducation.comptes.application.port.out.ExportRepositoryPort;
 import com.yowyob.teachingeducation.comptes.application.port.out.SuppressionRepositoryPort;
 import com.yowyob.teachingeducation.comptes.application.port.out.VersementsEnCoursPort;
+import com.yowyob.teachingeducation.comptes.domain.ExportDonnees;
 import com.yowyob.teachingeducation.kernel.KernelClientProperties;
 import com.yowyob.teachingeducation.shared.autorisation.application.port.in.GererAutorisationsUseCase;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
@@ -20,6 +23,9 @@ import com.yowyob.teachingeducation.shared.securite.SecuriteConfiguration;
 import com.yowyob.teachingeducation.shared.securite.SecuriteProperties;
 import com.yowyob.teachingeducation.shared.web.ApiExceptionHandler;
 import com.yowyob.teachingeducation.shared.web.ErreurApi;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -29,6 +35,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -55,7 +63,8 @@ import reactor.core.publisher.Mono;
 
 /**
  * Module comptes sur une vraie base (contrat docs/contrats/comptes.yaml) : GET /api/comptes/moi et
- * consentements, refus des comptes campus, unicité d'un consentement par version.
+ * consentements, refus des comptes campus, unicité d'un consentement par version, suppression du
+ * compte et export des données.
  */
 @Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
@@ -122,6 +131,12 @@ class ComptesIntegrationTest {
 
     @Autowired
     SuppressionRepositoryPort depotSuppressions;
+
+    @Autowired
+    ExportRepositoryPort depotExports;
+
+    @Autowired
+    TraiterExportsUseCase traitementsExports;
 
     WebTestClient client;
     String moi;
@@ -342,6 +357,171 @@ class ComptesIntegrationTest {
         client.get().uri("/api/comptes/moi").headers(h -> h.setBearerAuth(jeton(moi)))
                 .exchange().expectStatus().isForbidden()
                 .expectBody().jsonPath("$.code").isEqualTo("COMPTE_SUPPRIME");
+    }
+
+    // ----- Export des données (CU02, étapes 3-4) -----
+
+    private WebTestClient.ResponseSpec demanderExport(String utilisateur) {
+        return client.post().uri("/api/comptes/moi/exports").headers(h -> h.setBearerAuth(jeton(utilisateur)))
+                .exchange();
+    }
+
+    /** La production est en tâche de fond : on attend que l'export quitte EN_PREPARATION. */
+    private Map<?, ?> attendreExport(String utilisateur, String exportId) {
+        Instant limite = Instant.now().plusSeconds(15);
+        while (true) {
+            Map<?, ?> export = client.get().uri("/api/comptes/moi/exports/" + exportId)
+                    .headers(h -> h.setBearerAuth(jeton(utilisateur)))
+                    .exchange().expectStatus().isOk().expectBody(Map.class).returnResult().getResponseBody();
+            if (!"EN_PREPARATION".equals(export.get("etat")) || Instant.now().isAfter(limite)) {
+                return export;
+            }
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
+    private String exportPret(String utilisateur) {
+        Map<?, ?> demande = demanderExport(utilisateur).expectStatus().isAccepted()
+                .expectBody(Map.class).returnResult().getResponseBody();
+        assertThat(demande.get("etat")).isEqualTo("EN_PREPARATION");
+        String id = demande.get("id").toString();
+        assertThat(attendreExport(utilisateur, id).get("etat")).isEqualTo("PRET");
+        return id;
+    }
+
+    private String lien(String utilisateur, String exportId) {
+        return client.get().uri("/api/comptes/moi/exports/" + exportId + "/lien")
+                .headers(h -> h.setBearerAuth(jeton(utilisateur)))
+                .exchange().expectStatus().isOk().expectBody(Map.class).returnResult().getResponseBody()
+                .get("url").toString();
+    }
+
+    private static Map<String, String> fichiersDe(byte[] zip) throws IOException {
+        Map<String, String> fichiers = new java.util.LinkedHashMap<>();
+        try (ZipInputStream entree = new ZipInputStream(new ByteArrayInputStream(zip), StandardCharsets.UTF_8)) {
+            for (ZipEntry e = entree.getNextEntry(); e != null; e = entree.getNextEntry()) {
+                fichiers.put(e.getName(), new String(entree.readAllBytes(), StandardCharsets.UTF_8));
+            }
+        }
+        return fichiers;
+    }
+
+    @Test
+    void lExportEstProduitPuisTelechargeParUnLienSigneSansJeton() throws IOException {
+        consentir(moi, politique("2026-12")).expectStatus().isCreated();
+        String id = exportPret(moi);
+
+        String url = lien(moi, id);
+        assertThat(url).startsWith("http://localhost:" + port + "/api/public/comptes/exports/" + id + "/archive?");
+        byte[] zip = client.get().uri(java.net.URI.create(url)).exchange()
+                .expectStatus().isOk()
+                .expectHeader().contentType("application/zip")
+                .expectHeader().valueMatches("Content-Disposition", "attachment;.*mes-donnees-teaching-education\\.zip.*")
+                .expectHeader().valueEquals("Cache-Control", "no-store")
+                .expectBody(byte[].class).returnResult().getResponseBody();
+
+        Map<String, String> fichiers = fichiersDe(zip);
+        assertThat(fichiers).containsKeys("LISEZMOI.txt", "compte.json", "consentements.json");
+        assertThat(fichiers.get("compte.json")).contains(moi + "@exemple.test");
+        assertThat(fichiers.get("consentements.json")).contains("2026-12");
+        client.get().uri("/api/comptes/moi/exports").headers(h -> h.setBearerAuth(jeton(moi)))
+                .exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$.total").isEqualTo(1)
+                .jsonPath("$.elements[0].id").isEqualTo(id)
+                .jsonPath("$.elements[0].tailleOctets").isEqualTo(zip.length);
+    }
+
+    @Test
+    void unLienFalsifieOuLExportDUnAutreSontRefuses() {
+        String id = exportPret(moi);
+        String url = lien(moi, id);
+
+        client.get().uri(java.net.URI.create(url.replaceAll("signature=[^&]+", "signature=faux"))).exchange()
+                .expectStatus().isNotFound()
+                .expectBody().jsonPath("$.code").isEqualTo("RESSOURCE_INTROUVABLE");
+        client.get().uri(java.net.URI.create(url.replaceAll("expire=\\d+", "expire=9999999999"))).exchange()
+                .expectStatus().isNotFound();
+        String autre = "public-" + UUID.randomUUID();
+        client.get().uri("/api/comptes/moi/exports/" + id + "/lien").headers(h -> h.setBearerAuth(jeton(autre)))
+                .exchange().expectStatus().isNotFound();
+    }
+
+    @Test
+    void uneSeuleDemandeEnPreparationParUtilisateur() {
+        String u = "public-" + UUID.randomUUID();
+        Instant maintenant = Instant.now().truncatedTo(ChronoUnit.MICROS);
+
+        assertThat(depotExports.inserer(ExportDonnees.demande(u, maintenant)).block()).isTrue();
+        assertThat(depotExports.inserer(ExportDonnees.demande(u, maintenant)).block()).isFalse();
+        demanderExport(u).expectStatus().isEqualTo(HttpStatus.CONFLICT)
+                .expectBody().jsonPath("$.code").isEqualTo("EXPORT_EN_COURS");
+        assertThat(depotExports.inserer(ExportDonnees.demande("public-" + UUID.randomUUID(), maintenant)).block())
+                .isTrue();
+    }
+
+    @Test
+    void lesEtatsNonTelechargeablesDonnent409Et410() {
+        String u = "public-" + UUID.randomUUID();
+        Instant ancien = Instant.now().minus(Duration.ofDays(10)).truncatedTo(ChronoUnit.MICROS);
+        ExportDonnees enCours = ExportDonnees.demande(u, Instant.now().truncatedTo(ChronoUnit.MICROS));
+        depotExports.inserer(enCours).block();
+        client.get().uri("/api/comptes/moi/exports/" + enCours.id() + "/lien").headers(h -> h.setBearerAuth(jeton(u)))
+                .exchange().expectStatus().isEqualTo(HttpStatus.CONFLICT)
+                .expectBody().jsonPath("$.code").isEqualTo("EXPORT_NON_PRET");
+
+        // Préparation interrompue (redémarrage) : le nettoyage la met en échec.
+        base.sql("UPDATE comptes_export SET demande_le = :le WHERE id = :id")
+                .bind("le", ancien).bind("id", enCours.id()).then().block();
+        traitementsExports.nettoyer().block();
+        client.get().uri("/api/comptes/moi/exports/" + enCours.id() + "/lien").headers(h -> h.setBearerAuth(jeton(u)))
+                .exchange().expectStatus().isEqualTo(HttpStatus.CONFLICT)
+                .expectBody().jsonPath("$.code").isEqualTo("EXPORT_ECHEC");
+
+        // Archive échue : présentée EXPIRE, lien 410, puis supprimée par le nettoyage.
+        String id = exportPret(u);
+        base.sql("UPDATE comptes_export SET disponible_jusqu_au = :le WHERE id = :id")
+                .bind("le", Instant.now().minusSeconds(1)).bind("id", UUID.fromString(id)).then().block();
+        client.get().uri("/api/comptes/moi/exports/" + id).headers(h -> h.setBearerAuth(jeton(u)))
+                .exchange().expectStatus().isOk().expectBody().jsonPath("$.etat").isEqualTo("EXPIRE");
+        client.get().uri("/api/comptes/moi/exports/" + id + "/lien").headers(h -> h.setBearerAuth(jeton(u)))
+                .exchange().expectStatus().isEqualTo(HttpStatus.GONE)
+                .expectBody().jsonPath("$.code").isEqualTo("EXPORT_EXPIRE");
+        traitementsExports.nettoyer().block();
+        assertThat(archives(u)).isZero();
+    }
+
+    @Test
+    void laSuppressionDuCompteSupprimeSesArchives() {
+        String id = exportPret(moi);
+        String url = lien(moi, id);
+        assertThat(archives(moi)).isEqualTo(1);
+
+        supprimer(moi, Map.of("confirmation", "SUPPRIMER")).expectStatus().isOk();
+
+        assertThat(archives(moi)).isZero();
+        client.get().uri(java.net.URI.create(url)).exchange().expectStatus().isNotFound();
+        demanderExport(moi).expectStatus().isForbidden()
+                .expectBody().jsonPath("$.code").isEqualTo("COMPTE_SUPPRIME");
+    }
+
+    @Test
+    void unCompteCampusNePeutPasExporterParCetteRoute() {
+        String etudiant = "etudiant-" + UUID.randomUUID();
+        autorisations.attribuer(UUID.randomUUID(), etudiant, RoleCampus.ETUDIANT).block();
+
+        demanderExport(etudiant).expectStatus().isForbidden()
+                .expectBody().jsonPath("$.code").isEqualTo("COMPTE_CAMPUS");
+        client.post().uri("/api/comptes/moi/exports").exchange().expectStatus().isUnauthorized();
+    }
+
+    private Long archives(String utilisateur) {
+        return base.sql("SELECT count(*) AS n FROM comptes_export_archive WHERE utilisateur_id = :u")
+                .bind("u", utilisateur).map(l -> l.get("n", Long.class)).one().block();
     }
 
     private static String jeton(String utilisateur) {
