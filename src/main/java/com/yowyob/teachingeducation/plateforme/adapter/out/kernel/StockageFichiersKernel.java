@@ -20,9 +20,8 @@ class StockageFichiersKernel implements StockageFichiersPort {
 
     @Override
     public Mono<String> lienSigne(String kernelFileId, Duration duree, KernelAppel appel) {
-        long secondes = Math.max(1, Math.min(duree.toSeconds(), 15 * 60));
-        String chemin = "/" + kernelFileId + "/signed-url?ttlSeconds=" + secondes;
-        return fichiers.get(chemin, Map.class, appel).map(StockageFichiersKernel::urlDepuis);
+        // Le Kernel n'accepte aucun paramètre de durée : ttlSeconds est ignoré, la durée est la sienne.
+        return fichiers.get("/" + kernelFileId + "/signed-url", Map.class, appel).map(StockageFichiersKernel::urlDepuis);
     }
 
     @Override
@@ -31,11 +30,9 @@ class StockageFichiersKernel implements StockageFichiersPort {
     }
 
     private static String urlDepuis(Map<?, ?> corps) {
-        for (String champ : new String[] {"url", "signedUrl", "href", "link"}) {
-            Object v = corps.get(champ);
-            if (v != null && !String.valueOf(v).isBlank()) {
-                return String.valueOf(v);
-            }
+        Object url = corps == null ? null : corps.get("url");
+        if (url != null && !String.valueOf(url).isBlank()) {
+            return String.valueOf(url);
         }
         throw new IllegalStateException("Le core FILE n'a pas renvoyé d'URL signée.");
     }
