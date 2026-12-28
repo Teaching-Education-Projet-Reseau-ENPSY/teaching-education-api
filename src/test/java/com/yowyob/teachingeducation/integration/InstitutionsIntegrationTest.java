@@ -179,6 +179,12 @@ class InstitutionsIntegrationTest {
                 }
 
                 @Override
+                public Mono<String> livrerParAdresse(String recipientAddress, ModeleNotification modele,
+                        String titre, String corps, Map<String, String> variables) {
+                    return Mono.just("deliv-addr-" + recipientAddress.hashCode());
+                }
+
+                @Override
                 public Mono<TicketTempsReel> ticketTempsReel(KernelAppel appel, String organisationKernelId) {
                     return Mono.just(new TicketTempsReel("wss://kernel.test/realtime",
                             Instant.parse("2026-12-28T12:00:00Z")));

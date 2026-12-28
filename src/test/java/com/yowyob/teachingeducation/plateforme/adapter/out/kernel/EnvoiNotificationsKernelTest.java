@@ -133,10 +133,93 @@ class EnvoiNotificationsKernelTest {
         }
     }
 
+    // ---------------------------------------------------------------- livrerParAdresse
+
+    @Test
+    void livrerParAdresseEnvoieRecipientAddressEtCanalEmail() throws Exception {
+        String adresse = "invite@exemple.test";
+        String deliveryId = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+        try (FauxKernelHttp kernel = new FauxKernelHttp(appel ->
+                FauxKernelHttp.enveloppe(livraisonParAdresse(deliveryId, adresse)))) {
+            EnvoiNotificationsKernel envoi = new EnvoiNotificationsKernel(
+                    new NotificationKernelClient(kernel.webClient()));
+
+            StepVerifier.create(envoi.livrerParAdresse(adresse, ModeleNotification.INVITATION_MEMBRE,
+                            "Invitation campus", "Rejoignez notre campus ISL",
+                            Map.of("lienInvitation", "https://campus.test/invite/tok")))
+                    .expectNext(deliveryId)
+                    .verifyComplete();
+
+            assertThat(kernel.appels()).singleElement().satisfies(appel -> {
+                assertThat(appel.chemin()).isEqualTo("/api/notifications/deliveries");
+                JsonNode corps = JSON.readTree(appel.corps());
+                // recipientAddress à la place de recipientUserId
+                assertThat(corps.get("recipientAddress").asString()).isEqualTo(adresse);
+                assertThat(corps.has("recipientUserId")).isFalse();
+                // canal fixé EMAIL
+                assertThat(corps.get("channel").asString()).isEqualTo("EMAIL");
+                assertThat(corps.get("subject").asString()).isEqualTo("Invitation campus");
+                assertThat(corps.get("body").asString()).isEqualTo("Rejoignez notre campus ISL");
+                assertThat(corps.get("templateCode").asString()).isEqualTo("INVITATION_MEMBRE");
+                assertThat(corps.get("variables").get("lienInvitation").asString())
+                        .isEqualTo("https://campus.test/invite/tok");
+            });
+        }
+    }
+
+    @Test
+    void livrerParAdresse_corpsVideUtiliseLeTitre() throws Exception {
+        String adresse = "invite2@exemple.test";
+        String deliveryId = "dddddddd-0000-0000-0000-000000000001";
+        try (FauxKernelHttp kernel = new FauxKernelHttp(appel ->
+                FauxKernelHttp.enveloppe(livraisonParAdresse(deliveryId, adresse)))) {
+            EnvoiNotificationsKernel envoi = new EnvoiNotificationsKernel(
+                    new NotificationKernelClient(kernel.webClient()));
+
+            StepVerifier.create(envoi.livrerParAdresse(adresse, ModeleNotification.INVITATION_MEMBRE,
+                            "Invitation campus", null, Map.of()))
+                    .expectNext(deliveryId)
+                    .verifyComplete();
+
+            assertThat(kernel.appels()).singleElement().satisfies(appel -> {
+                JsonNode corps = JSON.readTree(appel.corps());
+                assertThat(corps.get("body").asString()).isEqualTo("Invitation campus");
+            });
+        }
+    }
+
+    @Test
+    void livrerParAdresse_variablesNullesDonneObjetVide() throws Exception {
+        String adresse = "invite3@exemple.test";
+        String deliveryId = "eeeeeeee-0000-0000-0000-000000000002";
+        try (FauxKernelHttp kernel = new FauxKernelHttp(appel ->
+                FauxKernelHttp.enveloppe(livraisonParAdresse(deliveryId, adresse)))) {
+            EnvoiNotificationsKernel envoi = new EnvoiNotificationsKernel(
+                    new NotificationKernelClient(kernel.webClient()));
+
+            StepVerifier.create(envoi.livrerParAdresse(adresse, ModeleNotification.INVITATION_MEMBRE,
+                            "Invitation", "Corps", null))
+                    .expectNext(deliveryId)
+                    .verifyComplete();
+
+            assertThat(kernel.appels()).singleElement().satisfies(appel -> {
+                JsonNode corps = JSON.readTree(appel.corps());
+                assertThat(corps.get("variables").isEmpty()).isTrue();
+            });
+        }
+    }
+
     private static String livraison(String id, String canal) {
         return """
                 {"id":"%s","recipientUserId":"%s","channel":"%s","templateCode":"INVITATION_MEMBRE",\
                 "subject":"Invitation","body":"Rejoignez le campus","status":"QUEUED"}
                 """.formatted(id, DESTINATAIRE, canal);
+    }
+
+    private static String livraisonParAdresse(String id, String adresse) {
+        return """
+                {"id":"%s","recipientAddress":"%s","channel":"EMAIL","templateCode":"INVITATION_MEMBRE",\
+                "subject":"Invitation campus","body":"Rejoignez notre campus ISL","status":"QUEUED"}
+                """.formatted(id, adresse);
     }
 }
