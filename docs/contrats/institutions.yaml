@@ -343,11 +343,12 @@ components:
         modifieeLe: { type: string, format: date-time }
     InstitutionResumeReponse:
       type: object
-      required: [nom, code, badgeVerifie]
+      required: [nom, code, badgeVerifie, organisationKernelId]
       properties:
         nom: { type: string }
         code: { type: string }
         badgeVerifie: { type: boolean }
+        organisationKernelId: { type: string, nullable: true }
     TransitionInstitutionReponse:
       type: object
       properties:
