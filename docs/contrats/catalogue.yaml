@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Module catalogue — cours, publication et catalogue public (M6)
-  version: 1.2.0
+  version: 1.3.0
   description: |
     M6, catalogue : cours, modération, recherche et reconnaissance des cours publics (la certification
     est décrite dans `certification.yaml`).
@@ -45,6 +45,7 @@ tags:
   - name: Catalogue — campus
   - name: Catalogue — modération
   - name: Catalogue — reconnaissance
+  - name: Catalogue — lecture
 paths:
   # ------------------------------------------------------------------ public (sans jeton)
   /api/public/catalogue/cours:
@@ -568,6 +569,46 @@ paths:
         '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
         '409': { $ref: '#/components/responses/Conflit' }
         '422': { $ref: '#/components/responses/RegleMetier' }
+  # ------------------------------------------------------------------ lecture (TE-08-10)
+  /api/catalogue/lecture/unites/{uniteId}:
+    parameters:
+      - $ref: '#/components/parameters/UniteId'
+      - $ref: '#/components/parameters/InstitutionFacultative'
+    get:
+      tags: [Catalogue — lecture]
+      summary: Lire une unité (achat, inscription, classe, co-formateur ou son propre cours)
+      description: |
+        Le droit est décidé par le module acces (M8). Le contenu est celui de la plus récente version
+        publiée une fois qui contient l'unité : un cours retiré reste lisible par ses détenteurs. Un
+        fichier est servi par un lien de lecture signé (15 minutes au plus). Unité d'un cours de campus :
+        en-tête `X-Institution-Id`.
+      responses:
+        '200':
+          description: L'unité et son contenu
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  uniteId: { type: string, format: uuid }
+                  coursId: { type: string, format: uuid }
+                  version: { type: integer }
+                  institutionId: { type: string, format: uuid, nullable: true }
+                  titre: { type: string }
+                  type: { $ref: '#/components/schemas/TypeUnite' }
+                  telechargeable: { type: boolean }
+                  nombreElements: { type: integer, nullable: true }
+                  texte: { type: string, nullable: true }
+                  url: { type: string, nullable: true }
+                  fichierId: { type: string, format: uuid, nullable: true }
+                  lienLecture: { type: string, nullable: true }
+        '403':
+          description: Lecture refusée ; `code` porte le motif de M8 (AUCUN_DROIT_ACTIF, COMPTE_NON_ACTIF, CAMPUS_NON_LISIBLE…)
+          content:
+            application/json:
+              schema: { $ref: './exemple.yaml#/components/schemas/ErreurApi' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+
   # ------------------------------------------------------------------ reconnaissance (TE-15-01..04)
   /api/catalogue/cours/{coursId}/reconnaissance:
     parameters:

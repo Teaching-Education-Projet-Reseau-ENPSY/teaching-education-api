@@ -266,9 +266,37 @@ final class FauxDepot implements CoursRepositoryPort {
                         .map(u -> {
                             Cours c = cours.get(v.coursId());
                             return new UniteCatalogue(u.id(), c.id(), v.numero(), c.institutionId(), c.auteurId(),
-                                    u.type(), u.obligatoire(), u.apercu(), u.nombreElements());
+                                    u.type(), u.obligatoire(), u.apercu(), u.nombreElements(), u.telechargeable());
                         }))
                 .findFirst().map(Mono::just).orElse(Mono.empty());
+    }
+
+    @Override
+    public Flux<UniteCatalogue> unitesDuCours(UUID coursId) {
+        return Flux.fromStream(versions.getOrDefault(coursId, List.of()).stream()
+                .filter(v -> v.etat() == EtatVersion.PUBLIE || v.etat() == EtatVersion.REMPLACEE
+                        || v.etat() == EtatVersion.RETIRE)
+                .max(Comparator.comparingInt(VersionCours::numero)).stream()
+                .flatMap(v -> v.sections().stream().flatMap(s -> s.unites().stream()).map(u -> {
+                    Cours c = cours.get(coursId);
+                    return new UniteCatalogue(u.id(), c.id(), v.numero(), c.institutionId(), c.auteurId(),
+                            u.type(), u.obligatoire(), u.apercu(), u.nombreElements(), u.telechargeable());
+                })));
+    }
+
+    @Override
+    public Mono<com.yowyob.teachingeducation.catalogue.application.port.in.LireUniteUseCase.UniteLue> uniteALire(
+            UUID uniteId) {
+        return unite(uniteId).map(uc -> {
+            VersionCours v = versions.get(uc.coursId()).stream().filter(x -> x.numero() == uc.numero()).findFirst()
+                    .orElseThrow();
+            var u = v.unite(uniteId).orElseThrow();
+            var contenu = u.contenu();
+            return new com.yowyob.teachingeducation.catalogue.application.port.in.LireUniteUseCase.UniteLue(u.id(),
+                    uc.coursId(), uc.numero(), uc.institutionId(), u.titre(), u.type(), u.telechargeable(),
+                    u.nombreElements(), contenu == null ? null : contenu.texte(), contenu == null ? null : contenu.url(),
+                    contenu == null ? null : contenu.fichierId(), null);
+        });
     }
 
     // ------------------------------------------------------------------ aides de test

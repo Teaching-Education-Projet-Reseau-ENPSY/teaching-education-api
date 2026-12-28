@@ -5,6 +5,7 @@ import com.yowyob.teachingeducation.catalogue.application.port.out.CoursReposito
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /** Unités du catalogue pour les autres modules (voir {@link ConsulterUnitesUseCase}). */
@@ -21,5 +22,11 @@ public class UnitesService implements ConsulterUnitesUseCase {
     @Transactional(readOnly = true)
     public Mono<UniteCatalogue> trouverUnite(UUID uniteId) {
         return uniteId == null ? Mono.empty() : depot.unite(uniteId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Flux<UniteCatalogue> unitesDuCours(UUID coursId) {
+        return coursId == null ? Flux.empty() : depot.unitesDuCours(coursId);
     }
 }

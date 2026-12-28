@@ -1,6 +1,7 @@
 package com.yowyob.teachingeducation.catalogue.application.port.out;
 
 import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterUnitesUseCase.UniteCatalogue;
+import com.yowyob.teachingeducation.catalogue.application.port.in.LireUniteUseCase;
 import com.yowyob.teachingeducation.catalogue.domain.BadgesCours;
 import com.yowyob.teachingeducation.catalogue.domain.CategorieUtilisee;
 import com.yowyob.teachingeducation.catalogue.domain.Cours;
@@ -96,6 +97,12 @@ public interface CoursRepositoryPort {
 
     /** Voir {@code ConsulterUnitesUseCase} : l'unité dans la plus récente version publiée une fois. */
     Mono<UniteCatalogue> unite(UUID uniteId);
+
+    /** Unités de la plus récente version publiée une fois du cours, dans l'ordre du plan. */
+    Flux<UniteCatalogue> unitesDuCours(UUID coursId);
+
+    /** Contenu de l'unité dans la plus récente version publiée une fois (sans lien de lecture). */
+    Mono<LireUniteUseCase.UniteLue> uniteALire(UUID uniteId);
 
     /** Cours publics dont la dernière version attend la modération, de la plus ancienne soumission à la plus récente. */
     Flux<ResumeCours> publicsEnRevue(PageDemandee page);

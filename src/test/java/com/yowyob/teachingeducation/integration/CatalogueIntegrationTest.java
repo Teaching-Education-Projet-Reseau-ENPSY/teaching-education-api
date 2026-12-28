@@ -45,6 +45,9 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import com.yowyob.teachingeducation.acces.application.port.in.AccorderDroitUseCase;
+import com.yowyob.teachingeducation.acces.domain.OrigineDroit;
+import com.yowyob.teachingeducation.acces.domain.TypeCible;
 import org.springframework.transaction.NoTransactionException;
 import org.springframework.transaction.reactive.TransactionSynchronizationManager;
 import reactor.core.publisher.Mono;
@@ -123,6 +126,9 @@ class CatalogueIntegrationTest {
 
     @Autowired
     GererAutorisationsUseCase autorisations;
+
+    @Autowired
+    AccorderDroitUseCase droits;
 
     @Autowired
     DatabaseClient base;
@@ -395,6 +401,48 @@ class CatalogueIntegrationTest {
     }
 
     // ------------------------------------------------------------------ aides
+
+    @Test
+    void uneUniteAcheteeSeLitAvecLeDroitDuModuleAcces() {
+        String coursId = creerCours(vendeur, "Lecture " + UUID.randomUUID(), "PUBLIC_PAYANT");
+        String[] su = sectionEtVideo(vendeur, coursId);
+        put(vendeur, "/api/catalogue/cours/" + coursId + "/unites/" + su[1], Map.of("titre", "Introduction",
+                "type", "VIDEO", "obligatoire", true, "apercu", false, "nombreElements", 12)).expectStatus().isOk();
+        put(vendeur, "/api/catalogue/cours/" + coursId + "/unites/" + su[1] + "/contenu",
+                Map.of("fichierId", rattacherFichierPublic(vendeur))).expectStatus().isOk();
+        String chemin = "/api/catalogue/lecture/unites/" + su[1];
+
+        // jamais publiée : inconnue de tous, même de M8
+        lire("acheteur-l", chemin).expectStatus().isNotFound();
+
+        post(vendeur, "/api/catalogue/cours/" + coursId + "/soumission", null).expectStatus().isOk();
+        post("admin-p", "/api/catalogue/moderation/cours/" + coursId + "/publication", null).expectStatus().isOk();
+
+        // l'auteur lit son propre cours ; un visiteur sans droit reçoit le motif de M8
+        lire(vendeur, chemin).expectStatus().isOk().expectBody()
+                .jsonPath("$.version").isEqualTo(1)
+                .jsonPath("$.lienLecture").value(l -> assertThat((String) l).startsWith("https://files.test/"));
+        lire("acheteur-l", chemin).expectStatus().isForbidden()
+                .expectBody().jsonPath("$.code").isEqualTo("AUCUN_DROIT_ACTIF");
+
+        // droit d'achat créé par M8 (comme après un paiement confirmé) : la lecture est ouverte
+        droits.accorder(new AccorderDroitUseCase.AccorderDroitCommande("acheteur-l", TypeCible.UNITE, su[1], null,
+                OrigineDroit.ACHAT, "paiement-" + UUID.randomUUID(), null, null)).block();
+        lire("acheteur-l", chemin).expectStatus().isOk().expectBody()
+                .jsonPath("$.uniteId").isEqualTo(su[1])
+                .jsonPath("$.titre").isEqualTo("Introduction")
+                .jsonPath("$.lienLecture").value(l -> assertThat((String) l).startsWith("https://files.test/"));
+
+        // retrait du cours : le détenteur garde sa lecture
+        post("admin-p", "/api/catalogue/moderation/cours/" + coursId + "/retrait", Map.of("motif", "Signalement"))
+                .expectStatus().isOk();
+        lire("acheteur-l", chemin).expectStatus().isOk();
+        lire("acheteur-l", "/api/catalogue/lecture/unites/" + UUID.randomUUID()).expectStatus().isNotFound();
+    }
+
+    private WebTestClient.ResponseSpec lire(String utilisateur, String chemin) {
+        return client.get().uri(chemin).headers(h -> h.setBearerAuth(jeton(utilisateur))).exchange();
+    }
 
     private String creerCoursCompletAvecApercu(String auteur, String titre) {
         return creerCoursCompletAvecApercu(auteur, titre, "Informatique", "DEBUTANT");
