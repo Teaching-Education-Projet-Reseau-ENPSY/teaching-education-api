@@ -124,12 +124,20 @@ Toute modification d'une charge publiée se fait en **ajoutant** des champs, jam
 | `institutions.institution.retablie` | M3 | M3 (Kernel), M4, M5, M6, M8 (campus rouvert), M9 (notification) | `institution-retablie:<institutionId>:<depuis>` | institutionId, depuis |
 | `institutions.institution.revoquee` | M3 | M3 (Kernel), M4, M5, M6, M8 (fermeture définitive), M9 (notification) | `institution-revoquee:<institutionId>` | institutionId, motif, depuis |
 | `institutions.abonnement.etat_change` | M3 | M4, M5, M6, M8 (lecture seule, blocage) | `abonnement-etat:<abonnementId>:<etat>:<depuis>` | institutionId, etat (ACTIF, LECTURE_SEULE, BLOQUE, ANONYMISE), depuis |
+| `institutions.invitation.acceptee` | M3 (une seule fois, à l'acceptation par un compte Yowyob dont l'e-mail vérifié est l'e-mail invité) | M4 (si role = ETUDIANT : inscription au programme, qui publie `campus.inscription.creee`) | `invitation-acceptee:<invitationId>` | invitationId, institutionId, utilisateurId (sujet Yowyob du compte qui accepte), role (ETUDIANT, FORMATEUR, ADMINISTRATEUR), programmeVersionId (étudiant seulement, sinon absent), accepteeLe. **Proposé le 28/12/2026** (comptes campus par invitation) : l'acceptation répond sans attendre l'inscription ; une seconde acceptation est sans effet et ne republie rien |
 | `acces.droit.revoque` | M8 | M9 (notification) | `droit-revoque:<droitId>` | droitId, apprenantId, motif |
 
 **Ventes par séquestre (décisions des 25 et 27/12/2026, `docs/kernel/sequestre.md`).** Paiement
 définitif : M7 libère le séquestre aussitôt après `vente.paiement.confirme`. `vente.paiement.rembourse`
 ne sert qu'à un doublon, une panne ou un cours devenu indisponible (`COURS_INDISPONIBLE`, ajouté le
 28/12), détectés avant la libération. Aucun gel, donc aucun événement de gel.
+
+**Comptes campus par invitation (décision du 28/12/2026).** L'administrateur n'ouvre aucun compte
+Yowyob : M3 enregistre l'étudiant ou le membre en attente et envoie un lien d'invitation (usage unique,
+7 jours, lié à l'e-mail importé, seule l'empreinte du jeton est gardée). L'invité crée son compte chez
+Yowyob avec cet e-mail, ou se connecte, puis accepte : M3 attribue le rôle et publie
+`institutions.invitation.acceptee`. M4 crée alors l'inscription au programme ; les droits campus
+suivent par `campus.inscription.creee` (M8).
 
 **États qui vont et viennent** (suspendue / réactivée, suspendue / rétablie). Une suspension peut
 être levée puis reprise : la date `depuis` entre dans la clé pour que chaque changement soit un
