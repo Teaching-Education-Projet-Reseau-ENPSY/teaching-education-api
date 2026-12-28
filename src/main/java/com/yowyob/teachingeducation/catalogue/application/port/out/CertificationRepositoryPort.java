@@ -35,6 +35,9 @@ public interface CertificationRepositoryPort {
     Flux<ResultatPublie> derniersResultats(UUID institutionId, String programmeVersionId, String semestreId,
             String etudiantId);
 
+    /** Étudiants qui ont au moins un résultat publié pour cette version de programme. */
+    Flux<String> etudiantsAvecResultats(UUID institutionId, String programmeVersionId);
+
     Mono<RegleCertification> regle(UUID coursId, UUID institutionId, int numero);
 
     /** Insère la règle (révision 0) ou la met à jour ; renvoie la règle avec sa nouvelle révision. */

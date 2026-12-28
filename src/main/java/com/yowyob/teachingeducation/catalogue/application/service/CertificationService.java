@@ -107,9 +107,13 @@ public class CertificationService implements CertifierUseCase {
                     if (!x.regle().couvre(type)) {
                         return Flux.error(typeNonPrevu());
                     }
-                    return progression.ontTermine(coursId, obligatoires(x.cv().version()))
-                            .concatMap(apprenant -> moyenneSiReussi(x, type, apprenant)
-                                    .map(m -> new Eligible(apprenant, m.signum() < 0 ? null : m)));
+                    // M8 ne liste pas les apprenants d'un cours : les candidats sont les étudiants connus
+                    // par leurs résultats M5 ; tout autre titulaire se délivre nominativement (emettre).
+                    String programme = x.regle().programmeVersionId();
+                    Flux<String> candidats = programme == null ? Flux.empty()
+                            : depot.etudiantsAvecResultats(x.regle().institutionId(), programme);
+                    return candidats.concatMap(apprenant -> eligibilite(x, type, apprenant)
+                            .map(m -> new Eligible(apprenant, m.signum() < 0 ? null : m)));
                 });
     }
 

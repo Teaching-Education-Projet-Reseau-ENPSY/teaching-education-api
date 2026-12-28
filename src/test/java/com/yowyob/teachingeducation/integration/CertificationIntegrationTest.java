@@ -122,11 +122,6 @@ class CertificationIntegrationTest {
                 public Mono<Boolean> aTermine(String apprenantId, UUID coursId, Set<UUID> unites) {
                     return Mono.just(apprenantId.startsWith("fini-"));
                 }
-
-                @Override
-                public Flux<String> ontTermine(UUID coursId, Set<UUID> unites) {
-                    return Flux.just("fini-1", "fini-2");
-                }
             };
         }
     }

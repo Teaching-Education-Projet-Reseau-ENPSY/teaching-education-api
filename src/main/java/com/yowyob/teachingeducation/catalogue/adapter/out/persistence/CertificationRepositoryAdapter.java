@@ -93,6 +93,14 @@ class CertificationRepositoryAdapter implements CertificationRepositoryPort {
     // ------------------------------------------------------------------ règles
 
     @Override
+    public Flux<String> etudiantsAvecResultats(UUID institutionId, String programmeVersionId) {
+        return base.sql("SELECT DISTINCT etudiant_id FROM certification_resultat "
+                        + "WHERE institution_id = :i AND programme_version_id = :p ORDER BY etudiant_id")
+                .bind("i", institutionId).bind("p", programmeVersionId)
+                .map((row, meta) -> row.get("etudiant_id", String.class)).all();
+    }
+
+    @Override
     public Mono<RegleCertification> regle(UUID coursId, UUID institutionId, int numero) {
         return base.sql("SELECT * FROM certification_regle WHERE cours_id = :c AND institution_id = :i AND numero = :n")
                 .bind("c", coursId).bind("i", institutionId).bind("n", numero)

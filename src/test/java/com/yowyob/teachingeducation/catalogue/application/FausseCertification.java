@@ -51,6 +51,13 @@ final class FausseCertification implements CertificationRepositoryPort {
     }
 
     @Override
+    public Flux<String> etudiantsAvecResultats(UUID institutionId, String programmeVersionId) {
+        return Flux.fromStream(resultats.values().stream()
+                .filter(r -> r.institutionId().equals(institutionId) && r.programmeVersionId().equals(programmeVersionId))
+                .map(ResultatPublie::etudiantId).distinct().sorted());
+    }
+
+    @Override
     public Flux<ResultatPublie> derniersResultats(UUID institutionId, String programmeVersionId, String semestreId,
             String etudiantId) {
         Map<String, ResultatPublie> parSemestre = new LinkedHashMap<>();

@@ -335,11 +335,6 @@ class CertificationTest extends CatalogueTestBase {
         public Mono<Boolean> aTermine(String apprenantId, UUID coursId, Set<UUID> unites) {
             return Mono.just(termines.contains(apprenantId));
         }
-
-        @Override
-        public Flux<String> ontTermine(UUID coursId, Set<UUID> unites) {
-            return Flux.fromIterable(termines);
-        }
     }
 
     static final class FaussesNotifications implements NotificationsPort {
