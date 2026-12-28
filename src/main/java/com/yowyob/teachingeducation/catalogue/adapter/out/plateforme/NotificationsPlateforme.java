@@ -25,8 +25,12 @@ class NotificationsPlateforme implements NotificationsPort {
 
     @Override
     public Mono<Void> notifier(String destinataireId, UUID institutionId, Sujet sujet, String titre, String corps) {
-        ModeleNotification modele = sujet == Sujet.COURS_SOUMIS ? ModeleNotification.COURS_SOUMIS
-                : ModeleNotification.COURS_DECIDE;
+        ModeleNotification modele = switch (sujet) {
+            case COURS_SOUMIS -> ModeleNotification.COURS_SOUMIS;
+            case COURS_DECIDE -> ModeleNotification.COURS_DECIDE;
+            case DOCUMENT_DELIVRE -> ModeleNotification.DOCUMENT_DELIVRE;
+            case RECONNAISSANCE_DECIDEE -> ModeleNotification.RECONNAISSANCE_DECIDEE;
+        };
         return notifier.envoyer(new EnvoyerNotificationCommande(destinataireId, institutionId, modele,
                 couper(titre, TITRE_MAX), couper(corps, CORPS_MAX), Map.of())).then();
     }

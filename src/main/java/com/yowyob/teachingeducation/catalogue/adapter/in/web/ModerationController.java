@@ -1,5 +1,6 @@
 package com.yowyob.teachingeducation.catalogue.adapter.in.web;
 
+import com.yowyob.teachingeducation.catalogue.application.port.in.LireContenusUseCase;
 import com.yowyob.teachingeducation.catalogue.application.port.in.ModererCoursUseCase;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -30,9 +31,11 @@ import reactor.core.publisher.Mono;
 public class ModerationController {
 
     private final ModererCoursUseCase moderation;
+    private final LireContenusUseCase contenus;
 
-    public ModerationController(ModererCoursUseCase moderation) {
+    public ModerationController(ModererCoursUseCase moderation, LireContenusUseCase contenus) {
         this.moderation = moderation;
+        this.contenus = contenus;
     }
 
     @GetMapping("/cours")
@@ -50,9 +53,11 @@ public class ModerationController {
     }
 
     @GetMapping("/cours/{coursId}")
-    @Operation(summary = "Examiner la version en revue, contenus compris")
+    @Operation(summary = "Examiner la version en revue, contenus compris, avec un lien de lecture de 15 minutes par "
+            + "fichier")
     public Mono<CoursReponse> examiner(@PathVariable UUID coursId) {
-        return moderation.examiner(coursId).map(CoursReponse::de);
+        return moderation.examiner(coursId)
+                .flatMap(d -> contenus.liensDeLecture(d).map(liens -> CoursReponse.de(d, liens)));
     }
 
     @PostMapping("/cours/{coursId}/publication")

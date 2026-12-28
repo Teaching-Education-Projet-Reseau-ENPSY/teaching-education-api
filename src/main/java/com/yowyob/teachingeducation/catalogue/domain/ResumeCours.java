@@ -9,7 +9,15 @@ import java.util.UUID;
  */
 public record ResumeCours(UUID coursId, String auteurId, UUID institutionId, ModeDiffusion diffusion, int numero,
         EtatVersion etat, String titre, String description, String langue, Instant creeLe, Instant publieeLe,
-        String categorie, Niveau niveau, Instant soumiseLe) {
+        String categorie, Niveau niveau, Instant soumiseLe, boolean reconnue, boolean certifiante) {
+
+    /** Sans badges. */
+    public ResumeCours(UUID coursId, String auteurId, UUID institutionId, ModeDiffusion diffusion, int numero,
+            EtatVersion etat, String titre, String description, String langue, Instant creeLe, Instant publieeLe,
+            String categorie, Niveau niveau, Instant soumiseLe) {
+        this(coursId, auteurId, institutionId, diffusion, numero, etat, titre, description, langue, creeLe, publieeLe,
+                categorie, niveau, soumiseLe, false, false);
+    }
 
     /** Sans descriptif de recherche ni date de soumission. */
     public ResumeCours(UUID coursId, String auteurId, UUID institutionId, ModeDiffusion diffusion, int numero,
