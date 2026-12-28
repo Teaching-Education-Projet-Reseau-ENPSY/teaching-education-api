@@ -12,11 +12,11 @@ public final class ResumeReponse {
 
     /** Catalogue public : ni auteur, ni institution. Le prix vient du module vente. */
     public record Publique(UUID id, String diffusion, int version, String titre, String description, String langue,
-            String categorie, String niveau, Instant publieeLe) {
+            String categorie, String niveau, boolean reconnue, boolean certifiante, Instant publieeLe) {
 
         static Publique de(ResumeCours r) {
             return new Publique(r.coursId(), r.diffusion().name(), r.numero(), r.titre(), r.description(), r.langue(),
-                    r.categorie(), nom(r.niveau()), r.publieeLe());
+                    r.categorie(), nom(r.niveau()), r.reconnue(), r.certifiante(), r.publieeLe());
         }
     }
 

@@ -35,6 +35,12 @@ public interface FichiersPort {
      */
     Mono<String> lien(UUID fichierId, UUID institutionId);
 
+    /**
+     * Le fichier peut-il servir de justificatif à {@code deposantId} ? Fichier hors campus, à lui,
+     * d'usage JUSTIFICATIF ; sinon {@link FichierRefuse}.
+     */
+    Mono<Void> verifierJustificatif(UUID fichierId, String deposantId);
+
     /** Fichier absent, d'un autre propriétaire ou d'un autre périmètre ; traduit en 422 par le service. */
     final class FichierRefuse extends RuntimeException {
 

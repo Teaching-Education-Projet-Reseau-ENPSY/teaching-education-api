@@ -49,6 +49,22 @@ class FichiersPlateforme implements FichiersPort {
     }
 
     @Override
+    public Mono<Void> verifierJustificatif(UUID fichierId, String deposantId) {
+        return fichiers.trouverApresControle(fichierId, null)
+                .onErrorMap(Erreurs.RessourceIntrouvable.class, e -> new FichierRefuse(
+                        "Justificatif introuvable : rattachez d'abord le fichier hors campus avec l'usage JUSTIFICATIF."))
+                .flatMap(fichier -> {
+                    if (!fichier.estProprietaire(deposantId)) {
+                        return Mono.error(new FichierRefuse("Ce justificatif ne vous appartient pas."));
+                    }
+                    if (fichier.usage() != UsageFichier.JUSTIFICATIF) {
+                        return Mono.error(new FichierRefuse("Ce fichier n'est pas un justificatif."));
+                    }
+                    return Mono.<Void>empty();
+                });
+    }
+
+    @Override
     public Mono<String> lien(UUID fichierId, UUID institutionId) {
         return (institutionId == null
                 ? fichiers.ouvrirPublicApresControle(fichierId, LienSigne.DUREE_MAX)

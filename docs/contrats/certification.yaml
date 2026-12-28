@@ -1,0 +1,407 @@
+openapi: 3.0.3
+info:
+  title: Module catalogue — certification et vérification publique (M6)
+  version: 1.0.0
+  description: |
+    M6, certification : règles de certification d'un cours, délivrance et révocation d'attestations de
+    suivi et de certificats de réussite, vérification publique par code (TE-14), reconnaissance des
+    cours publics (TE-15-01..04, voir `catalogue.yaml`).
+
+    - Émetteur : l'institution du cours. Elle n'émet que si elle est VÉRIFIÉE (état reçu de M3 par
+      `institutions.institution.*`) ; sinon 422 `EMETTEUR_NON_HABILITE`. Tant que M3 n'a rien publié,
+      l'état est INCONNUE.
+    - Cours certifiable : cours de campus de l'institution, ou cours public couvert par un mandat de
+      l'institution (mandats : M8, provisoirement aucun). Sinon 404. Une version publiée est exigée
+      (422 `VERSION_NON_PUBLIEE`).
+    - Attestation de suivi : le titulaire a terminé toutes les unités obligatoires (progression M8).
+      Certificat de réussite : en plus, les derniers résultats publiés par M5
+      (`evaluation.resultats.publies`) pour la version de programme (et le semestre s'il est fixé) sont
+      tous validés, et leur moyenne atteint le seuil de la règle.
+    - Le PDF est déterministe : son empreinte SHA-256 est enregistrée à l'émission ; la vérification
+      publique le régénère et signale toute altération (`integrite` = ALTEREE).
+    - Un document révoqué reste vérifiable (état, date de révocation, émetteur) mais son PDF n'est plus
+      servi et ses données personnelles ne sont plus montrées.
+    - Délivrance et révocation écrivent `certification.document.emis` / `certification.document.revoque`
+      (docs/evenements.md) ; le titulaire est notifié (modèle M9 `DOCUMENT_DELIVRE`).
+
+    Codes d'erreur propres (champ `code` de `ErreurApi`) :
+    `EMETTEUR_NON_HABILITE`, `COURS_NON_CERTIFIANT`, `TYPE_NON_PREVU`, `NON_ELIGIBLE`, `REGLE_INVALIDE`,
+    `VERSION_NON_PUBLIEE`, `MOTIF_OBLIGATOIRE`, `DOCUMENT_DEJA_REVOQUE`, `EMPREINTE_INVALIDE` (422) ;
+    `DOCUMENT_DEJA_DELIVRE`, `REVISION_DEPASSEE`, `MODIFICATION_CONCURRENTE` (409).
+security:
+  - jeton-kernel: []
+tags:
+  - name: Certification — institution
+  - name: Certification — titulaire
+  - name: Certification — vérification publique
+paths:
+  # ------------------------------------------------------------------ institution émettrice
+  /api/catalogue/certification/cours/{coursId}/regle:
+    parameters:
+      - $ref: '#/components/parameters/CoursId'
+      - $ref: '#/components/parameters/Institution'
+    put:
+      tags: [Certification — institution]
+      summary: Définir la règle de certification de la version publiée (administrateur de l'institution)
+      description: |
+        Avec `revision`, la règle n'est remplacée que si elle n'a pas changé (sinon 409
+        `REVISION_DEPASSEE`). Un certificat exige `seuil` (0 à 20) et `programmeVersionId`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegleRequete' }
+      responses:
+        '200':
+          description: La règle enregistrée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Regle' }
+        '400': { $ref: './exemple.yaml#/components/responses/RequeteInvalide' }
+        '403': { $ref: './exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+        '409': { $ref: '#/components/responses/Conflit' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+    get:
+      tags: [Certification — institution]
+      summary: Règle de la version publiée (formateur ou administrateur) ; 404 s'il n'y en a pas
+      responses:
+        '200':
+          description: La règle
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Regle' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+  /api/catalogue/certification/cours/{coursId}/eligibles:
+    parameters:
+      - $ref: '#/components/parameters/CoursId'
+      - $ref: '#/components/parameters/Institution'
+    get:
+      tags: [Certification — institution]
+      summary: Apprenants qui remplissent les conditions du type demandé (administrateur)
+      parameters:
+        - { name: type, in: query, required: true, schema: { $ref: '#/components/schemas/TypeDocument' } }
+      responses:
+        '200':
+          description: Apprenants éligibles (moyenne retenue pour un certificat)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    apprenantId: { type: string }
+                    moyenne: { type: number, nullable: true }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+  /api/catalogue/certification/cours/{coursId}/documents:
+    parameters:
+      - $ref: '#/components/parameters/CoursId'
+      - $ref: '#/components/parameters/Institution'
+    post:
+      tags: [Certification — institution]
+      summary: Délivrer une attestation ou un certificat (administrateur) ; un seul document valide par type, cours et titulaire
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, titulaireId, nomTitulaire]
+              properties:
+                type: { $ref: '#/components/schemas/TypeDocument' }
+                titulaireId: { type: string, maxLength: 64 }
+                nomTitulaire: { type: string, maxLength: 150, description: Nom imprimé sur le document }
+      responses:
+        '201':
+          description: Le document délivré
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Document' }
+        '400': { $ref: './exemple.yaml#/components/responses/RequeteInvalide' }
+        '403': { $ref: './exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+        '409': { $ref: '#/components/responses/Conflit' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+  /api/catalogue/certification/documents:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+    get:
+      tags: [Certification — institution]
+      summary: Registre des documents délivrés par l'institution (administrateur)
+      parameters:
+        - { name: etat, in: query, schema: { $ref: '#/components/schemas/EtatDocument' } }
+        - { name: type, in: query, schema: { $ref: '#/components/schemas/TypeDocument' } }
+        - { name: du, in: query, schema: { type: string, format: date-time } }
+        - { name: au, in: query, schema: { type: string, format: date-time } }
+        - $ref: './exemple.yaml#/components/parameters/Page'
+        - $ref: './exemple.yaml#/components/parameters/Taille'
+      responses:
+        '200':
+          description: Page de documents, les plus récents d'abord
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageDocuments' }
+        '403': { $ref: './exemple.yaml#/components/responses/AccesRefuse' }
+  /api/catalogue/certification/documents/{documentId}:
+    parameters:
+      - $ref: '#/components/parameters/DocumentId'
+      - $ref: '#/components/parameters/Institution'
+    get:
+      tags: [Certification — institution]
+      summary: Un document de l'institution (administrateur)
+      responses:
+        '200':
+          description: Le document
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Document' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+  /api/catalogue/certification/documents/{documentId}/revocation:
+    parameters:
+      - $ref: '#/components/parameters/DocumentId'
+      - $ref: '#/components/parameters/Institution'
+    post:
+      tags: [Certification — institution]
+      summary: Révoquer un document avec motif (administrateur) ; définitif
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [motif]
+              properties:
+                motif: { type: string, maxLength: 1000 }
+      responses:
+        '200':
+          description: Le document révoqué
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Document' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+        '409': { $ref: '#/components/responses/Conflit' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+  # ------------------------------------------------------------------ titulaire
+  /api/catalogue/certification/mes-documents:
+    get:
+      tags: [Certification — titulaire]
+      summary: Documents délivrés à l'utilisateur connecté, toutes institutions
+      parameters:
+        - $ref: './exemple.yaml#/components/parameters/Page'
+        - $ref: './exemple.yaml#/components/parameters/Taille'
+      responses:
+        '200':
+          description: Page de documents
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageDocuments' }
+  # ------------------------------------------------------------------ vérification publique (sans jeton)
+  /api/public/certificats/{code}:
+    parameters:
+      - $ref: '#/components/parameters/Code'
+    get:
+      tags: [Certification — vérification publique]
+      summary: Vérifier un document par son code (tirets, espaces et casse ignorés) ; 404 si inconnu
+      security: []
+      responses:
+        '200':
+          description: Résultat de la vérification
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Verification' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+  /api/public/certificats/{code}/pdf:
+    parameters:
+      - $ref: '#/components/parameters/Code'
+    get:
+      tags: [Certification — vérification publique]
+      summary: PDF d'un document valide ; 404 s'il est révoqué ou inconnu
+      security: []
+      responses:
+        '200':
+          description: Le PDF
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+  /api/public/certificats/{code}/empreinte:
+    parameters:
+      - $ref: '#/components/parameters/Code'
+    post:
+      tags: [Certification — vérification publique]
+      summary: Comparer l'empreinte SHA-256 (hexadécimal) d'un PDF reçu à celle enregistrée
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [empreinte]
+              properties:
+                empreinte: { type: string, pattern: '^[0-9a-fA-F]{64}$' }
+      responses:
+        '200':
+          description: Concordance
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  concorde: { type: boolean }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+  /api/public/certificats/emetteurs/{institutionId}:
+    parameters:
+      - { name: institutionId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Certification — vérification publique]
+      summary: État actuel d'une institution émettrice (INCONNUE si M3 n'a rien publié)
+      security: []
+      responses:
+        '200':
+          description: État de l'émetteur
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  institutionId: { type: string, format: uuid }
+                  etat: { $ref: '#/components/schemas/EtatEmetteur' }
+                  depuis: { type: string, format: date-time, nullable: true }
+
+components:
+  securitySchemes:
+    jeton-kernel:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    CoursId:
+      name: coursId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    DocumentId:
+      name: documentId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Code:
+      name: code
+      in: path
+      required: true
+      description: Code de vérification imprimé sur le document (20 caractères base32, tirets admis)
+      schema: { type: string, maxLength: 40 }
+    Institution:
+      name: X-Institution-Id
+      in: header
+      required: true
+      schema: { type: string, format: uuid }
+  schemas:
+    TypeDocument:
+      type: string
+      enum: [ATTESTATION_SUIVI, CERTIFICAT_REUSSITE]
+    EtatDocument:
+      type: string
+      enum: [VALIDE, REVOQUE]
+    EtatEmetteur:
+      type: string
+      enum: [VERIFIEE, SUSPENDUE, REVOQUEE, INCONNUE]
+    RegleRequete:
+      type: object
+      properties:
+        attestation: { type: boolean }
+        certificat: { type: boolean }
+        seuil: { type: number, minimum: 0, maximum: 20, nullable: true }
+        programmeVersionId: { type: string, maxLength: 64, nullable: true }
+        semestreId: { type: string, maxLength: 64, nullable: true }
+        revision: { type: integer, format: int64, nullable: true, description: Révision connue ; absente pour une première règle }
+    Regle:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        coursId: { type: string, format: uuid }
+        institutionId: { type: string, format: uuid }
+        version: { type: integer }
+        attestation: { type: boolean }
+        certificat: { type: boolean }
+        seuil: { type: number, nullable: true }
+        programmeVersionId: { type: string, nullable: true }
+        semestreId: { type: string, nullable: true }
+        definiPar: { type: string }
+        definiLe: { type: string, format: date-time }
+        revision: { type: integer, format: int64 }
+    Document:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        type: { $ref: '#/components/schemas/TypeDocument' }
+        etat: { $ref: '#/components/schemas/EtatDocument' }
+        coursId: { type: string, format: uuid }
+        version: { type: integer }
+        formationTitre: { type: string }
+        institutionId: { type: string, format: uuid }
+        titulaireId: { type: string }
+        titulaireNom: { type: string }
+        moyenne: { type: number, nullable: true }
+        seuil: { type: number, nullable: true }
+        etatEmetteurALEmission: { $ref: '#/components/schemas/EtatEmetteur' }
+        emisLe: { type: string, format: date-time }
+        emisPar: { type: string }
+        revoqueLe: { type: string, format: date-time, nullable: true }
+        revoquePar: { type: string, nullable: true }
+        motifRevocation: { type: string, nullable: true }
+        empreinte: { type: string, description: SHA-256 hexadécimal du PDF }
+        verification: { type: string, description: 'Chemin de vérification publique (/api/public/certificats/<code>)' }
+    Verification:
+      type: object
+      description: |
+        Document VALIDE : tout ce que porte le PDF, l'état de l'émetteur (actuel et à l'émission) et
+        l'intégrité. Document REVOQUE : code, type, état, date de révocation et émetteur seulement.
+      properties:
+        code: { type: string, description: Code lisible (groupes de 4) }
+        type: { $ref: '#/components/schemas/TypeDocument' }
+        etat: { $ref: '#/components/schemas/EtatDocument' }
+        revoqueLe: { type: string, format: date-time, nullable: true }
+        titulaireNom: { type: string, nullable: true }
+        formationTitre: { type: string, nullable: true }
+        coursId: { type: string, format: uuid, nullable: true }
+        version: { type: integer, nullable: true }
+        moyenne: { type: number, nullable: true }
+        seuil: { type: number, nullable: true }
+        emisLe: { type: string, format: date-time, nullable: true }
+        institutionId: { type: string, format: uuid }
+        etatEmetteur: { $ref: '#/components/schemas/EtatEmetteur' }
+        etatEmetteurALEmission: { allOf: [{ $ref: '#/components/schemas/EtatEmetteur' }], nullable: true }
+        integrite: { type: string, enum: [INTACTE, ALTEREE], nullable: true }
+        empreinte: { type: string, nullable: true }
+    PageDocuments:
+      allOf:
+        - $ref: '#/components/schemas/PageBase'
+        - type: object
+          properties:
+            elements:
+              type: array
+              items: { $ref: '#/components/schemas/Document' }
+    PageBase:
+      type: object
+      properties:
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer, format: int64 }
+        pages: { type: integer }
+  responses:
+    Conflit:
+      description: DOCUMENT_DEJA_DELIVRE, REVISION_DEPASSEE, MODIFICATION_CONCURRENTE
+      content:
+        application/json:
+          schema: { $ref: './exemple.yaml#/components/schemas/ErreurApi' }
+    RegleMetier:
+      description: Règle métier violée (EMETTEUR_NON_HABILITE, NON_ELIGIBLE, TYPE_NON_PREVU…)
+      content:
+        application/json:
+          schema: { $ref: './exemple.yaml#/components/schemas/ErreurApi' }
