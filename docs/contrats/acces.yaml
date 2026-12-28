@@ -39,7 +39,7 @@ paths:
         '401': { $ref: './exemple.yaml#/components/responses/NonAuthentifie' }
   /api/acces/unites/{uniteId}/progression:
     get:
-      summary: Progression de l'utilisateur connecté dans une unité
+      summary: Progression de l'utilisateur connecté dans une unité (exige le droit de lecture, comme les écritures)
       parameters:
         - { name: uniteId, in: path, required: true, schema: { type: string } }
       responses:
@@ -49,6 +49,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ProgressionUnite' }
         '401': { $ref: './exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: './exemple.yaml#/components/responses/AccesRefuse' }
         '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
   /api/acces/unites/{uniteId}/progression/elements:
     post:
@@ -129,7 +130,7 @@ paths:
   /api/acces/revenus/vendeurs/{vendeurId}:
     get:
       summary: Chiffre d'affaires d'un vendeur (séquestres libérés, annulations déduites)
-      description: Lisible par l'administrateur de la plateforme ou par le vendeur lui-même (identifiant ou organisation Kernel de la session).
+      description: Un vendeur est une organisation Yowyob. Lisible par l'administrateur de la plateforme, par l'administrateur de l'institution propriétaire de l'organisation, ou par le formateur pour son organisation personnelle. Un membre non administrateur d'une institution reçoit 403.
       parameters:
         - { name: vendeurId, in: path, required: true, schema: { type: string } }
         - { name: du, in: query, required: false, description: Inclus, schema: { type: string, format: date-time } }
