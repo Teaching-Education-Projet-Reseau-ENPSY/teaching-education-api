@@ -8,7 +8,6 @@ import com.yowyob.teachingeducation.plateforme.PlateformeProperties;
 import com.yowyob.teachingeducation.plateforme.application.port.out.JournalRepositoryPort;
 import com.yowyob.teachingeducation.plateforme.application.port.out.NotificationRepositoryPort;
 import com.yowyob.teachingeducation.plateforme.application.port.out.ParametreRepositoryPort;
-import com.yowyob.teachingeducation.plateforme.application.port.out.SessionsKernelPort;
 import com.yowyob.teachingeducation.plateforme.application.port.out.SuspensionRepositoryPort;
 import com.yowyob.teachingeducation.plateforme.domain.CleParametre;
 import com.yowyob.teachingeducation.plateforme.domain.Suspension;
@@ -41,8 +40,6 @@ class AdministrationServiceTest {
     @Mock
     NotificationRepositoryPort notifications;
     @Mock
-    SessionsKernelPort sessions;
-    @Mock
     ConsultationSuspensionsPort cache;
 
     AdministrationService service;
@@ -50,7 +47,7 @@ class AdministrationServiceTest {
 
     @BeforeEach
     void init() {
-        service = new AdministrationService(contexte, suspensions, parametres, journal, notifications, sessions, cache,
+        service = new AdministrationService(contexte, suspensions, parametres, journal, notifications, cache,
                 new PlateformeProperties(new BigDecimal("30"), 10_000L));
         admin = new UtilisateurCourant("admin-p", "p@test", "admin", null, Set.of(), "j");
         org.mockito.Mockito.lenient().when(contexte.administrateurPlateforme()).thenReturn(Mono.just(admin));
@@ -60,7 +57,6 @@ class AdministrationServiceTest {
     void suspendreEcritLeJournal() {
         when(suspensions.activeDe("u1")).thenReturn(Mono.empty());
         when(suspensions.enregistrer(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
-        when(sessions.revoquerSessions(any())).thenReturn(Mono.empty());
         when(journal.enregistrer(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
 
         StepVerifier.create(service.suspendre("u1", "Abus", "127.0.0.1"))
