@@ -14,9 +14,10 @@ Ils injectent les ports d'entrée du module `plateforme`.
    du contenu d'une unité : propriétaire = celui qui dépose, usage `CONTENU` (ou `RESSOURCE_CAMPUS`
    dans un cours de campus). L'aperçu public passe par `ouvrirPublicApresControle`.
 
-Durée max des liens côté API : 15 minutes. Le Kernel n'accepte **aucun** paramètre de durée
-(`ttlSeconds` est ignoré) : `GET /api/files/{id}/signed-url` renvoie `{ "url" }` et fixe lui-même
-la validité du lien.
+Le Kernel n'accepte **aucun** paramètre de durée (`ttlSeconds` est ignoré) : `GET /api/files/{id}/signed-url`
+renvoie `{ "url" }` et fixe lui-même la validité du lien. L'API n'envoie aucun paramètre de durée et
+n'applique **aucun plafond** sur l'URL Kernel. RNF-07 (15 minutes au plus) n'est donc plus garanti
+de notre côté : à confirmer auprès de Yowyob.
 
 Usages campus : `JUSTIFICATIF`, `RESSOURCE_CAMPUS`, `CONTENU`, `AVATAR`.
 Fichiers publics : seulement `CONTENU` et `AVATAR`.
@@ -46,10 +47,14 @@ Modèles par module (à compléter avec eux) :
 
 Envoi Kernel : une requête `POST /api/notifications/deliveries` **par canal** (`IN_APP`, puis
 `EMAIL` si l'e-mail est actif), avec `channel`, `body` (obligatoire), `subject` et `templateCode`.
+L'état de chaque canal est persisté (`in_app_livre`, `email_livre`) : une relance ne renvoie que
+les canaux encore en échec.
 
-Ticket temps réel : exige `X-Institution-Id`. L'appel Kernel est `POST /api/realtime/tickets` avec
-`{ "channels": ["<institutionId>"] }`. La réponse expose `webSocketUrl` et `ticketExpiresAt`
-(pas de champ `ticket`).
+Ticket temps réel : exige `X-Institution-Id`. Le canal est l'`organisationKernelId` de
+l'institution, lu via le port M3 `LireOrganisationKernelInstitutionUseCase`. L'appel Kernel est
+`POST /api/realtime/tickets` avec `{ "channels": ["<organisationKernelId>"] }`. Si l'organisation
+de la session diffère de celle de l'institution, le ticket est refusé. La réponse expose
+`webSocketUrl` et `ticketExpiresAt` (pas de champ `ticket`).
 
 Préférences : `PUT /api/plateforme/notifications/preferences/{modele}` pour couper l'e-mail.
 
