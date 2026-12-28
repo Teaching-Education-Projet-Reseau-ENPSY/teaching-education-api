@@ -309,6 +309,118 @@ class InstitutionEvenementsTest {
         assertThat(envoyees.get(1).modele()).isEqualTo(ModeleNotification.INSTITUTION_VERIFIEE);
     }
 
+    @Test
+    void deuxSynchronisationsSimultaneesNeCreentQuUneSeuleOrganisationKernel() throws Exception {
+        Institution inst = Institution.inscrire(
+                "ENSPY", "Cameroun", "enspy", TypeInstitution.UNIVERSITE,
+                "Pr B", "contact@enspy.cm", "rep-1", List.of("arrete.pdf"), true, "admin-enspy");
+        Map<UUID, Institution> base = new ConcurrentHashMap<>();
+        base.put(inst.id(), inst);
+
+        List<String> appels = new CopyOnWriteArrayList<>();
+        OrganisationKernelPort orgs = new OrganisationKernelPort() {
+            @Override
+            public Mono<String> creerOrganisation(Institution i, KernelAppel a) {
+                appels.add("creer");
+                return Mono.delay(java.time.Duration.ofMillis(50)).thenReturn("org-unique");
+            }
+
+            @Override
+            public Mono<Void> approuver(String id) {
+                appels.add("approuver:" + id);
+                return Mono.empty();
+            }
+
+            @Override
+            public Mono<Void> refuser(String id, String m) {
+                return Mono.empty();
+            }
+
+            @Override
+            public Mono<Void> suspendre(String id, String m) {
+                return Mono.empty();
+            }
+
+            @Override
+            public Mono<Void> retablir(String id) {
+                return Mono.empty();
+            }
+
+            @Override
+            public Mono<Void> fermer(String id, String m) {
+                return Mono.empty();
+            }
+        };
+        KycKernelPort kyc = (rep, ref, a) -> Mono.just(true);
+        SynchroniserKernelInstitution synchro = new SynchroniserKernelInstitution(
+                depotEnMemoire(base), orgs, kyc, new KernelClientProperties("http://k", "c", "cle-ok", "t"));
+
+        String payload = "{\"institutionId\":\"" + inst.id() + "\"}";
+        Mono.when(
+                synchro.traiter(evenement("institutions.institution.soumise", inst.id(), payload)),
+                synchro.traiter(evenement("institutions.institution.verifiee", inst.id(), payload)))
+                .block();
+
+        assertThat(appels.stream().filter("creer"::equals).count()).isEqualTo(1);
+        assertThat(base.get(inst.id()).organisationKernelId()).isEqualTo("org-unique");
+    }
+
+    @Test
+    void resynchroniserManquantesApprouveAvantSuspendreOuFermer() {
+        Institution sansKernel = Institution.inscrire(
+                "Inst Susp", "Cameroun", "susp", TypeInstitution.ECOLE,
+                "Pr C", "s@s.cm", "rep-1", List.of("arrete.pdf"), true, "admin-s")
+                .accepter("plat-1")
+                .suspendre("plat-1", "Impayé");
+
+        Map<UUID, Institution> base = new ConcurrentHashMap<>();
+        base.put(sansKernel.id(), sansKernel);
+
+        List<String> appels = new CopyOnWriteArrayList<>();
+        OrganisationKernelPort orgs = new OrganisationKernelPort() {
+            @Override
+            public Mono<String> creerOrganisation(Institution i, KernelAppel a) {
+                appels.add("creer");
+                return Mono.just("org-resync");
+            }
+
+            @Override
+            public Mono<Void> approuver(String id) {
+                appels.add("approuver:" + id);
+                return Mono.empty();
+            }
+
+            @Override
+            public Mono<Void> refuser(String id, String m) {
+                return Mono.empty();
+            }
+
+            @Override
+            public Mono<Void> suspendre(String id, String m) {
+                appels.add("suspendre:" + id);
+                return Mono.empty();
+            }
+
+            @Override
+            public Mono<Void> retablir(String id) {
+                return Mono.empty();
+            }
+
+            @Override
+            public Mono<Void> fermer(String id, String m) {
+                return Mono.empty();
+            }
+        };
+        KycKernelPort kyc = (rep, ref, a) -> Mono.just(true);
+        SynchroniserKernelInstitution synchro = new SynchroniserKernelInstitution(
+                depotEnMemoire(base), orgs, kyc, new KernelClientProperties("http://k", "c", "cle-ok", "t"));
+
+        synchro.resynchroniserManquantes().block();
+
+        assertThat(appels).containsExactly("creer", "approuver:org-resync", "suspendre:org-resync");
+        assertThat(base.get(sansKernel.id()).organisationKernelId()).isEqualTo("org-resync");
+    }
+
     private EvenementRecu evenement(String type, UUID institutionId, String chargeJson) throws Exception {
         Constructor<EvenementRecu> ctor = EvenementRecu.class.getDeclaredConstructor(
                 UUID.class, String.class, String.class, UUID.class, String.class, Instant.class, JsonMapper.class);

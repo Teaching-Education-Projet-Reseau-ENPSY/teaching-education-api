@@ -132,9 +132,11 @@ class SynchroniserKernelInstitution implements AbonneEvenement {
             case REFUSEE -> garantirOrganisation(institution)
                     .flatMap(inst -> organisations.refuser(inst.organisationKernelId(), institution.motifDecision()));
             case SUSPENDUE -> garantirOrganisation(institution)
-                    .flatMap(inst -> organisations.suspendre(inst.organisationKernelId(), institution.motifDecision()));
+                    .flatMap(inst -> organisations.approuver(inst.organisationKernelId())
+                            .then(organisations.suspendre(inst.organisationKernelId(), institution.motifDecision())));
             case REVOQUEE -> garantirOrganisation(institution)
-                    .flatMap(inst -> organisations.fermer(inst.organisationKernelId(), institution.revocationMotif()));
+                    .flatMap(inst -> organisations.approuver(inst.organisationKernelId())
+                            .then(organisations.fermer(inst.organisationKernelId(), institution.revocationMotif())));
         };
     }
 
