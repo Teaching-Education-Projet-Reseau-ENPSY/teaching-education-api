@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Module catalogue — cours, publication et catalogue public (M6)
-  version: 1.3.0
+  version: 1.4.0
   description: |
     M6, catalogue : cours, modération, recherche et reconnaissance des cours publics (la certification
     est décrite dans `certification.yaml`).
@@ -36,7 +36,12 @@ info:
     `VERSION_DEJA_EN_COURS`, `VERSION_NON_PUBLIEE`, `DIFFUSION_FIGEE`, `DIFFUSION_NON_MODIFIABLE`,
     `APERCU_INTERDIT_CAMPUS`, `TYPE_INCOMPATIBLE_AVEC_LE_CONTENU`, `TROP_DE_SECTIONS`, `TROP_D_UNITES`,
     `FICHIER_REFUSE`, `JUSTIFICATIFS_INVALIDES` (422) ; `MODIFICATION_CONCURRENTE`, `VERSION_DEJA_CREEE`,
-    `PUBLICATION_CONCURRENTE`, `REVISION_DEPASSEE`, `RECONNAISSANCE_EN_ATTENTE` (409).
+    `PUBLICATION_CONCURRENTE`, `REVISION_DEPASSEE`, `RECONNAISSANCE_EN_ATTENTE`, `CO_FORMATEUR_DEJA_ATTRIBUE` (409) ;
+    `CO_FORMATEUR_INVALIDE`, `CO_FORMATEUR_EST_AUTEUR`, `CO_FORMATEUR_HORS_CAMPUS` (422) ; `CO_FORMATEUR_LIMITE` (403).
+    - Co-formateur (CU38) : l'auteur, ou un administrateur du campus, attribue le cours ; le co-formateur
+      consulte, édite et crée une nouvelle version, mais ne change ni la diffusion ni ne soumet (403
+      `CO_FORMATEUR_LIMITE`) et n'a accès ni aux revenus ni aux notes. Le module acces (M8) lui donne le
+      droit de lecture `CO_FORMATEUR` (événements `catalogue.co_formateur.attribue` / `.retire`).
 security:
   - jeton-kernel: []
 tags:
@@ -46,6 +51,7 @@ tags:
   - name: Catalogue — modération
   - name: Catalogue — reconnaissance
   - name: Catalogue — lecture
+  - name: Catalogue — co-formateurs
 paths:
   # ------------------------------------------------------------------ public (sans jeton)
   /api/public/catalogue/cours:
@@ -609,6 +615,100 @@ paths:
               schema: { $ref: './exemple.yaml#/components/schemas/ErreurApi' }
         '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
 
+  # ------------------------------------------------------------------ co-formateurs (CU38)
+  /api/catalogue/cours/{coursId}/co-formateurs:
+    parameters:
+      - $ref: '#/components/parameters/CoursId'
+      - $ref: '#/components/parameters/InstitutionFacultative'
+    post:
+      tags: [Catalogue — co-formateurs]
+      summary: Attribuer le cours à un co-formateur (auteur ou administrateur du campus)
+      description: Cours de campus — le co-formateur doit être formateur de l'institution (422 `CO_FORMATEUR_HORS_CAMPUS`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [utilisateurId]
+              properties:
+                utilisateurId: { type: string, maxLength: 64 }
+      responses:
+        '201':
+          description: L'attribution
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Attribution' }
+        '403': { $ref: './exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+        '409': { $ref: '#/components/responses/Conflit' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+    get:
+      tags: [Catalogue — co-formateurs]
+      summary: Co-formateurs actifs du cours
+      responses:
+        '200':
+          description: Attributions actives
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Attribution' } }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+  /api/catalogue/cours/{coursId}/co-formateurs/{utilisateurId}/retrait:
+    parameters:
+      - $ref: '#/components/parameters/CoursId'
+      - { name: utilisateurId, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      - $ref: '#/components/parameters/InstitutionFacultative'
+    post:
+      tags: [Catalogue — co-formateurs]
+      summary: Retirer l'attribution (TE-15-11), motif facultatif ; définitif
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                motif: { type: string, maxLength: 1000 }
+      responses:
+        '200':
+          description: L'attribution retirée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Attribution' }
+        '403': { $ref: './exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+  /api/catalogue/cours/{coursId}/permissions:
+    parameters:
+      - $ref: '#/components/parameters/CoursId'
+      - $ref: '#/components/parameters/InstitutionFacultative'
+    get:
+      tags: [Catalogue — co-formateurs]
+      summary: Rôle et actions permises à l'utilisateur connecté sur le cours (TE-08-52)
+      responses:
+        '200':
+          description: Permissions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  coursId: { type: string, format: uuid }
+                  role: { type: string, enum: [AUTEUR, ADMINISTRATEUR, CO_FORMATEUR] }
+                  actions:
+                    type: array
+                    items: { type: string, enum: [CONSULTER, EDITER, NOUVELLE_VERSION, CHANGER_DIFFUSION, SOUMETTRE, GERER_CO_FORMATEURS] }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+  /api/catalogue/co-formateur/cours:
+    get:
+      tags: [Catalogue — co-formateurs]
+      summary: Cours qui me sont attribués comme co-formateur
+      responses:
+        '200':
+          description: Attributions actives, les plus récentes d'abord
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Attribution' } }
+
   # ------------------------------------------------------------------ reconnaissance (TE-15-01..04)
   /api/catalogue/cours/{coursId}/reconnaissance:
     parameters:
@@ -1021,6 +1121,18 @@ components:
             elements:
               type: array
               items: { $ref: '#/components/schemas/Decision' }
+    Attribution:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        coursId: { type: string, format: uuid }
+        institutionId: { type: string, format: uuid, nullable: true }
+        coFormateurId: { type: string }
+        attribueePar: { type: string }
+        attribueeLe: { type: string, format: date-time }
+        retireeLe: { type: string, format: date-time, nullable: true }
+        retireePar: { type: string, nullable: true }
+        motifRetrait: { type: string, nullable: true }
     DemandeReconnaissance:
       type: object
       properties:
