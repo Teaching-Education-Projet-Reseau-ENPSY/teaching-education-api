@@ -12,6 +12,7 @@ import com.yowyob.teachingeducation.shared.web.Erreurs;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import com.yowyob.teachingeducation.shared.web.PageReponse;
 import java.util.Optional;
+import com.yowyob.teachingeducation.catalogue.domain.VersionCours;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -54,6 +55,24 @@ public class CatalogueService implements ConsulterCatalogueUseCase {
                 .flatMap(cours -> depot.versionPubliee(coursId).flatMap(version -> depot.badges(coursId, version.numero())
                         .map(badges -> new FichePublique(cours, version, badges))))
                 .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Formation introuvable.")));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Mono<Disponibilite> disponibilite(UUID coursId, UUID uniteId, Integer versionOffre) {
+        return depot.unite(uniteId)
+                .filter(u -> u.coursId().equals(coursId) && u.institutionId() == null)
+                .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Unité introuvable.")))
+                .flatMap(u -> depot.versionPubliee(coursId).map(java.util.Optional::of)
+                        .defaultIfEmpty(java.util.Optional.empty())
+                        .map(enLigne -> {
+                            Integer numero = enLigne.map(VersionCours::numero).orElse(null);
+                            StatutUnite statut = enLigne.isEmpty() ? StatutUnite.RETIREE
+                                    : enLigne.get().unite(uniteId).isPresent() ? StatutUnite.DISPONIBLE
+                                    : StatutUnite.SUPPRIMEE;
+                            boolean aJour = versionOffre == null || versionOffre.equals(numero);
+                            return new Disponibilite(coursId, uniteId, statut, numero, aJour);
+                        }));
     }
 
     /**

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Module catalogue — cours, publication et catalogue public (M6)
-  version: 1.4.0
+  version: 1.5.0
   description: |
     M6, catalogue : cours, modération, recherche et reconnaissance des cours publics (la certification
     est décrite dans `certification.yaml`).
@@ -71,6 +71,8 @@ paths:
         - { name: niveau, in: query, schema: { $ref: '#/components/schemas/Niveau' } }
         - { name: auteur, in: query, schema: { type: string, maxLength: 64 }, description: Identifiant de l'auteur }
         - { name: reconnue, in: query, schema: { type: boolean }, description: Seulement les formations reconnues (true) ou non (false) }
+        - { name: certifiante, in: query, schema: { type: boolean }, description: Seulement les formations certifiantes (true) ou non (false) }
+        - { name: institution, in: query, schema: { type: string, format: uuid }, description: Formations certifiées par cette institution (TE-09-07) }
         - $ref: './exemple.yaml#/components/parameters/Page'
         - $ref: './exemple.yaml#/components/parameters/Taille'
       responses:
@@ -146,6 +148,30 @@ paths:
         '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
 
   # ------------------------------------------------------------------ édition (auteur)
+  /api/public/catalogue/cours/{coursId}/unites/{uniteId}/disponibilite:
+    parameters:
+      - $ref: '#/components/parameters/CoursId'
+      - $ref: '#/components/parameters/UniteId'
+    get:
+      tags: [Catalogue — public]
+      summary: Disponibilité d'une unité (TE-09-11)
+      security: []
+      parameters:
+        - { name: version, in: query, schema: { type: integer }, description: Version de l'offre connue de l'appelant (panier) }
+      responses:
+        '200':
+          description: Statut de l'unité
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  coursId: { type: string, format: uuid }
+                  uniteId: { type: string, format: uuid }
+                  statut: { type: string, enum: [DISPONIBLE, RETIREE, SUPPRIMEE] }
+                  versionEnLigne: { type: integer, nullable: true }
+                  aJour: { type: boolean, description: La version donnée est la version en ligne }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
   /api/catalogue/cours:
     get:
       tags: [Catalogue — édition]

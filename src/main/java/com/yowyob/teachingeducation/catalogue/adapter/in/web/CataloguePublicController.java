@@ -45,9 +45,12 @@ public class CataloguePublicController {
             @Parameter(description = "DEBUTANT, INTERMEDIAIRE ou AVANCE") @RequestParam(required = false) Niveau niveau,
             @Parameter(description = "Identifiant de l'auteur") @RequestParam(required = false) String auteur,
             @Parameter(description = "true : formations reconnues seulement") @RequestParam(required = false) Boolean reconnue,
+            @Parameter(description = "true : formations certifiantes seulement") @RequestParam(required = false) Boolean certifiante,
+            @Parameter(description = "Formations certifiées par cette institution") @RequestParam(required = false) UUID institution,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer taille) {
-        return Mono.fromCallable(() -> new RechercheCatalogue(q, langue, diffusion, categorie, niveau, auteur, reconnue))
+        return Mono.fromCallable(() -> new RechercheCatalogue(q, langue, diffusion, categorie, niveau, auteur, reconnue,
+                        certifiante, institution))
                 .flatMap(criteres -> catalogue.publiees(criteres, PageDemandee.de(page, taille)))
                 .map(p -> p.map(ResumeReponse.Publique::de));
     }
@@ -78,6 +81,15 @@ public class CataloguePublicController {
     @Operation(summary = "Contenu d'une unité proposée en aperçu libre")
     public Mono<ApercuReponse> apercu(@PathVariable UUID coursId, @PathVariable UUID uniteId) {
         return catalogue.apercu(coursId, uniteId).map(ApercuReponse::de);
+    }
+
+    @GetMapping("/cours/{coursId}/unites/{uniteId}/disponibilite")
+    @Operation(summary = "Disponibilité d'une unité (TE-09-11) : DISPONIBLE, RETIREE ou SUPPRIMEE, et si la "
+            + "version de l'offre est la version en ligne")
+    public Mono<ConsulterCatalogueUseCase.Disponibilite> disponibilite(@PathVariable UUID coursId,
+            @PathVariable UUID uniteId,
+            @Parameter(description = "Version de l'offre connue de l'appelant") @RequestParam(required = false) Integer version) {
+        return catalogue.disponibilite(coursId, uniteId, version);
     }
 
     public record CategorieReponse(String categorie, long formations) {
