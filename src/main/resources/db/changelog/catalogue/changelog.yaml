@@ -453,3 +453,35 @@ databaseChangeLog:
               - column: { name: gabarit, type: int, defaultValueNumeric: 1, constraints: { nullable: false } }
       rollback:
         - dropColumn: { tableName: certification_document, columnName: gabarit }
+
+  - changeSet:
+      id: catalogue-004-co-formateurs
+      author: M6
+      changes:
+        # ---------------------------------------------------------------- attributions d'un cours (CU38)
+        - createTable:
+            tableName: catalogue_attribution
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column:
+                  name: cours_id
+                  type: uuid
+                  constraints: { nullable: false, foreignKeyName: fk_catalogue_attribution_cours, references: catalogue_cours(id) }
+              - column: { name: institution_id, type: uuid }
+              - column: { name: co_formateur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: attribuee_par, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: attribuee_le, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: retiree_le, type: timestamp with time zone }
+              - column: { name: retiree_par, type: varchar(64) }
+              - column: { name: motif_retrait, type: varchar(1000) }
+        - sql:
+            sql: >-
+              CREATE UNIQUE INDEX ux_catalogue_attribution_active ON catalogue_attribution (cours_id, co_formateur_id)
+              WHERE retiree_le IS NULL
+        - createIndex:
+            tableName: catalogue_attribution
+            indexName: ix_catalogue_attribution_co_formateur
+            columns:
+              - column: { name: co_formateur_id }
+      rollback:
+        - dropTable: { tableName: catalogue_attribution }

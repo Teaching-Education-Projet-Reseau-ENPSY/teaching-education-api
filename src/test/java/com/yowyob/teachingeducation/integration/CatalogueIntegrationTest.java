@@ -48,6 +48,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import com.yowyob.teachingeducation.acces.application.port.in.AccorderDroitUseCase;
 import com.yowyob.teachingeducation.acces.domain.OrigineDroit;
 import com.yowyob.teachingeducation.acces.domain.TypeCible;
+import com.yowyob.teachingeducation.shared.evenement.RelaisEvenements;
 import org.springframework.transaction.NoTransactionException;
 import org.springframework.transaction.reactive.TransactionSynchronizationManager;
 import reactor.core.publisher.Mono;
@@ -132,6 +133,9 @@ class CatalogueIntegrationTest {
 
     @Autowired
     com.yowyob.teachingeducation.catalogue.application.port.out.ProgressionPort progressionM8;
+
+    @Autowired
+    RelaisEvenements relais;
 
     @Autowired
     DatabaseClient base;
@@ -459,6 +463,45 @@ class CatalogueIntegrationTest {
                 .expectStatus().isOk();
         lire("acheteur-l", chemin).expectStatus().isOk();
         lire("acheteur-l", "/api/catalogue/lecture/unites/" + UUID.randomUUID()).expectStatus().isNotFound();
+    }
+
+    @Test
+    void unCoFormateurEditeLeCoursEtLitSesUnitesGraceAuDroitDeM8() {
+        String coursId = creerCours(vendeur, "Co-formation " + UUID.randomUUID(), "PUBLIC_PAYANT");
+        String[] su = sectionEtVideo(vendeur, coursId);
+        put(vendeur, "/api/catalogue/cours/" + coursId + "/unites/" + su[1], Map.of("titre", "Introduction",
+                "type", "VIDEO", "obligatoire", true, "apercu", false, "nombreElements", 12)).expectStatus().isOk();
+        put(vendeur, "/api/catalogue/cours/" + coursId + "/unites/" + su[1] + "/contenu",
+                Map.of("fichierId", rattacherFichierPublic(vendeur))).expectStatus().isOk();
+        post(vendeur, "/api/catalogue/cours/" + coursId + "/soumission", null).expectStatus().isOk();
+        post("admin-p", "/api/catalogue/moderation/cours/" + coursId + "/publication", null).expectStatus().isOk();
+        String lecture = "/api/catalogue/lecture/unites/" + su[1];
+        String co = "co-" + UUID.randomUUID();
+
+        lire(co, lecture).expectStatus().isForbidden();
+        post(vendeur, "/api/catalogue/cours/" + coursId + "/co-formateurs", Map.of("utilisateurId", co))
+                .expectStatus().isCreated().expectBody().jsonPath("$.coFormateurId").isEqualTo(co);
+        post(vendeur, "/api/catalogue/cours/" + coursId + "/co-formateurs", Map.of("utilisateurId", co))
+                .expectStatus().isEqualTo(409).expectBody().jsonPath("$.code").isEqualTo("CO_FORMATEUR_DEJA_ATTRIBUE");
+        relais.relayer().block();
+
+        // droit CO_FORMATEUR créé par M8 : lecture ouverte ; édition et nouvelle version, pas de soumission
+        lire(co, lecture).expectStatus().isOk();
+        lire(co, "/api/catalogue/cours/" + coursId + "/permissions").expectStatus().isOk()
+                .expectBody().jsonPath("$.role").isEqualTo("CO_FORMATEUR");
+        post(co, "/api/catalogue/cours/" + coursId + "/versions", null).expectStatus().isCreated();
+        post(co, "/api/catalogue/cours/" + coursId + "/sections", Map.of("titre", "Exercices")).expectStatus().isCreated();
+        post(co, "/api/catalogue/cours/" + coursId + "/soumission", null).expectStatus().isForbidden()
+                .expectBody().jsonPath("$.code").isEqualTo("CO_FORMATEUR_LIMITE");
+        lire(co, "/api/catalogue/co-formateur/cours").expectStatus().isOk()
+                .expectBody().jsonPath("$[0].coursId").isEqualTo(coursId);
+
+        // retrait : plus d'édition, droit révoqué par M8
+        post(vendeur, "/api/catalogue/cours/" + coursId + "/co-formateurs/" + co + "/retrait",
+                Map.of("motif", "Fin de mission")).expectStatus().isOk();
+        relais.relayer().block();
+        post(co, "/api/catalogue/cours/" + coursId + "/sections", Map.of("titre", "Trop tard")).expectStatus().isNotFound();
+        lire(co, lecture).expectStatus().isForbidden();
     }
 
     private WebTestClient.ResponseSpec lire(String utilisateur, String chemin) {

@@ -72,4 +72,10 @@ public class CatalogueConfiguration {
         return new ContrainteUnicite("uk_catalogue_unite_ordre", "MODIFICATION_CONCURRENTE",
                 "Le cours vient d'être modifié par une autre requête : rechargez-le et recommencez.");
     }
+
+    @Bean
+    ContrainteUnicite unCoFormateurActifParCours() {
+        return new ContrainteUnicite("ux_catalogue_attribution_active", "CO_FORMATEUR_DEJA_ATTRIBUE",
+                "Ce co-formateur a déjà une attribution active sur ce cours.");
+    }
 }
