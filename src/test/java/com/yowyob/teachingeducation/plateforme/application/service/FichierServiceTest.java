@@ -5,7 +5,6 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 import com.yowyob.teachingeducation.kernel.KernelAppel;
-import com.yowyob.teachingeducation.kernel.KernelClientProperties;
 import com.yowyob.teachingeducation.plateforme.application.port.in.GererFichiersUseCase.RattacherFichierCommande;
 import com.yowyob.teachingeducation.plateforme.application.port.out.FichierRepositoryPort;
 import com.yowyob.teachingeducation.plateforme.application.port.out.MetadonneesFichier;
@@ -44,8 +43,7 @@ class FichierServiceTest {
 
     @BeforeEach
     void init() {
-        service = new FichierService(contexte, depot, stockage,
-                new KernelClientProperties("http://k", "c", "k", "tenant"));
+        service = new FichierService(contexte, depot, stockage);
         institutionA = UUID.randomUUID();
         formateur = new UtilisateurCourant("formateur-a", "a@test", "formateur-a", "org", Set.of(), "jeton");
         etudiant = new UtilisateurCourant("etudiant-a", "e@test", "etudiant-a", "org", Set.of(), "jeton");
@@ -139,6 +137,21 @@ class FichierServiceTest {
         when(depot.trouverParKernelFileId("k-piece")).thenReturn(Mono.just(fichier));
 
         StepVerifier.create(service.verifierEtRattacherPieceInstitution("k-piece", institutionA))
+                .expectError(Erreurs.AccesRefuse.class)
+                .verify();
+    }
+
+    @Test
+    void rattacherRefuseUnFichierDUneAutreOrganisation() {
+        when(contexte.institution(RoleCampus.FORMATEUR, RoleCampus.ADMINISTRATEUR))
+                .thenReturn(Mono.just(new ContexteInstitution(institutionA, formateur, Set.of(RoleCampus.FORMATEUR))));
+        when(contexte.appelKernel()).thenReturn(Mono.just(KernelAppel.utilisateur("jeton", "org-session")));
+        when(depot.trouverParKernelFileId("k-org")).thenReturn(Mono.empty());
+        when(stockage.metadonnees(eq("k-org"), any()))
+                .thenReturn(Mono.just(new MetadonneesFichier("k-org", "formateur-a", "org-autre", "application/pdf", 10)));
+
+        StepVerifier.create(service.rattacher(new RattacherFichierCommande("k-org", UsageFichier.JUSTIFICATIF, "a.pdf",
+                        "application/pdf", 10)))
                 .expectError(Erreurs.AccesRefuse.class)
                 .verify();
     }
