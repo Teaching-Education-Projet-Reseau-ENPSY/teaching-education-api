@@ -95,7 +95,8 @@ public class InstitutionController {
                 return (InstitutionConsultationReponse) InstitutionReponse.de(dossier.institution());
             }
             ConsultationInstitution.Resume resume = (ConsultationInstitution.Resume) consultation;
-            return new InstitutionResumeReponse(resume.nom(), resume.code(), resume.badgeVerifie());
+            return new InstitutionResumeReponse(
+                    resume.nom(), resume.code(), resume.badgeVerifie(), resume.organisationKernelId());
         });
     }
 
@@ -243,7 +244,8 @@ public class InstitutionController {
             permits InstitutionReponse, InstitutionResumeReponse {
     }
 
-    public record InstitutionResumeReponse(String nom, String code, boolean badgeVerifie)
+    public record InstitutionResumeReponse(
+            String nom, String code, boolean badgeVerifie, String organisationKernelId)
             implements InstitutionConsultationReponse {
     }
 

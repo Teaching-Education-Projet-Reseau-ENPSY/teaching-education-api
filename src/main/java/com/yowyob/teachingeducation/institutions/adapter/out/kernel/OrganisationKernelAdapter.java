@@ -5,6 +5,8 @@ import com.yowyob.teachingeducation.institutions.domain.Institution;
 import com.yowyob.teachingeducation.kernel.KernelAppel;
 import com.yowyob.teachingeducation.kernel.KernelClientProperties;
 import com.yowyob.teachingeducation.kernel.OrganizationKernelClient;
+import com.yowyob.teachingeducation.shared.web.Erreurs;
+import java.util.HashMap;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -33,14 +35,8 @@ class OrganisationKernelAdapter implements OrganisationKernelPort {
             LOGGER.debug("Clé Kernel absente : création de l'organisation Kernel ignorée pour {}", institution.code());
             return Mono.empty();
         }
-        Map<String, Object> corps = Map.of(
-                "name", institution.nom(),
-                "code", institution.code(),
-                "country", institution.pays(),
-                "type", institution.type().name(),
-                "email", institution.emailInstitutionnel());
-        return organisations.post("", corps, Map.class, appel)
-                .mapNotNull(OrganisationKernelAdapter::extraireId);
+        return Mono.defer(() -> organisations.post("", corpsCreation(institution), Map.class, appel)
+                .mapNotNull(OrganisationKernelAdapter::extraireId));
     }
 
     @Override
@@ -87,5 +83,39 @@ class OrganisationKernelAdapter implements OrganisationKernelPort {
             id = data.get("id");
         }
         return id == null ? null : id.toString();
+    }
+
+    static Map<String, Object> corpsCreation(Institution institution) {
+        return corpsCreation(
+                institution.creePar(),
+                institution.code(),
+                institution.nom(),
+                institution.emailInstitutionnel());
+    }
+
+    static Map<String, Object> corpsCreation(
+            String businessActorId, String code, String nom, String emailInstitutionnel) {
+        exigerValeur(businessActorId, "businessActorId");
+        exigerValeur(code, "code");
+        exigerValeur(nom, "nom");
+
+        Map<String, Object> corps = new HashMap<>();
+        corps.put("businessActorId", businessActorId);
+        corps.put("code", code);
+        corps.put("service", "EDUCATION");
+        corps.put("shortName", nom);
+        corps.put("longName", nom);
+        if (emailInstitutionnel != null && !emailInstitutionnel.isBlank()) {
+            corps.put("email", emailInstitutionnel);
+        }
+        return corps;
+    }
+
+    private static void exigerValeur(String valeur, String champ) {
+        if (valeur == null || valeur.isBlank()) {
+            throw new Erreurs.RegleMetier(
+                    "ORGANISATION_INCOMPLETE",
+                    "La création de l'organisation Kernel exige une valeur pour " + champ + ".");
+        }
     }
 }

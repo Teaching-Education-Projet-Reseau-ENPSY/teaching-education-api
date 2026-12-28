@@ -246,6 +246,7 @@ class InstitutionServiceTest {
                     assertThat(resume.nom()).isEqualTo("Université Test");
                     assertThat(resume.code()).isEqualTo("UT-02");
                     assertThat(resume.badgeVerifie()).isFalse();
+                    assertThat(resume.organisationKernelId()).isNull();
                 })
                 .verifyComplete();
     }

@@ -219,17 +219,21 @@ class RevueEtRechercheTest extends CatalogueTestBase {
     }
 
     @Test
-    void uneSoumissionPubliqueNeNotifiePersonneEtLAuteurApprendLaDecision() {
+    void uneSoumissionPubliqueNotifieLesAdministrateursDeLaPlateformeEtLAuteurApprendLaDecision() {
         FaussesNotifications notifications = new FaussesNotifications();
         RevuesService revues = new RevuesService(notifications, autorisations);
+        autorisations.donnerPlateforme("admin-2");
+        autorisations.donnerPlateforme("auteur1");
 
         revues.revueDemandee(new RevueDemandee(UUID.randomUUID(), 1, "auteur1", null, "PUBLIC_PAYANT", "Réseaux",
                 Instant.now())).block();
         revues.revueDecidee(new RevueDecidee(UUID.randomUUID(), 1, "REFUSEE", "Plan trop court", "auteur1", null,
                 "Réseaux", Instant.now())).block();
 
-        assertThat(notifications.envoyees).containsExactly("auteur1:COURS_DECIDE");
-        assertThat(notifications.corps.get(0)).contains("refusée").contains("Plan trop court");
+        // « admin » est administrateur de la plateforme dans toute la base de test ; l'auteur n'est pas prévenu
+        assertThat(notifications.envoyees).containsExactly("admin:COURS_SOUMIS", "admin-2:COURS_SOUMIS",
+                "auteur1:COURS_DECIDE");
+        assertThat(notifications.corps.get(2)).contains("refusée").contains("Plan trop court");
     }
 
     // ------------------------------------------------------------------ aides

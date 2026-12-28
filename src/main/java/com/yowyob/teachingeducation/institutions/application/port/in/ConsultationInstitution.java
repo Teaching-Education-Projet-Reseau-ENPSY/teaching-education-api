@@ -8,6 +8,7 @@ public sealed interface ConsultationInstitution
     record Dossier(Institution institution) implements ConsultationInstitution {
     }
 
-    record Resume(String nom, String code, boolean badgeVerifie) implements ConsultationInstitution {
+    record Resume(String nom, String code, boolean badgeVerifie, String organisationKernelId)
+            implements ConsultationInstitution {
     }
 }

@@ -1,6 +1,7 @@
 package com.yowyob.teachingeducation.institutions.adapter.out.kernel;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.yowyob.teachingeducation.institutions.domain.Institution;
 import com.yowyob.teachingeducation.institutions.domain.TypeInstitution;
@@ -38,6 +39,14 @@ class KernelAdaptersTest {
                 "ISL", "Cameroun", "ISL-DLA", TypeInstitution.ECOLE,
                 "Pr A", "dir@isl.cm", "cni", List.of("doc.pdf"), true, "u1");
 
+        assertThat(OrganisationKernelAdapter.corpsCreation(inst))
+                .containsEntry("businessActorId", "u1")
+                .containsEntry("code", "ISL-DLA")
+                .containsEntry("service", "EDUCATION")
+                .containsEntry("shortName", "ISL")
+                .containsEntry("longName", "ISL")
+                .containsEntry("email", "dir@isl.cm");
+
         StepVerifier.create(adapter.creerOrganisation(inst, KernelAppel.utilisateur("jwt-1", null)))
                 .expectNext("org-42")
                 .verifyComplete();
@@ -55,6 +64,18 @@ class KernelAdaptersTest {
                 "/api/organizations/org-42/suspend",
                 "/api/organizations/org-42/reopen",
                 "/api/organizations/org-42/close");
+    }
+
+    @Test
+    void organisationAdapterRefuseUnBusinessActorManquant() {
+        assertThatThrownBy(() -> OrganisationKernelAdapter.corpsCreation(
+                null, "ISL-DLA", "ISL", "dir@isl.cm"))
+                .isInstanceOfSatisfying(com.yowyob.teachingeducation.shared.web.Erreurs.RegleMetier.class,
+                        erreur -> assertThat(erreur.code()).isEqualTo("ORGANISATION_INCOMPLETE"));
+
+        assertThat(OrganisationKernelAdapter.corpsCreation(
+                "actor-1", "ISL-DLA", "ISL", " "))
+                .doesNotContainKey("email");
     }
 
     @Test
