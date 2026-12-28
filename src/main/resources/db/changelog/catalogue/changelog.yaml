@@ -485,3 +485,23 @@ databaseChangeLog:
               - column: { name: co_formateur_id }
       rollback:
         - dropTable: { tableName: catalogue_attribution }
+
+  - changeSet:
+      id: catalogue-005-previsualisation
+      author: M6
+      changes:
+        # ---------------------------------------------------------------- liens de prévisualisation (TE-08-13)
+        - createTable:
+            tableName: catalogue_previsualisation
+            columns:
+              - column: { name: empreinte, type: varchar(64), constraints: { primaryKey: true, nullable: false } }
+              - column:
+                  name: cours_id
+                  type: uuid
+                  constraints: { nullable: false, foreignKeyName: fk_catalogue_previsualisation_cours, references: catalogue_cours(id) }
+              - column: { name: numero, type: int, constraints: { nullable: false } }
+              - column: { name: cree_par, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: expire_le, type: timestamp with time zone, constraints: { nullable: false } }
+      rollback:
+        - dropTable: { tableName: catalogue_previsualisation }
