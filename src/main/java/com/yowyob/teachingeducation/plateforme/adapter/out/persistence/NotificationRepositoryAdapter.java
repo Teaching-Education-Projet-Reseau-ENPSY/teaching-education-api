@@ -96,14 +96,14 @@ class NotificationRepositoryAdapter implements NotificationRepositoryPort {
 
     private static NotificationEntity versEntite(NotificationMetier n) {
         return new NotificationEntity(n.id(), n.destinataireId(), n.institutionId(), n.modele().name(), n.titre(),
-                n.corps(), n.kernelDeliveryId(), n.lue(), n.creeLe(), n.etat().name(), n.tentatives(),
-                n.prochaineTentative(), n.erreur());
+                n.corps(), n.kernelDeliveryId(), n.inAppLivre(), n.emailLivre(), n.lue(), n.creeLe(), n.etat().name(),
+                n.tentatives(), n.prochaineTentative(), n.erreur());
     }
 
     private static NotificationMetier versDomaine(NotificationEntity e) {
         EtatEnvoi etat = e.etat() == null ? EtatEnvoi.ENVOYEE : EtatEnvoi.valueOf(e.etat());
         return new NotificationMetier(e.id(), e.destinataireId(), e.institutionId(),
-                ModeleNotification.valueOf(e.modele()), e.titre(), e.corps(), e.kernelDeliveryId(), e.lue(), e.creeLe(),
-                etat, e.tentatives(), e.prochaineTentative(), e.erreur());
+                ModeleNotification.valueOf(e.modele()), e.titre(), e.corps(), e.kernelDeliveryId(), e.inAppLivre(),
+                e.emailLivre(), e.lue(), e.creeLe(), etat, e.tentatives(), e.prochaineTentative(), e.erreur());
     }
 }

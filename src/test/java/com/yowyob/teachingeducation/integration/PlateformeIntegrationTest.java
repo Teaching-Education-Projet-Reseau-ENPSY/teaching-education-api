@@ -8,11 +8,15 @@ import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
+import com.yowyob.teachingeducation.institutions.application.port.out.InstitutionRepositoryPort;
+import com.yowyob.teachingeducation.institutions.domain.Institution;
+import com.yowyob.teachingeducation.institutions.domain.TypeInstitution;
 import com.yowyob.teachingeducation.kernel.KernelAppel;
 import com.yowyob.teachingeducation.kernel.KernelClientProperties;
 import com.yowyob.teachingeducation.plateforme.application.port.out.EnvoiNotificationsPort;
 import com.yowyob.teachingeducation.plateforme.application.port.out.MetadonneesFichier;
 import com.yowyob.teachingeducation.plateforme.application.port.out.StockageFichiersPort;
+import com.yowyob.teachingeducation.plateforme.domain.CanalNotification;
 import com.yowyob.teachingeducation.plateforme.domain.ModeleNotification;
 import com.yowyob.teachingeducation.plateforme.domain.TicketTempsReel;
 import com.yowyob.teachingeducation.shared.autorisation.application.port.in.GererAutorisationsUseCase;
@@ -103,7 +107,7 @@ class PlateformeIntegrationTest {
             return new EnvoiNotificationsPort() {
                 @Override
                 public Mono<String> livrer(String destinataireId, ModeleNotification modele, String titre, String corps,
-                        Map<String, String> variables, boolean email) {
+                        Map<String, String> variables, CanalNotification canal) {
                     if (titre != null && titre.contains("ECHEC")) {
                         return Mono.error(new RuntimeException("kernel down"));
                     }
@@ -111,8 +115,8 @@ class PlateformeIntegrationTest {
                 }
 
                 @Override
-                public Mono<TicketTempsReel> ticketTempsReel(KernelAppel appel, UUID institutionId) {
-                    return Mono.just(new TicketTempsReel("wss://kernel.test/realtime/" + institutionId,
+                public Mono<TicketTempsReel> ticketTempsReel(KernelAppel appel, String organisationKernelId) {
+                    return Mono.just(new TicketTempsReel("wss://kernel.test/realtime/" + organisationKernelId,
                             Instant.now().plusSeconds(60)));
                 }
             };
@@ -124,6 +128,9 @@ class PlateformeIntegrationTest {
 
     @Autowired
     GererAutorisationsUseCase autorisations;
+
+    @Autowired
+    InstitutionRepositoryPort institutions;
 
     WebTestClient client;
     UUID institutionA;
@@ -171,6 +178,30 @@ class PlateformeIntegrationTest {
         client.get().uri("/api/moi").headers(h -> h.setBearerAuth(jeton(cible)))
                 .exchange().expectStatus().isForbidden()
                 .expectBody().jsonPath("$.code").isEqualTo("COMPTE_SUSPENDU");
+    }
+
+    @Test
+    void ticketTempsReelUtiliseOrganisationKernelEtRefuseUneAutreOrganisation() {
+        String organisation = "org-kernel-" + UUID.randomUUID();
+        Institution institution = Institution.inscrire(
+                "Institut Ticket", "Cameroun", "TKT-" + institutionA.toString().substring(0, 8),
+                TypeInstitution.ECOLE, "Pr T", "ticket-" + institutionA + "@exemple.test",
+                "cni-t", List.of("piece.pdf"), true, "admin-a")
+                .avecOrganisationKernel(organisation);
+        institutions.creer(institution).block();
+        autorisations.attribuer(institution.id(), "membre-ticket", RoleCampus.ETUDIANT).block();
+
+        client.post().uri("/api/plateforme/notifications/ticket-temps-reel")
+                .headers(h -> h.setBearerAuth(jeton("membre-ticket", organisation)))
+                .header("X-Institution-Id", institution.id().toString())
+                .exchange().expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.webSocketUrl").isEqualTo("wss://kernel.test/realtime/" + organisation);
+
+        client.post().uri("/api/plateforme/notifications/ticket-temps-reel")
+                .headers(h -> h.setBearerAuth(jeton("membre-ticket", "org-autre")))
+                .header("X-Institution-Id", institution.id().toString())
+                .exchange().expectStatus().isForbidden();
     }
 
     @Test
@@ -226,9 +257,13 @@ class PlateformeIntegrationTest {
     }
 
     private static String jeton(String utilisateur) {
+        return jeton(utilisateur, null);
+    }
+
+    private static String jeton(String utilisateur, String organisationKernel) {
         try {
             Instant maintenant = Instant.now();
-            JWTClaimsSet claims = new JWTClaimsSet.Builder()
+            JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder()
                     .issuer("kernel-core")
                     .subject(utilisateur)
                     .issueTime(Date.from(maintenant))
@@ -236,9 +271,12 @@ class PlateformeIntegrationTest {
                     .claim("tenantId", TENANT)
                     .claim("preferredUsername", utilisateur)
                     .claim("email", utilisateur + "@exemple.test")
-                    .claim("permissions", List.of())
-                    .build();
-            SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(CLE.getKeyID()).build(), claims);
+                    .claim("permissions", List.of());
+            if (organisationKernel != null) {
+                claims.claim("organizationId", organisationKernel);
+            }
+            SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(CLE.getKeyID()).build(),
+                    claims.build());
             jwt.sign(new RSASSASigner(CLE));
             return jwt.serialize();
         } catch (JOSEException e) {

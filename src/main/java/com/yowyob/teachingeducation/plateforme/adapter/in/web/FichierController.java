@@ -59,7 +59,7 @@ public class FichierController {
     }
 
     @GetMapping("/{fichierId}/lien")
-    @Operation(summary = "Obtenir un lien signé (15 minutes au plus)")
+    @Operation(summary = "Obtenir un lien signé FILE (durée fixée par le Kernel)")
     public Mono<LienSigneReponse> ouvrir(@PathVariable UUID fichierId,
             @RequestParam(required = false) Integer dureeSecondes) {
         Duration duree = dureeSecondes == null ? LienSigne.DUREE_MAX : Duration.ofSeconds(dureeSecondes);

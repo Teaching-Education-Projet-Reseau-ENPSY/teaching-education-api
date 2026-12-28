@@ -4,7 +4,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 
-/** Lien de lecture FILE, durée bornée (RNF-07 : 15 minutes au plus). */
+/**
+ * Lien de lecture FILE. Le Kernel fixe seul la validité de l'URL ; {@code expireLe} est une
+ * indication locale. RNF-07 (15 min au plus) reste à confirmer auprès de Yowyob.
+ */
 public record LienSigne(UUID fichierId, String url, Instant expireLe) {
 
     public static final Duration DUREE_MAX = Duration.ofMinutes(15);

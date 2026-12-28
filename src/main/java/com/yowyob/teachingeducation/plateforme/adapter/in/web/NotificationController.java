@@ -63,7 +63,7 @@ public class NotificationController {
     }
 
     @PostMapping("/ticket-temps-reel")
-    @Operation(summary = "Ticket temps réel borné à l'institution courante (X-Institution-Id)")
+    @Operation(summary = "Ticket temps réel pour le canal de l'organisation Kernel de l'institution")
     public Mono<TicketReponse> ticket() {
         return notifications.ticketTempsReel().map(TicketReponse::de);
     }

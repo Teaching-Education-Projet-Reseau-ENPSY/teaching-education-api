@@ -93,7 +93,7 @@ responsable.
 | K23 | Envoi par e-mail : fournisseur configuré | M9 | `GET/POST /api/notifications/providers` | Oui (configuration à faire) | Sonde | — |
 | K24 | Envoi e-mail et in-app (RF-NOT-01) | M9 | `POST /api/notifications/deliveries` | Oui | Code, Sonde | Copie locale + nouvel essai (déjà en place) |
 | K25 | Boîte de réception in-app, lu / non lu | M9 | `GET /api/notifications/inbox`, `POST /inbox/{deliveryId}/read` | Oui | Parcours | Boîte tenue chez nous (déjà en place) |
-| K26 | Temps réel, un canal par institution (RNF-11) | M9 | `POST /api/realtime/tickets` | **Partiel** : cloisonnement par institution et reprise par curseur (O7) à vérifier | Code, Parcours | Rafraîchissement périodique de la boîte |
+| K26 | Temps réel, un canal par institution (RNF-11) | M9 | `POST /api/realtime/tickets` | **Partiel** : le canal est l'`organisationKernelId` de l'institution (M3) ; le Kernel doit refuser le canal d'une autre organisation. Reprise par curseur (O7) à vérifier | Code, Parcours | Rafraîchissement périodique de la boîte |
 | K26b | Préférences de notification | M9 | `/api/notifications/preferences`, `/preferences/me` | Oui | Parcours | Tenues chez nous (déjà en place) |
 
 ### PAYMENT — paiements, portefeuilles, versements
@@ -138,6 +138,7 @@ responsable.
 4. **Droits à demander** : `KYC`, `ORGANIZATION`, `NOTIFICATION` pour la ClientApplication
    `teaching-education-api`.
 5. **Temps réel (K26)** : cloisonnement d'un canal par organisation, et reprise après coupure.
+   À vérifier : le Kernel refuse un ticket pour le canal d'une autre organisation.
 6. **Fichiers (K17b, K19, K21)** : téléversement avec reprise, **durée de validité** du lien signé
    (aucun paramètre de durée n'est accepté : est-elle de 15 minutes au plus, comme l'exige RNF-07 ?),
    lecture partielle (`Range`) des vidéos.
