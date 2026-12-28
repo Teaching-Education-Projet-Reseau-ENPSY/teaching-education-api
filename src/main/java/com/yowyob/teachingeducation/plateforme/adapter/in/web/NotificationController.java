@@ -3,6 +3,7 @@ package com.yowyob.teachingeducation.plateforme.adapter.in.web;
 import com.yowyob.teachingeducation.plateforme.application.port.in.NotifierUseCase;
 import com.yowyob.teachingeducation.plateforme.domain.ModeleNotification;
 import com.yowyob.teachingeducation.plateforme.domain.NotificationMetier;
+import com.yowyob.teachingeducation.plateforme.domain.TicketTempsReel;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import com.yowyob.teachingeducation.shared.web.PageReponse;
 import io.swagger.v3.oas.annotations.Operation;
@@ -64,7 +65,7 @@ public class NotificationController {
     @PostMapping("/ticket-temps-reel")
     @Operation(summary = "Ticket temps réel borné à l'institution courante (X-Institution-Id)")
     public Mono<TicketReponse> ticket() {
-        return notifications.ticketTempsReel().map(TicketReponse::new);
+        return notifications.ticketTempsReel().map(TicketReponse::de);
     }
 
     @GetMapping("/preferences")
@@ -94,7 +95,10 @@ public class NotificationController {
         }
     }
 
-    public record TicketReponse(String ticket) {
+    public record TicketReponse(String webSocketUrl, Instant ticketExpiresAt) {
+        static TicketReponse de(TicketTempsReel ticket) {
+            return new TicketReponse(ticket.webSocketUrl(), ticket.ticketExpiresAt());
+        }
     }
 
     public record PreferenceRequete(boolean emailActif) {
