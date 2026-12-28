@@ -79,6 +79,8 @@ teaching:
     rapprochement: PT15M         # CU10 5b : interrogation des paiements sans nouvelle
     delai-avant-inconnu: PT2M
     taches-actives: ${VENTE_TACHES_ACTIVES:true}
+  invitations:
+    url-base: ${INVITATION_URL_BASE:https://teaching-education.yowyob.com/invitation}
   comptes:
     # Module comptes (M2). Politique de confidentialité en vigueur : changer la version oblige chaque
     # compte public à l'accepter de nouveau à sa prochaine connexion (ComptesProperties).

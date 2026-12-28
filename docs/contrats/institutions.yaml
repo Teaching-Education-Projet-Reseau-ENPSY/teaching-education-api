@@ -244,6 +244,129 @@ paths:
         '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
         '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
 
+  /api/institutions/{institutionId}/invitations:
+    parameters:
+      - $ref: '#/components/parameters/InstitutionId'
+    post:
+      summary: Inviter un formateur, administrateur ou étudiant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InviterInvitationRequete' }
+      responses:
+        '201':
+          description: Invitation créée et e-mail demandé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvitationReponse' }
+        '400': { $ref: 'exemple.yaml#/components/responses/RequeteInvalide' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+        '409': { $ref: 'exemple.yaml#/components/responses/Conflit' }
+
+  /api/institutions/{institutionId}/invitations/importer:
+    parameters:
+      - $ref: '#/components/parameters/InstitutionId'
+    post:
+      summary: Importer des étudiants depuis un CSV
+      description: >
+        Colonnes : matricule, nom, prenom, email, programmeVersionId. Une ligne valide crée
+        une invitation étudiant en attente puis demande son e-mail. Le rapport est ligne par ligne.
+      requestBody:
+        required: true
+        content:
+          text/csv:
+            schema: { type: string }
+      responses:
+        '200':
+          description: Rapport ligne par ligne
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportationInvitationsReponse' }
+        '400': { $ref: 'exemple.yaml#/components/responses/RequeteInvalide' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+
+  /api/institutions/{institutionId}/invitations/{invitationId}/renvoyer:
+    parameters:
+      - $ref: '#/components/parameters/InstitutionId'
+      - name: invitationId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Renvoyer une invitation avec un nouveau jeton
+      responses:
+        '200':
+          description: Invitation renvoyée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvitationEtatReponse' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+        '409': { $ref: 'exemple.yaml#/components/responses/Conflit' }
+
+  /api/institutions/{institutionId}/invitations/{invitationId}/annuler:
+    parameters:
+      - $ref: '#/components/parameters/InstitutionId'
+      - name: invitationId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Annuler une invitation en attente
+      responses:
+        '200':
+          description: Invitation annulée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvitationEtatReponse' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+        '409': { $ref: 'exemple.yaml#/components/responses/Conflit' }
+
+  /api/institutions/invitations/{jeton}/accepter:
+    parameters:
+      - name: jeton
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      summary: Accepter une invitation avec le compte Yowyob connecté
+      responses:
+        '200':
+          description: Invitation acceptée ou déjà acceptée sans nouvel effet
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvitationAccepteeReponse' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+        '409': { $ref: 'exemple.yaml#/components/responses/Conflit' }
+
+  /api/public/institutions/invitations/{jeton}:
+    parameters:
+      - name: jeton
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      summary: Consulter une invitation sans connexion
+      security: []
+      responses:
+        '200':
+          description: Institution, e-mail masqué et état de l'invitation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvitationConsulteeReponse' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+
 components:
   securitySchemes:
     jeton-kernel:
@@ -263,6 +386,12 @@ components:
     EtatInstitution:
       type: string
       enum: [EN_ATTENTE, VERIFIEE, REFUSEE, SUSPENDUE, REVOQUEE]
+    RoleCampus:
+      type: string
+      enum: [ADMINISTRATEUR, FORMATEUR, ETUDIANT]
+    EtatInvitation:
+      type: string
+      enum: [EN_ATTENTE, ACCEPTEE, EXPIRE, ANNULEE]
     DecisionVerification:
       type: string
       enum: [ACCEPTER, REFUSER]
@@ -299,6 +428,71 @@ components:
           description: kernelFileIds M9 appartenant au demandeur, usage JUSTIFICATIF
           items: { type: string, maxLength: 128 }
         soumettre: { type: boolean, default: true }
+    InviterInvitationRequete:
+      type: object
+      required: [email, role]
+      properties:
+        email: { type: string, format: email, maxLength: 180 }
+        role: { $ref: '#/components/schemas/RoleCampus' }
+        programmeVersionId:
+          type: string
+          format: uuid
+          nullable: true
+    InvitationReponse:
+      type: object
+      required: [id, institutionId, emailMasque, role, etat, expireLe, echecEnvoi]
+      properties:
+        id: { type: string, format: uuid }
+        institutionId: { type: string, format: uuid }
+        emailMasque: { type: string }
+        role: { $ref: '#/components/schemas/RoleCampus' }
+        etat: { $ref: '#/components/schemas/EtatInvitation' }
+        expireLe: { type: string, format: date-time }
+        echecEnvoi: { type: boolean }
+    InvitationEtatReponse:
+      type: object
+      required: [id, etat, expireLe, echecEnvoi]
+      properties:
+        id: { type: string, format: uuid }
+        etat: { $ref: '#/components/schemas/EtatInvitation' }
+        expireLe: { type: string, format: date-time }
+        echecEnvoi: { type: boolean }
+    InvitationConsulteeReponse:
+      type: object
+      required: [id, institutionId, nomInstitution, emailMasque, role, etat, expireLe, echecEnvoi]
+      properties:
+        id: { type: string, format: uuid }
+        institutionId: { type: string, format: uuid }
+        nomInstitution: { type: string }
+        emailMasque: { type: string }
+        role: { $ref: '#/components/schemas/RoleCampus' }
+        etat: { $ref: '#/components/schemas/EtatInvitation' }
+        expireLe: { type: string, format: date-time }
+        echecEnvoi: { type: boolean }
+    InvitationAccepteeReponse:
+      type: object
+      required: [id, institutionId, role, accepteeLe, effetApplique]
+      properties:
+        id: { type: string, format: uuid }
+        institutionId: { type: string, format: uuid }
+        role: { $ref: '#/components/schemas/RoleCampus' }
+        accepteeLe: { type: string, format: date-time }
+        effetApplique: { type: boolean }
+    ImportationInvitationsReponse:
+      type: object
+      required: [elements]
+      properties:
+        elements:
+          type: array
+          items: { $ref: '#/components/schemas/LigneImportationReponse' }
+    LigneImportationReponse:
+      type: object
+      required: [ligne]
+      properties:
+        ligne: { type: integer }
+        emailMasque: { type: string, nullable: true }
+        etat: { $ref: '#/components/schemas/EtatInvitation', nullable: true }
+        motif: { type: string, nullable: true }
     VerifierInstitutionRequete:
       type: object
       required: [decision]
