@@ -9,11 +9,13 @@ package com.yowyob.teachingeducation.plateforme.domain;
  *   <li>M5 évaluation : {@link #NOTE_PUBLIEE}</li>
  *   <li>M6 catalogue : {@link #COURS_SOUMIS}, {@link #COURS_DECIDE}</li>
  *   <li>M7 vente : {@link #PAIEMENT_CONFIRME}</li>
- *   <li>M9 plateforme : {@link #FICHIER_REFUSE}, {@link #SUPPORT_PLATEFORME}</li>
+ *   <li>M9 plateforme : {@link #FICHIER_REFUSE}, {@link #SUPPORT_PLATEFORME},
+ *       {@link #INVITATION_ECHEC} (alerte administrateur sur échec définitif d'une invitation)</li>
  * </ul>
  */
 public enum ModeleNotification {
     INVITATION_MEMBRE,
+    INVITATION_ECHEC,
     RESSOURCE_DISPONIBLE,
     PAIEMENT_CONFIRME,
     NOTE_PUBLIEE,
