@@ -2,6 +2,9 @@ server:
   port: ${APP_PORT:8080}
   # En production, l'adresse vue par l'API est celle du proxy (RNF-07).
   forward-headers-strategy: framework
+  # Les jetons du Kernel listent toutes les permissions et dépassent 8 Ko, la limite par défaut de
+  # Netty : sans cela, chaque requête authentifiée est refusée (431) avant même la sécurité.
+  max-http-request-header-size: 32KB
 
 spring:
   application:

@@ -123,7 +123,8 @@ class InstitutionRepositoryAdapter implements InstitutionRepositoryPort {
     @Override
     public Flux<Institution> sansOrganisationKernel() {
         return template.select(InstitutionEntity.class)
-                .matching(query(where("organisation_kernel_id").isNull()))
+                .matching(query(where("organisation_kernel_id").isNull()
+                        .or(where("organisation_kernel_id").is(""))))
                 .all()
                 .flatMapSequential(this::chargerAvecPieces);
     }

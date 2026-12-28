@@ -60,6 +60,24 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ProgrammeReponse' }
 
+  /api/campus/programmes/{programmeId}/nouvelle-version:
+    parameters:
+      - $ref: '#/components/parameters/Institution'
+      - { name: programmeId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Créer une nouvelle version d'un programme (administrateur)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NouvelleVersionRequete' }
+      responses:
+        '201':
+          description: Nouvelle version du programme créée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProgrammeReponse' }
+
   /api/campus/programmes/{programmeId}/ues:
     parameters:
       - $ref: '#/components/parameters/Institution'
@@ -88,7 +106,7 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/UeReponse' }
 
-  /api/campus/programmes/ues/{ueId}/matieres:
+  /api/campus/ues/{ueId}/matieres:
     parameters:
       - $ref: '#/components/parameters/Institution'
       - { name: ueId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -335,6 +353,11 @@ components:
     CreerProgrammeRequete:
       type: object
       required: [intitule, annee]
+      properties:
+        intitule: { type: string, maxLength: 255 }
+        annee: { type: string, maxLength: 50 }
+    NouvelleVersionRequete:
+      type: object
       properties:
         intitule: { type: string, maxLength: 255 }
         annee: { type: string, maxLength: 50 }

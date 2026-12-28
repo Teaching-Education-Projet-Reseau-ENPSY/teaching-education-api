@@ -23,6 +23,7 @@ import com.yowyob.teachingeducation.acces.domain.OrigineDroit;
 import com.yowyob.teachingeducation.acces.domain.PhaseCampus;
 import com.yowyob.teachingeducation.acces.domain.TypeCible;
 import com.yowyob.teachingeducation.acces.domain.UniteRef;
+import com.yowyob.teachingeducation.institutions.application.port.in.LireOrganisationInstitutionUseCase;
 import com.yowyob.teachingeducation.kernel.KernelClientProperties;
 import com.yowyob.teachingeducation.shared.autorisation.application.port.in.GererAutorisationsUseCase;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
@@ -75,6 +76,7 @@ class AccesIntegrationTest {
     static final Map<String, UniteRef> UNITES = new ConcurrentHashMap<>();
     static final Map<String, StructureUnite> STRUCTURES = new ConcurrentHashMap<>();
     static final Map<String, Long> PRIX = new ConcurrentHashMap<>();
+    static final Map<String, UUID> ORGANISATIONS = new ConcurrentHashMap<>();
 
     @Container
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
@@ -121,6 +123,12 @@ class AccesIntegrationTest {
                     return Flux.fromIterable(STRUCTURES.values()).filter(u -> u.coursId().equals(coursId));
                 }
             };
+        }
+
+        @Bean
+        @Primary
+        LireOrganisationInstitutionUseCase organisationsDeTest() {
+            return organisation -> Mono.justOrEmpty(ORGANISATIONS.get(organisation));
         }
 
         @Bean
@@ -323,6 +331,34 @@ class AccesIntegrationTest {
         obtenir("/api/acces/unites/" + unite + "/autorisation").expectStatus().isOk()
                 .expectBody().jsonPath("$.autorisee").isEqualTo(false);
         obtenir("/api/acces/avoir").expectBody().jsonPath("$.soldeXaf").isEqualTo(5000);
+    }
+
+    @Test
+    void leReleveDUneInstitutionEstReserveASonAdministrateur() {
+        String organisation = "org-" + UUID.randomUUID();
+        ORGANISATIONS.put(organisation, institutionA);
+
+        // L'étudiant est membre de l'institution (rôle ETUDIANT) : 403.
+        obtenir("/api/acces/revenus/vendeurs/" + organisation).expectStatus().isForbidden();
+
+        autorisations.attribuer(institutionA, etudiant, RoleCampus.ADMINISTRATEUR).block();
+        obtenir("/api/acces/revenus/vendeurs/" + organisation).expectStatus().isOk()
+                .expectBody().jsonPath("$.chiffreAffairesXaf").isEqualTo(0);
+    }
+
+    @Test
+    void laProgressionExigeLeDroitDeLectureCommeLesEcritures() {
+        String unite = UUID.randomUUID().toString();
+        String cours = "cours-" + UUID.randomUUID();
+        UNITES.put(unite, new UniteRef(unite, cours, null, false, null));
+        STRUCTURES.put(unite, new StructureUnite(unite, cours, 4, true, true));
+
+        obtenir("/api/acces/unites/" + unite + "/progression").expectStatus().isForbidden();
+
+        accorder.accorder(new AccorderDroitCommande(etudiant, TypeCible.UNITE, unite, null,
+                OrigineDroit.ACHAT, UUID.randomUUID().toString(), null, null)).block();
+        obtenir("/api/acces/unites/" + unite + "/progression").expectStatus().isOk()
+                .expectBody().jsonPath("$.elementsConsommes").isEqualTo(0);
     }
 
     @Test
