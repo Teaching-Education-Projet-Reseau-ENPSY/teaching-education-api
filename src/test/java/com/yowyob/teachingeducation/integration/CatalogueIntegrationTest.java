@@ -276,9 +276,16 @@ class CatalogueIntegrationTest {
         assertThat(ids.indexOf(second)).isLessThan(ids.indexOf(premier)).isNotNegative();
 
         // révision examinée dépassée : 409, rien n'est décidé
-        Number revision = (Number) ((Map<?, ?>) client.get().uri("/api/catalogue/moderation/cours/{id}", premier)
+        Map<?, ?> examen = client.get().uri("/api/catalogue/moderation/cours/{id}", premier)
                 .headers(h -> h.setBearerAuth(jeton("admin-p"))).exchange().expectStatus().isOk()
-                .expectBody(Map.class).returnResult().getResponseBody().get("version")).get("revision");
+                .expectBody(Map.class).returnResult().getResponseBody();
+        Number revision = (Number) ((Map<?, ?>) examen.get("version")).get("revision");
+        // le modérateur voit l'auteur et peut ouvrir le fichier qu'il examine
+        assertThat(examen.get("auteurId")).isEqualTo(vendeur);
+        assertThat(examen.get("creeLe")).isNotNull();
+        Map<?, ?> contenu = (Map<?, ?>) ((Map<?, ?>) ((List<?>) ((Map<?, ?>) ((List<?>) ((Map<?, ?>) examen
+                .get("version")).get("sections")).get(0)).get("unites")).get(0)).get("contenu");
+        assertThat((String) contenu.get("lienLecture")).startsWith("https://files.test/");
         post("admin-p", "/api/catalogue/moderation/cours/" + premier + "/refus",
                 Map.of("motif", "Trop court", "revision", revision.longValue() + 1))
                 .expectStatus().isEqualTo(409).expectBody().jsonPath("$.code").isEqualTo("REVISION_DEPASSEE");

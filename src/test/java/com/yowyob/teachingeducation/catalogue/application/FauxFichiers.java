@@ -44,6 +44,13 @@ final class FauxFichiers implements FichiersPort {
     }
 
     @Override
+    public Mono<String> lien(UUID fichierId, UUID institutionId) {
+        Fichier f = fichiers.get(fichierId);
+        return f == null || !java.util.Objects.equals(f.institution(), institutionId) ? Mono.empty()
+                : Mono.just("https://fichiers.test/" + fichierId);
+    }
+
+    @Override
     public Mono<String> lienPublic(UUID fichierId) {
         Fichier f = fichiers.get(fichierId);
         return f == null || f.institution() != null ? Mono.empty() : Mono.just("https://fichiers.test/" + fichierId);

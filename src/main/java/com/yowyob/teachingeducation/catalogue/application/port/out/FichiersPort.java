@@ -26,6 +26,15 @@ public interface FichiersPort {
      */
     Mono<String> lienPublic(UUID fichierId);
 
+    /**
+     * Lien de lecture signé (15 minutes au plus) du contenu d'une unité, pour qui a déjà le droit de
+     * voir le cours (auteur, administrateur du campus, modérateur) : fichier public pour un cours
+     * public, fichier de l'institution pour un cours de campus. Vide si le fichier n'est plus là.
+     *
+     * @param institutionId {@code null} pour un cours public
+     */
+    Mono<String> lien(UUID fichierId, UUID institutionId);
+
     /** Fichier absent, d'un autre propriétaire ou d'un autre périmètre ; traduit en 422 par le service. */
     final class FichierRefuse extends RuntimeException {
 

@@ -171,7 +171,7 @@ paths:
       - $ref: '#/components/parameters/InstitutionFacultative'
     get:
       tags: [Catalogue — édition]
-      summary: Consulter un cours, contenus compris (dernière version, ou `?version=n`)
+      summary: Consulter un cours, contenus compris (dernière version, ou `?version=n`), avec les liens de lecture
       parameters:
         - { name: version, in: query, schema: { type: integer, minimum: 1 } }
       responses:
@@ -492,7 +492,7 @@ paths:
       - $ref: '#/components/parameters/InstitutionFacultative'
     get:
       tags: [Catalogue — modération]
-      summary: Examiner la version en revue, contenus compris
+      summary: Examiner la version en revue, contenus compris, avec un lien de lecture par fichier
       responses:
         '200': { $ref: '#/components/responses/Cours' }
         '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
@@ -647,6 +647,11 @@ components:
         fichierId: { type: string, format: uuid, nullable: true, description: Fichier rattaché chez M9 }
         texte: { type: string, maxLength: 50000, nullable: true }
         url: { type: string, maxLength: 2048, nullable: true }
+        lienLecture:
+          type: string
+          nullable: true
+          readOnly: true
+          description: Lien signé (15 minutes au plus) du fichier ; rempli à la consultation et à l'examen seulement
     MotifRequete:
       type: object
       required: [motif]
@@ -701,6 +706,7 @@ components:
         categorie: { type: string, nullable: true }
         niveau: { allOf: [{ $ref: '#/components/schemas/Niveau' }], nullable: true }
         motifDecision: { type: string, nullable: true, description: Motif du dernier refus ou retrait }
+        creeLe: { type: string, format: date-time }
         soumiseLe: { type: string, format: date-time, nullable: true, description: Dernière soumission ; effacée au refus }
         publieeLe: { type: string, format: date-time, nullable: true }
         revision: { type: integer, format: int64, description: À renvoyer avec une décision (verrou optimiste) }
@@ -709,11 +715,13 @@ components:
           items: { $ref: '#/components/schemas/Section' }
     Cours:
       type: object
-      description: Vue de l'auteur (ou du modérateur) — contenus compris
+      description: Vue de l'auteur, de l'administrateur du campus ou du modérateur — contenus compris
       properties:
         id: { type: string, format: uuid }
+        auteurId: { type: string }
         diffusion: { $ref: '#/components/schemas/Diffusion' }
         institutionId: { type: string, format: uuid, nullable: true }
+        creeLe: { type: string, format: date-time }
         version: { $ref: '#/components/schemas/Version' }
     CoursEdition:
       type: object
