@@ -12,7 +12,11 @@ import reactor.core.publisher.Mono;
  */
 final class FauxFichiers implements FichiersPort {
 
-    private record Fichier(String proprietaire, UUID institution) {
+    private record Fichier(String proprietaire, UUID institution, boolean justificatif) {
+
+        Fichier(String proprietaire, UUID institution) {
+            this(proprietaire, institution, false);
+        }
     }
 
     private final Map<UUID, Fichier> fichiers = new HashMap<>();
@@ -41,6 +45,32 @@ final class FauxFichiers implements FichiersPort {
             return Mono.error(new FichierRefuse("Ce fichier ne vous appartient pas."));
         }
         return Mono.empty();
+    }
+
+    /** Rattache un justificatif hors campus appartenant à {@code proprietaire}. */
+    UUID justificatif(String proprietaire) {
+        UUID id = UUID.randomUUID();
+        fichiers.put(id, new Fichier(proprietaire, null, true));
+        return id;
+    }
+
+    @Override
+    public Mono<Void> verifierJustificatif(UUID fichierId, String deposantId) {
+        Fichier f = fichiers.get(fichierId);
+        if (f == null || f.institution() != null || !f.justificatif()) {
+            return Mono.error(new FichierRefuse("Justificatif introuvable."));
+        }
+        if (!f.proprietaire().equals(deposantId)) {
+            return Mono.error(new FichierRefuse("Ce justificatif ne vous appartient pas."));
+        }
+        return Mono.empty();
+    }
+
+    @Override
+    public Mono<String> lien(UUID fichierId, UUID institutionId) {
+        Fichier f = fichiers.get(fichierId);
+        return f == null || !java.util.Objects.equals(f.institution(), institutionId) ? Mono.empty()
+                : Mono.just("https://fichiers.test/" + fichierId);
     }
 
     @Override

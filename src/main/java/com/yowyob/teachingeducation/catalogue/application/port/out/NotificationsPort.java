@@ -10,7 +10,11 @@ public interface NotificationsPort {
         /** Une version attend la validation. */
         COURS_SOUMIS,
         /** Une version a été publiée, refusée ou retirée. */
-        COURS_DECIDE
+        COURS_DECIDE,
+        /** Une attestation ou un certificat a été délivré. */
+        DOCUMENT_DELIVRE,
+        /** Une demande de reconnaissance a été acceptée ou refusée. */
+        RECONNAISSANCE_DECIDEE
     }
 
     /** @param institutionId institution du cours de campus, {@code null} pour un cours public */

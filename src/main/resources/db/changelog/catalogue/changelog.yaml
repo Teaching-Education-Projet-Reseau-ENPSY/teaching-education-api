@@ -261,3 +261,195 @@ databaseChangeLog:
         - dropColumn: { tableName: catalogue_cours_version, columnName: soumise_le }
         - dropColumn: { tableName: catalogue_cours_version, columnName: niveau }
         - dropColumn: { tableName: catalogue_cours_version, columnName: categorie }
+
+  # ==================================================================== catalogue-003-certification
+  # Certification (RF-CRT-01, RF-CRT-02) et reconnaissance (RF-PAR-01) : docs/contrats/certification.yaml.
+  - changeSet:
+      id: catalogue-003-certification
+      author: M6
+      changes:
+        # ---------------------------------------------------------------- état des émetteurs (événements M3)
+        - createTable:
+            tableName: certification_emetteur
+            columns:
+              - column: { name: institution_id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: etat, type: varchar(10), constraints: { nullable: false } }
+              - column: { name: depuis, type: timestamp with time zone, constraints: { nullable: false } }
+        - sql:
+            sql: >-
+              ALTER TABLE certification_emetteur ADD CONSTRAINT ck_certification_emetteur_etat
+              CHECK (etat IN ('VERIFIEE', 'SUSPENDUE', 'REVOQUEE'))
+
+        # ---------------------------------------------------------------- résultats publiés (événements M5)
+        - createTable:
+            tableName: certification_resultat
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: cle_evenement, type: varchar(200), constraints: { nullable: false, unique: true, uniqueConstraintName: uk_certification_resultat_cle } }
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: etudiant_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: programme_version_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: semestre_id, type: varchar(64) }
+              - column: { name: moyenne, type: 'numeric(5,2)', constraints: { nullable: false } }
+              - column: { name: credits, type: int }
+              - column: { name: valide, type: boolean, constraints: { nullable: false } }
+              - column: { name: recu_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - createIndex:
+            tableName: certification_resultat
+            indexName: ix_certification_resultat_etudiant
+            columns:
+              - column: { name: institution_id }
+              - column: { name: programme_version_id }
+              - column: { name: etudiant_id }
+
+        # ---------------------------------------------------------------- règles de certification (CU41)
+        - createTable:
+            tableName: certification_regle
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column:
+                  name: cours_id
+                  type: uuid
+                  constraints: { nullable: false, foreignKeyName: fk_certification_regle_cours, references: catalogue_cours(id) }
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: numero, type: int, constraints: { nullable: false } }
+              - column: { name: attestation, type: boolean, constraints: { nullable: false } }
+              - column: { name: certificat, type: boolean, constraints: { nullable: false } }
+              - column: { name: seuil, type: 'numeric(4,2)' }
+              - column: { name: programme_version_id, type: varchar(64) }
+              - column: { name: semestre_id, type: varchar(64) }
+              - column: { name: defini_par, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: defini_le, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: revision, type: bigint, constraints: { nullable: false } }
+        - addUniqueConstraint:
+            tableName: certification_regle
+            columnNames: cours_id, institution_id, numero
+            constraintName: uk_certification_regle
+        - sql:
+            sql: >-
+              ALTER TABLE certification_regle ADD CONSTRAINT ck_certification_regle_type
+              CHECK (attestation OR certificat)
+        - sql:
+            sql: >-
+              ALTER TABLE certification_regle ADD CONSTRAINT ck_certification_regle_certificat
+              CHECK (NOT certificat OR (seuil IS NOT NULL AND seuil BETWEEN 0 AND 20
+              AND programme_version_id IS NOT NULL))
+
+        # ---------------------------------------------------------------- documents délivrés (CU42, CU43)
+        - createTable:
+            tableName: certification_document
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: code, type: varchar(20), constraints: { nullable: false, unique: true, uniqueConstraintName: uk_certification_document_code } }
+              - column: { name: type, type: varchar(20), constraints: { nullable: false } }
+              - column:
+                  name: cours_id
+                  type: uuid
+                  constraints: { nullable: false, foreignKeyName: fk_certification_document_cours, references: catalogue_cours(id) }
+              - column: { name: numero, type: int, constraints: { nullable: false } }
+              - column: { name: formation_titre, type: varchar(200), constraints: { nullable: false } }
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: titulaire_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: titulaire_nom, type: varchar(150), constraints: { nullable: false } }
+              - column: { name: moyenne, type: 'numeric(5,2)' }
+              - column: { name: seuil, type: 'numeric(4,2)' }
+              - column: { name: etat_emetteur, type: varchar(10), constraints: { nullable: false } }
+              - column: { name: emis_le, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: emis_par, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: etat, type: varchar(10), constraints: { nullable: false } }
+              - column: { name: revoque_le, type: timestamp with time zone }
+              - column: { name: revoque_par, type: varchar(64) }
+              - column: { name: motif_revocation, type: varchar(1000) }
+              - column: { name: empreinte, type: char(64), constraints: { nullable: false } }
+              - column: { name: revision, type: bigint, constraints: { nullable: false } }
+        - sql:
+            sql: >-
+              ALTER TABLE certification_document ADD CONSTRAINT ck_certification_document_type
+              CHECK (type IN ('ATTESTATION_SUIVI', 'CERTIFICAT_REUSSITE'))
+        - sql:
+            sql: >-
+              ALTER TABLE certification_document ADD CONSTRAINT ck_certification_document_etat
+              CHECK ((etat = 'VALIDE' AND revoque_le IS NULL)
+              OR (etat = 'REVOQUE' AND revoque_le IS NOT NULL AND motif_revocation IS NOT NULL))
+        - sql:
+            sql: >-
+              CREATE UNIQUE INDEX ux_certification_document_valide ON certification_document
+              (cours_id, numero, institution_id, titulaire_id, type) WHERE etat = 'VALIDE'
+        - createIndex:
+            tableName: certification_document
+            indexName: ix_certification_document_institution
+            columns:
+              - column: { name: institution_id }
+              - column: { name: emis_le, descending: true }
+        - createIndex:
+            tableName: certification_document
+            indexName: ix_certification_document_titulaire
+            columns:
+              - column: { name: titulaire_id }
+
+        # ---------------------------------------------------------------- reconnaissance (CU49, CU50)
+        - createTable:
+            tableName: catalogue_reconnaissance
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column:
+                  name: cours_id
+                  type: uuid
+                  constraints: { nullable: false, foreignKeyName: fk_catalogue_reconnaissance_cours, references: catalogue_cours(id) }
+              - column: { name: auteur_id, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: etat, type: varchar(10), constraints: { nullable: false } }
+              - column: { name: motif, type: varchar(1000) }
+              - column: { name: deposee_le, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: decidee_le, type: timestamp with time zone }
+              - column: { name: decideur_id, type: varchar(64) }
+              - column: { name: revision, type: bigint, constraints: { nullable: false } }
+        - sql:
+            sql: >-
+              ALTER TABLE catalogue_reconnaissance ADD CONSTRAINT ck_catalogue_reconnaissance_etat
+              CHECK (etat IN ('EN_ATTENTE', 'ACCEPTEE', 'REFUSEE')
+              AND (etat <> 'REFUSEE' OR motif IS NOT NULL))
+        - sql:
+            sql: >-
+              CREATE UNIQUE INDEX ux_catalogue_reconnaissance_attente ON catalogue_reconnaissance (cours_id)
+              WHERE etat = 'EN_ATTENTE'
+        - createIndex:
+            tableName: catalogue_reconnaissance
+            indexName: ix_catalogue_reconnaissance_file
+            columns:
+              - column: { name: etat }
+              - column: { name: deposee_le }
+        - createTable:
+            tableName: catalogue_justificatif
+            columns:
+              - column:
+                  name: reconnaissance_id
+                  type: uuid
+                  constraints: { nullable: false, foreignKeyName: fk_catalogue_justificatif_demande, references: catalogue_reconnaissance(id) }
+              - column: { name: fichier_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: ordre, type: int, constraints: { nullable: false } }
+        - addPrimaryKey:
+            tableName: catalogue_justificatif
+            columnNames: reconnaissance_id, fichier_id
+            constraintName: pk_catalogue_justificatif
+      rollback:
+        - dropTable: { tableName: catalogue_justificatif }
+        - dropTable: { tableName: catalogue_reconnaissance }
+        - dropTable: { tableName: certification_document }
+        - dropTable: { tableName: certification_regle }
+        - dropTable: { tableName: certification_resultat }
+        - dropTable: { tableName: certification_emetteur }
+
+  - changeSet:
+      id: catalogue-003-gabarit-document
+      author: M6
+      comment: >-
+        Version de la mise en page du PDF d'un document délivré : la vérification régénère le PDF avec
+        le gabarit de son émission, une nouvelle mise en page ne marque donc pas les anciens documents
+        comme altérés.
+      changes:
+        - addColumn:
+            tableName: certification_document
+            columns:
+              - column: { name: gabarit, type: int, defaultValueNumeric: 1, constraints: { nullable: false } }
+      rollback:
+        - dropColumn: { tableName: certification_document, columnName: gabarit }

@@ -13,7 +13,8 @@ import reactor.core.publisher.Mono;
 /**
  * Fichiers des unités par la façade du module plateforme (M9) : {@code trouverApresControle} au dépôt
  * (propriétaire, périmètre, usage) et {@code ouvrirPublicApresControle} pour l'aperçu public. Seuls
- * les fichiers rattachés comme publics sont ouvrables : un fichier de campus ne produit aucun lien.
+ * les fichiers rattachés comme publics sont ouvrables en aperçu ; l'auteur, l'administrateur du campus
+ * et le modérateur ouvrent aussi les fichiers de campus du cours ({@link #lien}).
  */
 @Component
 class FichiersPlateforme implements FichiersPort {
@@ -45,6 +46,31 @@ class FichiersPlateforme implements FichiersPort {
                     }
                     return Mono.<Void>empty();
                 });
+    }
+
+    @Override
+    public Mono<Void> verifierJustificatif(UUID fichierId, String deposantId) {
+        return fichiers.trouverApresControle(fichierId, null)
+                .onErrorMap(Erreurs.RessourceIntrouvable.class, e -> new FichierRefuse(
+                        "Justificatif introuvable : rattachez d'abord le fichier hors campus avec l'usage JUSTIFICATIF."))
+                .flatMap(fichier -> {
+                    if (!fichier.estProprietaire(deposantId)) {
+                        return Mono.error(new FichierRefuse("Ce justificatif ne vous appartient pas."));
+                    }
+                    if (fichier.usage() != UsageFichier.JUSTIFICATIF) {
+                        return Mono.error(new FichierRefuse("Ce fichier n'est pas un justificatif."));
+                    }
+                    return Mono.<Void>empty();
+                });
+    }
+
+    @Override
+    public Mono<String> lien(UUID fichierId, UUID institutionId) {
+        return (institutionId == null
+                ? fichiers.ouvrirPublicApresControle(fichierId, LienSigne.DUREE_MAX)
+                : fichiers.ouvrirApresControle(fichierId, institutionId, LienSigne.DUREE_MAX))
+                .map(LienSigne::url)
+                .onErrorResume(Erreurs.RessourceIntrouvable.class, e -> Mono.empty());
     }
 
     @Override
