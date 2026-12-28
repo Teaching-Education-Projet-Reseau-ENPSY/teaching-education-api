@@ -38,6 +38,13 @@ class KernelAdaptersTest {
                 "ISL", "Cameroun", "ISL-DLA", TypeInstitution.ECOLE,
                 "Pr A", "dir@isl.cm", "cni", List.of("doc.pdf"), true, "u1");
 
+        assertThat(OrganisationKernelAdapter.corpsCreation(inst))
+                .containsEntry("businessActorId", "u1")
+                .containsEntry("code", "ISL-DLA")
+                .containsEntry("service", "EDUCATION")
+                .containsEntry("shortName", "ISL")
+                .containsEntry("longName", "ISL");
+
         StepVerifier.create(adapter.creerOrganisation(inst, KernelAppel.utilisateur("jwt-1", null)))
                 .expectNext("org-42")
                 .verifyComplete();

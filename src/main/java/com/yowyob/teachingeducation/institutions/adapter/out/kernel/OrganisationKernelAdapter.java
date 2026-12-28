@@ -33,12 +33,7 @@ class OrganisationKernelAdapter implements OrganisationKernelPort {
             LOGGER.debug("Clé Kernel absente : création de l'organisation Kernel ignorée pour {}", institution.code());
             return Mono.empty();
         }
-        Map<String, Object> corps = Map.of(
-                "name", institution.nom(),
-                "code", institution.code(),
-                "country", institution.pays(),
-                "type", institution.type().name(),
-                "email", institution.emailInstitutionnel());
+        Map<String, Object> corps = corpsCreation(institution);
         return organisations.post("", corps, Map.class, appel)
                 .mapNotNull(OrganisationKernelAdapter::extraireId);
     }
@@ -87,5 +82,14 @@ class OrganisationKernelAdapter implements OrganisationKernelPort {
             id = data.get("id");
         }
         return id == null ? null : id.toString();
+    }
+
+    static Map<String, Object> corpsCreation(Institution institution) {
+        return Map.of(
+                "businessActorId", institution.creePar(),
+                "code", institution.code(),
+                "service", "EDUCATION",
+                "shortName", institution.nom(),
+                "longName", institution.nom());
     }
 }

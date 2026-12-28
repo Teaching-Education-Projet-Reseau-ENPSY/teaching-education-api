@@ -138,7 +138,8 @@ public class InscriptionInstitutionService implements InscrireInstitutionUseCase
                                                             : new ConsultationInstitution.Resume(
                                                                     institution.nom(),
                                                                     institution.code(),
-                                                                    institution.badgeVerifie()));
+                                                                    institution.badgeVerifie(),
+                                                                    institution.organisationKernelId()));
                                         })));
     }
 
