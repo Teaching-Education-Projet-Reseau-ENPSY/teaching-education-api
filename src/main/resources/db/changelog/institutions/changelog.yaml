@@ -101,3 +101,12 @@ databaseChangeLog:
             columns:
               - column: { name: institution_id }
               - column: { name: cree_le }
+
+  - changeSet:
+      id: institutions-002-unique-organisation-kernel
+      author: M3
+      changes:
+        - addUniqueConstraint:
+            tableName: institutions_institution
+            columnNames: organisation_kernel_id
+            constraintName: uk_institutions_institution_organisation_kernel

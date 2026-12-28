@@ -206,7 +206,7 @@ Source : `https://kernel-core-dev.yowyob.com/v3/api-docs`. Toutes les réponses 
 | `POST /api/notifications/deliveries` (K24) | M9 | attend **un** `channel` (`EMAIL`, `IN_APP`…), `body` obligatoire, `subject`, `templateCode` | **fait** : une requête par canal, champs Kernel |
 | `POST /api/realtime/tickets` (K26) | M9 | corps `{ channels: [...] }` ; réponse `webSocketUrl`, `ticketExpiresAt` ; pas de champ `ticket` | **fait** : corps et lecture alignés |
 | `POST /api/auth/users/{id}/revoke-sessions` (K05b) | M9 | **n'existe pas** | **fait** : appel retiré ; `SuspensionFilter` suffit (K05b) |
-| `POST /api/organizations` (K08) | M3 | obligatoires : `businessActorId`, `code`, `shortName`, `longName`, `service` ; nous envoyons `name`, `country`, `type` | corriger le corps |
+| `POST /api/organizations` (K08) | M3 | aucun | conforme |
 | `POST /api/kyc/verify` (K13) | M3 | attend un **fichier** (`multipart`, champ `file`) ; réponse `isValid`, `holderName`, `documentNumber` ; nous envoyons du JSON et lisons `verified` | envoyer la pièce, lire `isValid` et comparer `holderName` |
 | `POST /api/payments/checkout-sessions`, `guest-checkout/{id}/mobile-money` (`PaiementKernel`) | M7 | remplacés par le séquestre (K27) | à réécrire par M7 (`docs/kernel/sequestre.md`) |
 | `approve`, `reject`, `suspend`, `reopen`, `close` (K10), `POST /api/files` | M3, M5 | conformes | — |

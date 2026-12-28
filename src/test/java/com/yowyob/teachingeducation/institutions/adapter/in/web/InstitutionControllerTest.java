@@ -137,7 +137,7 @@ class InstitutionControllerTest {
 
     @Test
     void consultationPubliqueNeRetourneQueLeResume() {
-        consultation.set(new ConsultationInstitution.Resume("ISL", "ISL-DLA", false));
+        consultation.set(new ConsultationInstitution.Resume("ISL", "ISL-DLA", false, "org-42"));
 
         client.get().uri("/api/institutions/{id}", modele.id())
                 .exchange()
@@ -146,9 +146,21 @@ class InstitutionControllerTest {
                 .jsonPath("$.nom").isEqualTo("ISL")
                 .jsonPath("$.code").isEqualTo("ISL-DLA")
                 .jsonPath("$.badgeVerifie").isEqualTo(false)
+                .jsonPath("$.organisationKernelId").isEqualTo("org-42")
                 .jsonPath("$.emailInstitutionnel").doesNotExist()
                 .jsonPath("$.representantLegal").doesNotExist()
                 .jsonPath("$.piecesReferences").doesNotExist();
+    }
+
+    @Test
+    void consultationPubliqueRetourneOrganisationKernelIdNullAvantCreation() {
+        consultation.set(new ConsultationInstitution.Resume("ISL", "ISL-DLA", false, null));
+
+        client.get().uri("/api/institutions/{id}", modele.id())
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.organisationKernelId").isEqualTo(null);
     }
 
     @Test
