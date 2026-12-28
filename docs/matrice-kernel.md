@@ -81,7 +81,7 @@ responsable.
 | K17 | Téléversement présigné, type et taille contrôlés (RF-STO-01) | M9 | `POST /api/files` | Oui | Parcours | — |
 | K17b | Téléversement **avec reprise** (expérience réseau O7) | M9, M10 | non documenté | **Non** (à vérifier) | — | Découpage en morceaux côté client, assemblage côté API |
 | K18 | Métadonnées réelles avant rattachement (type, taille, propriétaire) | M9 | `GET /api/files/{fileId}/metadata` | Oui | Code, Sonde | — |
-| K19 | Liens signés de 15 min au plus (RNF-07) | M9, M8 | `GET /api/files/{fileId}/signed-url` | Oui (aucun paramètre de durée : le Kernel fixe la sienne) | Code, Sonde | Durée plafonnée chez nous à 15 min |
+| K19 | Liens signés de 15 min au plus (RNF-07) | M9, M8 | `GET /api/files/{fileId}/signed-url` | Oui (aucun paramètre de durée : le Kernel fixe la sienne) | Code, Sonde | **Non garanti** : nous ne pouvons plus plafonner la durée ; durée du Kernel à demander à Yowyob (§ 2, question 6) |
 | K20 | Fichiers publics (aperçus, avatars) | M6 | `GET /api/public/files/{tenantId}/{fileId}` | Oui | Parcours | — |
 | K21 | Lecture vidéo à qualité adaptative (expérience O7) | M8, M10 | `GET /api/files/{fileId}/content` ; découpage HLS non documenté | **Partiel** | Parcours | Plusieurs qualités préparées, requêtes `Range` |
 
@@ -138,8 +138,9 @@ responsable.
 4. **Droits à demander** : `KYC`, `ORGANIZATION`, `NOTIFICATION` pour la ClientApplication
    `teaching-education-api`.
 5. **Temps réel (K26)** : cloisonnement d'un canal par organisation, et reprise après coupure.
-6. **Fichiers (K17b, K19, K21)** : téléversement avec reprise, nom exact du paramètre de durée du lien
-   signé, lecture partielle (`Range`) des vidéos.
+6. **Fichiers (K17b, K19, K21)** : téléversement avec reprise, **durée de validité** du lien signé
+   (aucun paramètre de durée n'est accepté : est-elle de 15 minutes au plus, comme l'exige RNF-07 ?),
+   lecture partielle (`Range`) des vidéos.
 7. **Suppression d'un compte (K05c)** : comment supprimer, ou au moins désactiver, le compte Kernel
    d'un utilisateur qui exerce son droit à l'effacement (RGPD) ? Faut-il le demander à l'équipe du
    Kernel au cas par cas ? Et peut-on révoquer toutes ses sessions ?
