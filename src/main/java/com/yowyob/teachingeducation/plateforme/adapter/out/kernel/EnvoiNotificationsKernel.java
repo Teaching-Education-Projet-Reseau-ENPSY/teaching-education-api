@@ -36,6 +36,29 @@ class EnvoiNotificationsKernel implements EnvoiNotificationsPort {
                 .map(EnvoiNotificationsKernel::identifiant);
     }
 
+    /**
+     * Envoie un e-mail d'invitation vers une adresse brute.
+     * Payload Kernel : {@code "recipientAddress"} remplace {@code "recipientUserId"},
+     * canal fixé à {@code EMAIL}. Vérifié contre la spec openAPI Kernel v3
+     * ({@code POST /api/notifications/deliveries}).
+     *
+     * <p>M9 ne persiste pas le lien ni le jeton d'invitation — les variables sont transmises
+     * directement au moteur de template Kernel et ne sont jamais enregistrées en base.</p>
+     */
+    @Override
+    public Mono<String> livrerParAdresse(String recipientAddress, ModeleNotification modele,
+            String titre, String corps, Map<String, String> variables) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("recipientAddress", recipientAddress);
+        payload.put("channel", "EMAIL");
+        payload.put("templateCode", modele.name());
+        payload.put("subject", titre);
+        payload.put("body", corpsObligatoire(titre, corps));
+        payload.put("variables", variables == null ? Map.of() : variables);
+        return notifications.post("/deliveries", payload, Map.class, KernelAppel.application())
+                .map(EnvoiNotificationsKernel::identifiant);
+    }
+
     @Override
     public Mono<TicketTempsReel> ticketTempsReel(KernelAppel appel, String organisationKernelId) {
         Map<String, Object> corps = new LinkedHashMap<>();

@@ -115,6 +115,12 @@ class PlateformeIntegrationTest {
                 }
 
                 @Override
+                public Mono<String> livrerParAdresse(String recipientAddress, ModeleNotification modele,
+                        String titre, String corps, Map<String, String> variables) {
+                    return Mono.just("deliv-addr-test");
+                }
+
+                @Override
                 public Mono<TicketTempsReel> ticketTempsReel(KernelAppel appel, String organisationKernelId) {
                     return Mono.just(new TicketTempsReel("wss://kernel.test/realtime/" + organisationKernelId,
                             Instant.now().plusSeconds(60)));

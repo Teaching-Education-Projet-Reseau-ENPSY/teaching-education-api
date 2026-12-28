@@ -59,6 +59,73 @@ de la session diffère de celle de l'institution, le ticket est refusé. La rép
 
 Préférences : `PUT /api/plateforme/notifications/preferences/{modele}` pour couper l'e-mail.
 
+## Invitation e-mail — `EnvoyerInvitationEmailUseCase` (CU08)
+
+Port d'entrée pour M3 (institutions) — envoi d'un e-mail d'invitation à une adresse brute
+(`recipientAddress`) d'une personne qui n'a pas encore de compte Yowyob.
+
+**M9 est sans état pour les invitations** : aucun lien ni jeton n'est enregistré en base ou dans
+les journaux. Les variables de personnalisation (ex. `lienInvitation`) sont transmises directement
+au moteur de template Kernel ; elles ne sont ni stockées en base ni journalisées. M9 réessaie
+automatiquement sur les erreurs transitoires du Kernel (502 / 503 / 504 / coupure réseau) et
+renvoie toujours un résultat à M3.
+
+### Contrat pour M3
+
+```java
+// Injection dans le service M3 :
+@Autowired EnvoyerInvitationEmailUseCase invitations;
+
+// Envoi initial (ou renvoi) d'une invitation :
+invitations.envoyerInvitationEmail(new EnvoyerInvitationEmailCommande(
+    "jean.dupont@exemple.com",   // recipientAddress
+    institutionId,               // UUID de l'institution
+    adminId,                     // ID Yowyob de l'administrateur qui invite
+    "Invitation à rejoindre le campus",
+    "",                          // corps texte (peut être vide, le template Kernel s'en charge)
+    Map.of("lienInvitation", lienSigne,
+           "nomInstitution", "ISL",
+           "roleCible", "ETUDIANT")
+))
+.flatMap(resultat -> switch (resultat) {
+    case ResultatEnvoiInvitation.Succes s ->
+        invitationRepo.marquerEnvoyee(invitation.id(), s.kernelDeliveryId());
+    case ResultatEnvoiInvitation.Echec e ->
+        invitationRepo.marquerEchouee(invitation.id(), e.raisonSure());
+});
+```
+
+**Ne jamais appeler `.subscribe()` sur ce Mono** — enchaînez-le dans votre flux avec `.flatMap()`
+ou `.then()`. Ne jamais inclure de jeton brut dans `corps` : passez-le dans `variables` pour que
+le moteur de template Kernel l'insère côté rendu ; il n'est alors ni journalisé ni stocké en base.
+
+### Comportement en cas d'échec (exception 2a CU08)
+
+| Résultat | Signification |
+|----------|---------------|
+| `Succes` | Le Kernel a accepté la livraison (`kernelDeliveryId` pour le suivi) |
+| `Echec`  | Échec définitif après retry borné — M3 marque l'invitation « envoi échoué » ; l'administrateur la renvoie avec un nouveau jeton |
+
+Sur un résultat `Echec`, M9 a déjà envoyé une notification in-app à l'administrateur
+(`administrateurId`) avec le modèle `INVITATION_ECHEC`. L'administrateur renvoie l'invitation
+depuis son interface ; un nouveau jeton est généré, ce qui invalide l'ancien (CU08, exception 2a).
+
+### Payload Kernel — `POST /api/notifications/deliveries`
+
+```json
+{
+  "recipientAddress": "jean.dupont@exemple.com",
+  "channel": "EMAIL",
+  "templateCode": "INVITATION_MEMBRE",
+  "subject": "Invitation à rejoindre le campus",
+  "body": "Invitation à rejoindre le campus",
+  "variables": { "lienInvitation": "https://…", "nomInstitution": "ISL" }
+}
+```
+
+`recipientAddress` remplace `recipientUserId` lorsque le destinataire n'a pas de compte.
+Vérifié contre la spec openAPI Kernel v3 (`/api/notifications/deliveries`).
+
 ## Paramètres (M7 / M8)
 
 `LireParametresCommerciauxUseCase` : commission (%) et seuil de versement (FCFA) **en vigueur** à un instant.
