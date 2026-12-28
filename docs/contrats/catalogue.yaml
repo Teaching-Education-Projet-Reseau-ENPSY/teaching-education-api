@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Module catalogue — cours, publication et catalogue public (M6)
-  version: 1.6.0
+  version: 1.8.0
   description: |
     M6, catalogue : cours, modération, recherche et reconnaissance des cours publics (la certification
     est décrite dans `certification.yaml`).
@@ -744,7 +744,11 @@ paths:
     post:
       tags: [Catalogue — prévisualisation]
       summary: Créer un lien de prévisualisation de la dernière version (auteur, co-formateur, administrateur du campus)
-      description: Valable 7 jours. Le jeton n'est montré qu'une fois ; seule son empreinte SHA-256 est gardée.
+      description: >-
+        Valable 7 jours. Le jeton n'est montré qu'une fois ; seule son empreinte SHA-256 est gardée.
+        ATTENTION, à dire sur l'écran de création : le lien montre TOUT le contenu de la version, unités
+        payantes comprises, à quiconque le reçoit, et rend un cours de campus lisible hors du campus.
+        Les liens expirés sont supprimés à chaque création.
       responses:
         '201':
           description: Le lien
@@ -753,17 +757,49 @@ paths:
               schema:
                 type: object
                 properties:
+                  id: { type: string, format: uuid, description: Sert à révoquer le lien }
                   jeton: { type: string }
                   coursId: { type: string, format: uuid }
                   version: { type: integer }
                   expireLe: { type: string, format: date-time }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+    get:
+      tags: [Catalogue — prévisualisation]
+      summary: Liens en cours du cours, sans leur jeton, les plus récents d'abord (même équipe que la création)
+      responses:
+        '200':
+          description: Liens non expirés
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string, format: uuid }
+                    version: { type: integer }
+                    creePar: { type: string }
+                    creeLe: { type: string, format: date-time }
+                    expireLe: { type: string, format: date-time }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+  /api/catalogue/cours/{coursId}/previsualisations/{lienId}/revocation:
+    parameters:
+      - $ref: '#/components/parameters/CoursId'
+      - { name: lienId, in: path, required: true, schema: { type: string, format: uuid } }
+      - $ref: '#/components/parameters/InstitutionFacultative'
+    post:
+      tags: [Catalogue — prévisualisation]
+      summary: Révoquer un lien avant son expiration (auteur, co-formateur, administrateur du campus)
+      description: Le lien est supprimé ; le jeton répond ensuite 404.
+      responses:
+        '204': { description: Lien révoqué }
         '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
   /api/public/catalogue/previsualisations/{jeton}:
     parameters:
       - { name: jeton, in: path, required: true, schema: { type: string, maxLength: 64 } }
     get:
       tags: [Catalogue — prévisualisation]
-      summary: Lire une prévisualisation, sans compte (la version telle qu'elle est maintenant, avec ses liens de lecture)
+      summary: Lire une prévisualisation, sans compte (la version telle qu'elle est maintenant, avec ses liens de lecture) ; 404 si le lien est inconnu, révoqué ou expiré
       security: []
       responses:
         '200':
@@ -775,6 +811,49 @@ paths:
                 properties:
                   cours: { $ref: '#/components/schemas/Cours' }
                   expireLe: { type: string, format: date-time }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+
+  # ------------------------------------------------------------------ versions datées d'une unité (TE-08-11)
+  /api/catalogue/cours/{coursId}/unites/{uniteId}/note-de-version:
+    parameters:
+      - $ref: '#/components/parameters/CoursId'
+      - $ref: '#/components/parameters/UniteId'
+      - $ref: '#/components/parameters/InstitutionFacultative'
+    put:
+      tags: [Catalogue — édition]
+      summary: Écrire la note de version de l'unité dans la version en travail (auteur, co-formateur, administrateur)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note: { type: string, maxLength: 500 }
+      responses:
+        '200':
+          description: L'entrée d'historique de la version en travail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EntreeHistorique' }
+        '400': { $ref: './exemple.yaml#/components/responses/RequeteInvalide' }
+        '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
+        '422': { $ref: '#/components/responses/RegleMetier' }
+  /api/catalogue/cours/{coursId}/unites/{uniteId}/historique:
+    parameters:
+      - $ref: '#/components/parameters/CoursId'
+      - $ref: '#/components/parameters/UniteId'
+      - $ref: '#/components/parameters/InstitutionFacultative'
+    get:
+      tags: [Catalogue — édition]
+      summary: Versions du cours qui contiennent l'unité, la plus ancienne d'abord
+      responses:
+        '200':
+          description: Historique
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/EntreeHistorique' } }
         '404': { $ref: './exemple.yaml#/components/responses/Introuvable' }
 
   # ------------------------------------------------------------------ reconnaissance (TE-15-01..04)
@@ -1189,6 +1268,17 @@ components:
             elements:
               type: array
               items: { $ref: '#/components/schemas/Decision' }
+    EntreeHistorique:
+      type: object
+      properties:
+        version: { type: integer }
+        etat: { $ref: '#/components/schemas/EtatVersion' }
+        creeeLe: { type: string, format: date-time }
+        publieeLe: { type: string, format: date-time, nullable: true }
+        modifiee: { type: boolean, description: L'unité diffère de la version précédente qui la contenait }
+        note: { type: string, nullable: true }
+        notePar: { type: string, nullable: true }
+        noteLe: { type: string, format: date-time, nullable: true }
     Attribution:
       type: object
       properties:
