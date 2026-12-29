@@ -1,10 +1,12 @@
 package com.yowyob.teachingeducation.campus.application.service;
 
 import com.yowyob.teachingeducation.campus.application.port.in.GererProgrammesUseCase;
+import com.yowyob.teachingeducation.campus.application.port.out.ProgrammeCoursRepositoryPort;
 import com.yowyob.teachingeducation.campus.application.port.out.ProgrammeRepositoryPort;
 import com.yowyob.teachingeducation.campus.domain.EtatProgramme;
 import com.yowyob.teachingeducation.campus.domain.Matiere;
 import com.yowyob.teachingeducation.campus.domain.Programme;
+import com.yowyob.teachingeducation.campus.domain.ProgrammeCours;
 import com.yowyob.teachingeducation.campus.domain.UniteEnseignement;
 import com.yowyob.teachingeducation.shared.autorisation.application.port.in.GererAutorisationsUseCase;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
@@ -25,16 +27,19 @@ public class ProgrammeService implements GererProgrammesUseCase {
 
     private final ContexteRequete contexte;
     private final ProgrammeRepositoryPort programmes;
+    private final ProgrammeCoursRepositoryPort programmeCours;
     private final GererAutorisationsUseCase autorisations;
     private final TransactionalOperator transactions;
 
     public ProgrammeService(
             ContexteRequete contexte,
             ProgrammeRepositoryPort programmes,
+            ProgrammeCoursRepositoryPort programmeCours,
             GererAutorisationsUseCase autorisations,
             TransactionalOperator transactions) {
         this.contexte = contexte;
         this.programmes = programmes;
+        this.programmeCours = programmeCours;
         this.autorisations = autorisations;
         this.transactions = transactions;
     }
@@ -119,7 +124,7 @@ public class ProgrammeService implements GererProgrammesUseCase {
     }
 
     private Mono<Void> copierStructure(Programme source, Programme cible) {
-        return programmes.listerUes(source.id(), source.institutionId())
+        Mono<Void> copierUes = programmes.listerUes(source.id(), source.institutionId())
                 .concatMap(ueSource -> {
                     UniteEnseignement ueCopie = UniteEnseignement.nouvelle(
                             cible.institutionId(), cible.id(), ueSource.code(), ueSource.intitule(), ueSource.credits());
@@ -133,6 +138,11 @@ public class ProgrammeService implements GererProgrammesUseCase {
                                             matSource.coefficient()))));
                 })
                 .then();
+        Mono<Void> copierCours = programmeCours.listerParProgramme(source.id(), source.institutionId())
+                .concatMap(lien -> programmeCours.enregistrer(
+                        ProgrammeCours.nouveau(cible.institutionId(), cible.id(), lien.coursId())))
+                .then();
+        return copierUes.then(copierCours);
     }
 
     @Override

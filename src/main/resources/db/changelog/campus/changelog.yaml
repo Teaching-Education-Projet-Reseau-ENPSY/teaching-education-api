@@ -420,3 +420,42 @@ databaseChangeLog:
               CREATE UNIQUE INDEX uq_campus_inscription_active
               ON campus_inscription (institution_id, etudiant_id, programme_id)
               WHERE etat <> 'ANNULEE';
+              - changeSet:
+      id: campus-004-programme-cours
+      author: M4
+      changes:
+        - createTable:
+            tableName: campus_programme_cours
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: institution_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: programme_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: cours_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+        - addForeignKeyConstraint:
+            baseTableName: campus_programme_cours
+            baseColumnNames: programme_id
+            constraintName: fk_campus_programme_cours_programme
+            referencedTableName: campus_programme
+            referencedColumnNames: id
+            onDelete: CASCADE
+        - addUniqueConstraint:
+            tableName: campus_programme_cours
+            columnNames: programme_id, cours_id
+            constraintName: uq_campus_programme_cours

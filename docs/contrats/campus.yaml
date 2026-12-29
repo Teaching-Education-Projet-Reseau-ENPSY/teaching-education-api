@@ -78,6 +78,72 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ProgrammeReponse' }
 
+  /api/campus/programmes/{programmeId}/cours:
+    get:
+      summary: Lister les cours du catalogue liés à une version de programme
+      tags: [Programmes]
+      parameters:
+        - name: programmeId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Liste des liens programme-cours
+    post:
+      summary: Lier un cours du catalogue à un programme en brouillon
+      tags: [Programmes]
+      parameters:
+        - name: programmeId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [coursId]
+              properties:
+                coursId:
+                  type: string
+                  format: uuid
+      responses:
+        "201":
+          description: Cours lié au programme
+        "400":
+          description: Programme non modifiable, cours non publié ou d'une autre institution
+        "409":
+          description: Ce cours est déjà lié à cette version du programme
+
+  /api/campus/programmes/{programmeId}/cours/{coursId}:
+    delete:
+      summary: Retirer un cours du catalogue d'un programme en brouillon
+      tags: [Programmes]
+      parameters:
+        - name: programmeId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: coursId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Cours retiré du programme
+        "400":
+          description: Programme non modifiable
+
   /api/campus/programmes/{programmeId}/ues:
     parameters:
       - $ref: '#/components/parameters/Institution'
