@@ -6,22 +6,17 @@ import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import com.yowyob.teachingeducation.shared.web.PageReponse;
 import com.yowyob.teachingeducation.vente.VenteProperties;
 import com.yowyob.teachingeducation.vente.application.port.in.AcheterUseCase;
-import com.yowyob.teachingeducation.vente.application.port.out.AvoirRepositoryPort;
 import com.yowyob.teachingeducation.vente.application.port.out.CatalogueVenteRepositoryPort;
 import com.yowyob.teachingeducation.vente.application.port.out.CommandeRepositoryPort;
 import com.yowyob.teachingeducation.vente.application.port.out.DevisRepositoryPort;
 import com.yowyob.teachingeducation.vente.application.port.out.FactureRepositoryPort;
-import com.yowyob.teachingeducation.vente.application.port.out.PaiementRepositoryPort;
 import com.yowyob.teachingeducation.vente.domain.Commande;
 import com.yowyob.teachingeducation.vente.domain.CoursVendable;
 import com.yowyob.teachingeducation.vente.domain.DevisAchat;
 import com.yowyob.teachingeducation.vente.domain.EtatCommande;
 import com.yowyob.teachingeducation.vente.domain.Facture;
 import com.yowyob.teachingeducation.vente.domain.LigneDevis;
-import com.yowyob.teachingeducation.vente.domain.MotifAvoir;
-import com.yowyob.teachingeducation.vente.domain.MouvementAvoir;
 import com.yowyob.teachingeducation.vente.domain.OffreVendeur;
-import com.yowyob.teachingeducation.vente.domain.Paiement;
 import com.yowyob.teachingeducation.vente.domain.SituationAcheteur;
 import com.yowyob.teachingeducation.vente.domain.Tarification;
 import java.time.Instant;
@@ -49,8 +44,6 @@ public class AchatService implements AcheterUseCase {
     private final CatalogueVenteRepositoryPort catalogue;
     private final DevisRepositoryPort devis;
     private final CommandeRepositoryPort commandes;
-    private final PaiementRepositoryPort paiements;
-    private final AvoirRepositoryPort avoirs;
     private final FactureRepositoryPort factures;
     private final ReglementCommandes reglement;
     private final TransactionalOperator transaction;
@@ -58,15 +51,13 @@ public class AchatService implements AcheterUseCase {
     private final HorlogeVente horloge;
 
     AchatService(ContexteRequete contexte, CatalogueVenteRepositoryPort catalogue, DevisRepositoryPort devis,
-            CommandeRepositoryPort commandes, PaiementRepositoryPort paiements, AvoirRepositoryPort avoirs,
-            FactureRepositoryPort factures, ReglementCommandes reglement, TransactionalOperator transaction,
+            CommandeRepositoryPort commandes, FactureRepositoryPort factures, ReglementCommandes reglement,
+            TransactionalOperator transaction,
             VenteProperties proprietes, HorlogeVente horloge) {
         this.contexte = contexte;
         this.catalogue = catalogue;
         this.devis = devis;
         this.commandes = commandes;
-        this.paiements = paiements;
-        this.avoirs = avoirs;
         this.factures = factures;
         this.reglement = reglement;
         this.transaction = transaction;
@@ -184,34 +175,27 @@ public class AchatService implements AcheterUseCase {
                         }))
                 .then();
 
-        Mono<CommandePassee> enregistrement = avoirs.verrouiller(d.acheteurId())
-                .then(avoirs.solde(d.acheteurId()))
-                .flatMap(solde -> {
-                    Commande commande = Commande.depuis(d, solde, maintenant, proprietes.expirationCommande());
-                    return commandes.inserer(commande).flatMap(inseree -> inseree
-                            ? enregistrer(commande, maintenant).map(c -> new CommandePassee(c, true))
-                            : commandes.parDevis(d.id(), d.acheteurId()).map(c -> new CommandePassee(c, false)));
-                });
+        Mono<CommandePassee> enregistrement = Mono.defer(() -> {
+            Commande commande = Commande.depuis(d, maintenant, proprietes.expirationCommande());
+            return commandes.inserer(commande).flatMap(inseree -> inseree
+                    ? enregistrer(commande).map(c -> new CommandePassee(c, true))
+                    : commandes.parDevis(d.id(), d.acheteurId()).map(c -> new CommandePassee(c, false)));
+        });
         return controles.then(transaction.transactional(enregistrement));
     }
 
-    /** Réservation des unités, déduction de l'avoir, et règlement immédiat si l'avoir couvre tout. */
-    private Mono<Commande> enregistrer(Commande commande, Instant maintenant) {
-        Mono<Void> avoir = commande.avoirUtilise() > 0
-                ? avoirs.enregistrer(MouvementAvoir.commande(commande.acheteurId(), commande.avoirUtilise(),
-                        commande.id(), MotifAvoir.UTILISATION, maintenant)).then()
-                : Mono.empty();
+    /**
+     * Réservation des cours (une seule commande en cours par acheteur et par cours : pas de commande
+     * pour une unité déjà en cours de paiement ailleurs), puis règlement immédiat d'une commande
+     * gratuite, sans séquestre.
+     */
+    private Mono<Commande> enregistrer(Commande commande) {
         Mono<Commande> reglee = commande.montantAPayer() == 0
-                ? Mono.defer(() -> {
-                    Paiement parAvoir = Paiement.parAvoir(commande, maintenant);
-                    return paiements.inserer(parAvoir)
-                            .then(reglement.regler(commande, parAvoir, maintenant))
-                            // Relue APRÈS le règlement : sans defer, la lecture serait préparée avant.
-                            .then(Mono.defer(() -> commandes.trouver(commande.id())));
-                })
+                ? Mono.defer(() -> reglement.reglerSansSequestre(commande)
+                        // Relue APRÈS le règlement : sans defer, la lecture serait préparée avant.
+                        .then(Mono.defer(() -> commandes.trouver(commande.id()))))
                 : Mono.just(commande);
         return commandes.reserver(commande.acheteurId(), commande.cours(), commande.id())
-                .then(avoir)
                 .then(reglee);
     }
 
@@ -236,9 +220,15 @@ public class AchatService implements AcheterUseCase {
                 .flatMap(moi -> commandes.trouver(commandeId, moi.id())
                         .switchIfEmpty(Mono.error(ErreursVente::commandeIntrouvable))
                         .flatMap(c -> c.etat() == EtatCommande.PAYEE
+                                // Émise à la libération du séquestre (cahier v2, CU28 et CU10), peu après.
                                 ? factures.parCommande(commandeId, moi.id())
+                                        .switchIfEmpty(Mono.error(() -> new Erreurs.RegleMetier("FACTURE_INDISPONIBLE",
+                                                "La facture est émise dès que le paiement est versé au vendeur : "
+                                                        + "réessayez dans quelques minutes.")))
                                 : Mono.error(new Erreurs.RegleMetier("FACTURE_INDISPONIBLE",
-                                        "La facture est émise à la confirmation du paiement."))))
+                                        c.etat() == EtatCommande.REMBOURSEE
+                                                ? "Commande remboursée avant tout versement : elle n'a pas de facture."
+                                                : "La facture est émise une fois le paiement versé au vendeur."))))
                 .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Facture introuvable.")));
     }
 
@@ -261,10 +251,5 @@ public class AchatService implements AcheterUseCase {
                                     .orElse(false);
                     return new MaSituation(s, complement, complet);
                 });
-    }
-
-    @Override
-    public Mono<Long> soldeAvoir() {
-        return contexte.utilisateur().flatMap(moi -> avoirs.solde(moi.id()));
     }
 }

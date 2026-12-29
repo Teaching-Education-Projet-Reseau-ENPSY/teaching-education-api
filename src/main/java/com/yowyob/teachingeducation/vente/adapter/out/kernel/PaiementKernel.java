@@ -1,103 +1,231 @@
 package com.yowyob.teachingeducation.vente.adapter.out.kernel;
 
+import com.yowyob.teachingeducation.kernel.KernelApiException;
 import com.yowyob.teachingeducation.kernel.KernelAppel;
 import com.yowyob.teachingeducation.kernel.PaymentKernelClient;
+import com.yowyob.teachingeducation.vente.VenteProperties;
 import com.yowyob.teachingeducation.vente.application.port.out.PrestatairePaiementPort;
-import com.yowyob.teachingeducation.vente.domain.EtatPrestataire;
-import com.yowyob.teachingeducation.vente.domain.Operateur;
+import com.yowyob.teachingeducation.vente.domain.DefiPaiement;
 import com.yowyob.teachingeducation.vente.domain.Paiement;
-import com.yowyob.teachingeducation.vente.domain.ResultatPrestataire;
+import com.yowyob.teachingeducation.vente.domain.Sequestre;
+import java.math.BigDecimal;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 /**
- * Paiement Mobile Money par le core PAYMENT du Kernel ({@code teaching.vente.mode-paiement=KERNEL}).
+ * Séquestre du core PAYMENT du Kernel ({@code teaching.vente.mode-paiement=KERNEL}) :
+ * docs/kernel/sequestre.md, matrice K27 à K32. Corps et chemins repris de la spécification OpenAPI du
+ * Kernel et de l'usage de TiiBnTick ({@code KernelSettlementAdapter}).
  *
- * <ol>
- *   <li>{@code POST /api/payments/checkout-sessions} : session de paiement du montant, avec notre clé
- *       d'idempotence comme référence (K27). Son identifiant est enregistré par l'appelant AVANT
- *       l'étape suivante ;</li>
- *   <li>{@code POST /api/payments/guest-checkout/{sessionId}/mobile-money} : demande de débit sur le
- *       téléphone de l'apprenant (K28) ;</li>
- *   <li>{@code GET /api/payments/checkout-sessions/{id}} : état, montant, devise et référence, au retour
- *       de l'apprenant puis toutes les 15 minutes (K29).</li>
- * </ol>
+ * <ul>
+ *   <li>avec le jeton de l'ACHETEUR : {@code GET /wallets/mine}, {@code POST /escrows/challenge},
+ *       {@code POST /escrows} ;</li>
+ *   <li>avec le COMPTE DE SERVICE ({@code teaching.vente.jeton-compte-service}) : lecture, libération,
+ *       remboursement et gel des séquestres, portefeuille d'une organisation.</li>
+ * </ul>
+ * Le socle ouvre l'enveloppe {@code {success, data}} et ne rejoue jamais un POST.
  *
- * <p><b>À confirmer avec le Kernel avant d'activer ce mode</b> (docs/matrice-kernel.md) : les noms
- * exacts des champs, le renvoi de notre référence dans la session (sans elle, chaque débit serait
- * classé en anomalie) et le respect de la clé d'idempotence. Les lectures acceptent plusieurs noms
- * usuels ; les corps envoyés sont regroupés ici, seul endroit à ajuster.
+ * <p>Les noms d'état d'un séquestre et les {@code errorCode} ne sont pas dans la spécification
+ * (question 4 posée à Yowyob) : ils se configurent ({@code VENTE_STATUTS_*}, {@code VENTE_ERREURS_*}).
+ * Rien n'est supposé : un état non reconnu donne {@link Sequestre.Statut#INCONNU}, une erreur non
+ * reconnue un échec générique. Une création, une libération ou un remboursement acceptés (2xx) valent
+ * par eux-mêmes : la réponse n'a pas besoin d'un état reconnu.
  */
 @Component
 @ConditionalOnProperty(prefix = "teaching.vente", name = "mode-paiement", havingValue = "KERNEL")
 class PaiementKernel implements PrestatairePaiementPort {
 
-    private static final Set<String> CONFIRMES = Set.of("CONFIRMED", "PAID", "SUCCEEDED", "SUCCESS", "SUCCESSFUL",
-            "COMPLETED", "SETTLED");
-    private static final Set<String> ECHOUES = Set.of("FAILED", "FAILURE", "CANCELLED", "CANCELED", "EXPIRED",
-            "REJECTED", "DECLINED");
+    private static final Logger JOURNAL = LoggerFactory.getLogger(PaiementKernel.class);
+    private static final String ESCROWS = "/escrows";
 
     private final PaymentKernelClient paiements;
+    private final CompteServiceKernel compteService;
+    private final VenteProperties proprietes;
 
-    PaiementKernel(PaymentKernelClient paiements) {
+    PaiementKernel(PaymentKernelClient paiements, CompteServiceKernel compteService, VenteProperties proprietes) {
         this.paiements = paiements;
+        this.compteService = compteService;
+        this.proprietes = proprietes;
+    }
+
+    // ------------------------------------------------------------------ portefeuilles
+
+    @Override
+    public Mono<String> portefeuilleAcheteur(String jetonAcheteur) {
+        return lecture(paiements.get("/wallets/mine", Map.class, KernelAppel.utilisateur(jetonAcheteur, null)))
+                .flatMap(w -> Mono.justOrEmpty(texte(w, "id", "walletId")));
     }
 
     @Override
-    public Mono<String> creerSession(Paiement paiement, String libelle) {
-        Map<String, Object> session = new LinkedHashMap<>();
-        session.put("amount", paiement.montant());
-        session.put("currency", paiement.devise());
-        session.put("reference", paiement.cleIdempotence());
-        session.put("idempotencyKey", paiement.cleIdempotence());
-        session.put("description", libelle);
-        session.put("metadata", Map.of("commandeId", paiement.commandeId().toString(),
-                "paiementId", paiement.id().toString()));
-        return paiements.post("/checkout-sessions", session, Map.class, KernelAppel.application())
-                .flatMap(reponse -> Mono.justOrEmpty(texte(reponse, "id", "sessionId", "checkoutSessionId")))
-                .switchIfEmpty(Mono.error(() -> new IllegalStateException(
-                        "Le core PAYMENT n'a pas renvoyé d'identifiant de session.")));
+    public Mono<String> portefeuilleOrganisation(String organisationId) {
+        return compteService.appel()
+                .flatMap(appel -> lecture(paiements.get("/wallets/owner/" + organisationId, Map.class, appel)))
+                .flatMap(w -> Mono.justOrEmpty(texte(w, "id", "walletId")));
     }
 
-    /** Appelé seulement après l'enregistrement de la session (voir PaiementService). */
-    @Override
-    public Mono<Void> demanderDebit(Paiement paiement) {
-        Map<String, Object> debit = new LinkedHashMap<>();
-        debit.put("provider", operateur(paiement.operateur()));
-        debit.put("phoneNumber", "237" + paiement.numero());
-        return paiements.post("/guest-checkout/" + paiement.sessionId() + "/mobile-money", debit, Map.class,
-                        KernelAppel.application())
-                .then();
-    }
+    // ------------------------------------------------------------------ mise en séquestre (jeton de l'acheteur)
 
     @Override
-    public Mono<ResultatPrestataire> consulter(Paiement paiement) {
-        return paiements.get("/checkout-sessions/" + paiement.sessionId(), Map.class, KernelAppel.application())
-                .map(PaiementKernel::resultat);
+    public Mono<DefiPaiement> demanderCode(Paiement paiement, String jetonAcheteur) {
+        return paiements.post(ESCROWS + "/challenge", corps(paiement, null, null), Map.class,
+                        KernelAppel.utilisateur(jetonAcheteur, null))
+                .map(r -> new DefiPaiement(texte(r, "challengeToken"), entier(r, "expiresInSeconds"),
+                        texte(r, "codePreview")))
+                .onErrorMap(KernelApiException.class, this::echec);
     }
 
-    static ResultatPrestataire resultat(Map<?, ?> corps) {
-        String statut = texte(corps, "status", "state", "paymentStatus");
-        String s = statut == null ? "" : statut.toUpperCase(Locale.ROOT);
-        EtatPrestataire etat = CONFIRMES.contains(s) ? EtatPrestataire.CONFIRME
-                : ECHOUES.contains(s) ? EtatPrestataire.ECHOUE
-                : EtatPrestataire.EN_COURS;
-        Long montant = entier(corps, "amount", "totalAmount", "paidAmount");
-        String devise = texte(corps, "currency", "currencyCode");
-        String reference = texte(corps, "reference", "externalReference", "idempotencyKey", "merchantReference");
-        if (reference == null && corps.get("metadata") instanceof Map<?, ?> meta) {
-            reference = texte(meta, "reference");
+    /** Jamais rejoué (le socle ne retente aucun POST) : l'appelant relit par {@link #sequestreDe(UUID)}. */
+    @Override
+    public Mono<Sequestre> creerSequestre(Paiement paiement, String jetonDefi, String code, String jetonAcheteur) {
+        return paiements.post(ESCROWS, corps(paiement, jetonDefi, code), Map.class,
+                        KernelAppel.utilisateur(jetonAcheteur, null))
+                // Création acceptée : l'argent est tenu, quel que soit le nom d'état renvoyé.
+                .map(r -> sequestre(r, Sequestre.Statut.TENU))
+                .switchIfEmpty(Mono.error(() -> new EchecPrestataire(false, null,
+                        "Le Kernel n'a pas décrit le séquestre créé.", null)))
+                .onErrorMap(KernelApiException.class, this::echec);
+    }
+
+    /** {@code EscrowHoldRequest} : sans code pour la demande de code, avec pour la mise en séquestre. */
+    static Map<String, Object> corps(Paiement p, String jetonDefi, String code) {
+        Map<String, Object> corps = new LinkedHashMap<>();
+        corps.put("subjectType", Paiement.SUJET);
+        corps.put("subjectId", p.commandeId().toString());
+        corps.put("orderId", p.commandeId().toString());
+        corps.put("payerWalletId", p.portefeuilles().acheteur());
+        corps.put("currency", Paiement.DEVISE);
+        corps.put("shares", List.of(
+                Map.of("role", "MERCHANT", "walletId", p.portefeuilles().vendeur(), "amount",
+                        p.parts().partVendeur()),
+                Map.of("role", "PLATFORM", "walletId", p.portefeuilles().plateforme(), "amount",
+                        p.parts().partPlateforme())));
+        if (jetonDefi != null) {
+            corps.put("challengeToken", jetonDefi);
+            corps.put("code", code);
         }
-        return new ResultatPrestataire(etat, montant, devise, reference);
+        return corps;
     }
 
-    private static String operateur(Operateur operateur) {
-        return operateur == Operateur.MTN ? "MTN" : "ORANGE";
+    // ------------------------------------------------------------------ suite (compte de service)
+
+    @Override
+    public Mono<Sequestre> sequestreDe(UUID commandeId) {
+        return compteService.appel()
+                .flatMap(appel -> lecture(paiements.get(ESCROWS + "?subjectType=" + Paiement.SUJET + "&subjectId="
+                        + commandeId, Map.class, appel)))
+                .map(r -> sequestre(r, null));
+    }
+
+    @Override
+    public Mono<Sequestre> sequestre(String sequestreId) {
+        return compteService.appel()
+                .flatMap(appel -> lecture(paiements.get(ESCROWS + "/" + sequestreId, Map.class, appel)))
+                .map(r -> sequestre(r, null))
+                .switchIfEmpty(Mono.error(() -> new IllegalStateException("Séquestre " + sequestreId + " introuvable.")));
+    }
+
+    @Override
+    public Mono<Sequestre> liberer(String sequestreId) {
+        return action(sequestreId, "/release", Map.of(), Sequestre.Statut.LIBERE);
+    }
+
+    @Override
+    public Mono<Sequestre> rembourser(String sequestreId, String motif) {
+        return action(sequestreId, "/refund", Map.of("reason", motif == null ? "remboursement" : motif),
+                Sequestre.Statut.REMBOURSE);
+    }
+
+    @Override
+    public Mono<Sequestre> geler(String sequestreId, String motif) {
+        return action(sequestreId, "/freeze", Map.of("reason", motif == null ? "vente contestée" : motif),
+                Sequestre.Statut.GELE);
+    }
+
+    /** Action acceptée (2xx) : elle a eu lieu, le séquestre est dans l'état visé. */
+    private Mono<Sequestre> action(String sequestreId, String suffixe, Map<String, Object> corps,
+            Sequestre.Statut vise) {
+        return compteService.appel()
+                .flatMap(appel -> paiements.post(ESCROWS + "/" + sequestreId + suffixe, corps, Map.class, appel)
+                        .map(r -> sequestre(r, vise))
+                        .defaultIfEmpty(new Sequestre(sequestreId, vise, 0)))
+                .onErrorMap(KernelApiException.class, this::echec);
+    }
+
+    // ------------------------------------------------------------------ traductions
+
+    /** Une lecture introuvable (404) est un résultat vide, pas une erreur. */
+    @SuppressWarnings("rawtypes")
+    private static Mono<Map> lecture(Mono<Map> appel) {
+        return appel.onErrorResume(KernelApiException.class,
+                e -> e.status() == 404 ? Mono.empty() : Mono.error(e));
+    }
+
+    /**
+     * @param force état connu par l'appel lui-même (création, libération acceptées), ou nul pour une
+     *              lecture : l'état est alors traduit d'après les noms configurés
+     */
+    Sequestre sequestre(Map<?, ?> r, Sequestre.Statut force) {
+        Long montant = entier(r, "amount");
+        String brut = texte(r, "status");
+        Sequestre.Statut statut = force != null ? force : traduire(brut);
+        if (statut == Sequestre.Statut.INCONNU) {
+            JOURNAL.warn("Séquestre {} : état « {} » non reconnu (VENTE_STATUTS_*) ; aucune décision, il sera relu.",
+                    texte(r, "id", "escrowId"), brut);
+        }
+        return new Sequestre(texte(r, "id", "escrowId"), statut, brut == null ? "" : brut,
+                montant == null ? 0 : montant);
+    }
+
+    Sequestre.Statut traduire(String brut) {
+        if (brut == null) {
+            return Sequestre.Statut.INCONNU;
+        }
+        String nom = brut.trim().toUpperCase(Locale.ROOT);
+        if (proprietes.statutsTenu().contains(nom)) {
+            return Sequestre.Statut.TENU;
+        }
+        if (proprietes.statutsGele().contains(nom)) {
+            return Sequestre.Statut.GELE;
+        }
+        if (proprietes.statutsLibere().contains(nom)) {
+            return Sequestre.Statut.LIBERE;
+        }
+        if (proprietes.statutsRembourse().contains(nom)) {
+            return Sequestre.Statut.REMBOURSE;
+        }
+        return Sequestre.Statut.INCONNU;
+    }
+
+    /**
+     * D'après le statut HTTP et l'{@code errorCode}, sans rien supposer d'autre. Un refus (4xx sauf 408
+     * et 429) est CERTAIN : rien n'a été fait. Délai, coupure ou 5xx : la réponse s'est perdue.
+     * {@code errorCode} reconnu (configuré) : code refusé ou solde insuffisant ; sinon échec générique.
+     */
+    EchecPrestataire echec(KernelApiException e) {
+        int statut = e.status();
+        boolean certain = statut >= 400 && statut < 500 && statut != 408 && statut != 429;
+        String code = e.code() == null ? "" : e.code().trim().toUpperCase(Locale.ROOT);
+        String raison = null;
+        if (certain) {
+            if (proprietes.erreursSoldeInsuffisant().contains(code)) {
+                raison = Paiement.SOLDE_INSUFFISANT;
+            } else if (proprietes.erreursCodeRefuse().contains(code)) {
+                raison = Paiement.CODE_REFUSE;
+            } else {
+                raison = Paiement.REFUSE;
+            }
+        }
+        JOURNAL.info("Séquestre : le Kernel a répondu {} (errorCode {}) ; certain={}, raison={}.", statut, e.code(),
+                certain, raison);
+        return new EchecPrestataire(certain, raison, e.getMessage(), e);
     }
 
     private static String texte(Map<?, ?> corps, String... champs) {
@@ -110,13 +238,13 @@ class PaiementKernel implements PrestatairePaiementPort {
         return null;
     }
 
-    private static Long entier(Map<?, ?> corps, String... champs) {
-        String v = texte(corps, champs);
+    private static Long entier(Map<?, ?> corps, String champ) {
+        String v = texte(corps, champ);
         if (v == null) {
             return null;
         }
         try {
-            return new java.math.BigDecimal(v).longValueExact();
+            return new BigDecimal(v).longValueExact();
         } catch (ArithmeticException | NumberFormatException e) {
             return null;
         }

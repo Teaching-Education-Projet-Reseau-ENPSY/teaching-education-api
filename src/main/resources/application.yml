@@ -70,14 +70,31 @@ teaching:
     lot: 50
     tentatives-max: 10
   vente:
-    # Module vente (M7). SIMULE : prestataire simulé (développement, démonstration du jalon) ;
-    # KERNEL : core PAYMENT du Kernel (MTN, Orange Money). AUCUNE valeur par défaut : si la variable
-    # manque, l'application refuse de démarrer (sinon tous les cours seraient gratuits en production).
+    # Module vente (M7). Ventes par le séquestre du Kernel (docs/kernel/sequestre.md).
+    # SIMULE : Kernel simulé (développement, démonstration) ; KERNEL : séquestre réel. AUCUNE valeur par
+    # défaut : si la variable manque, l'application refuse de démarrer.
     mode-paiement: ${VENTE_MODE_PAIEMENT}
+    # Mode KERNEL : sans portefeuille de la plateforme ET compte de service, la vente est désactivée
+    # (aucun séquestre créé). Valeurs fournies par Yowyob, en variables d'environnement, jamais committées.
+    portefeuille-plateforme: ${VENTE_PORTEFEUILLE_PLATEFORME:}
+    compte-service:
+      url-jeton: ${VENTE_COMPTE_SERVICE_URL_JETON:}
+      identifiant: ${VENTE_COMPTE_SERVICE_IDENTIFIANT:}
+      secret: ${VENTE_COMPTE_SERVICE_SECRET:}
+    # Dépannage en développement seulement (un jeton expire).
+    jeton-compte-service: ${VENTE_JETON_COMPTE_SERVICE:}
+    # Noms des états d'un séquestre et codes d'erreur du Kernel, inconnus tant que Yowyob ne les a pas
+    # donnés (question 4) : listes séparées par des virgules. Un état non reconnu n'est jamais décidé.
+    statuts-tenu: ${VENTE_STATUTS_TENU:}
+    statuts-gele: ${VENTE_STATUTS_GELE:}
+    statuts-libere: ${VENTE_STATUTS_LIBERE:}
+    statuts-rembourse: ${VENTE_STATUTS_REMBOURSE:}
+    erreurs-code-refuse: ${VENTE_ERREURS_CODE_REFUSE:}
+    erreurs-solde-insuffisant: ${VENTE_ERREURS_SOLDE_INSUFFISANT:}
     prix-garanti: PT15M          # D3 : prix d'un devis garanti 15 minutes
     expiration-commande: PT24H   # RNF-03 : commande non payée expirée après 24 heures
-    rapprochement: PT15M         # CU10 5b : interrogation des paiements sans nouvelle
-    delai-avant-inconnu: PT2M
+    rattrapage: PT2M             # tâche de rattrapage des paiements soumis sans issue
+    delai-rattrapage: PT5M       # un paiement soumis depuis plus longtemps est relu au Kernel
     taches-actives: ${VENTE_TACHES_ACTIVES:true}
   comptes:
     # Module comptes (M2). Politique de confidentialité en vigueur : changer la version oblige chaque

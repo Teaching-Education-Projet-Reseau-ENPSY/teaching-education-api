@@ -33,7 +33,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
 
-/** CU28, CU29, CU30 : devis, commandes, factures et avoir de l'apprenant connecté. */
+/** CU28, CU29, CU30 : devis, commandes et factures de l'apprenant connecté. */
 @RestController
 @RequestMapping("/api/vente")
 @Tag(name = "Vente - achats", description = "Devis dégressif, commandes, factures (RF-VTE-02 à 04)")
@@ -89,12 +89,6 @@ public class AchatController {
     @Operation(summary = "Unités détenues, montant payé et prix du passage au cours complet")
     public Mono<SituationReponse> situation(@PathVariable UUID coursId) {
         return achats.situation(coursId).map(SituationReponse::de);
-    }
-
-    @GetMapping("/avoir")
-    @Operation(summary = "Solde de mon avoir, déductible de mes prochaines commandes")
-    public Mono<AvoirReponse> avoir() {
-        return achats.soldeAvoir().map(AvoirReponse::new);
     }
 
     // ------------------------------------------------------------------ requêtes
@@ -170,7 +164,7 @@ public class AchatController {
         static FactureReponse de(Facture f) {
             return new FactureReponse(f.id(), f.numero(), f.commandeId(),
                     f.lignes().stream().map(LigneCommandeReponse::de).toList(), f.montantTotal(), f.avoirUtilise(),
-                    f.montantPaye(), "XAF", f.operateur().name(), f.emiseLe());
+                    f.montantPaye(), "XAF", f.moyen(), f.emiseLe());
         }
     }
 
@@ -184,6 +178,4 @@ public class AchatController {
         }
     }
 
-    public record AvoirReponse(long solde) {
-    }
 }

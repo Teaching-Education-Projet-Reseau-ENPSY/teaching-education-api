@@ -21,7 +21,8 @@ public interface AcheterUseCase {
 
     /**
      * Valide un devis (CU28 étape 3) : contrôle du prix garanti et des droits, réservation des
-     * unités, déduction de l'avoir. Rejouer la validation du même devis renvoie la même commande.
+     * cours. Rejouer la validation du même devis renvoie la même commande. Plus d'avoir depuis le
+     * séquestre (27/12/2026).
      */
     Mono<CommandePassee> passerCommande(UUID devisId);
 
@@ -34,9 +35,6 @@ public interface AcheterUseCase {
 
     /** Ce que l'apprenant détient d'un cours et le prix du passage au cours complet. */
     Mono<MaSituation> situation(UUID coursId);
-
-    /** Solde de l'avoir de l'apprenant, déductible de ses prochaines commandes. */
-    Mono<Long> soldeAvoir();
 
     /**
      * @param uniteIds     unités demandées (une section = ses unités, choisies par le frontend)

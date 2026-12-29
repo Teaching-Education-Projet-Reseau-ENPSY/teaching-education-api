@@ -48,4 +48,17 @@ public interface CommandeRepositoryPort {
     Mono<Void> reserver(String acheteurId, Set<UUID> cours, UUID commandeId);
 
     Mono<Void> liberer(UUID commandeId);
+
+    /**
+     * Verrou de l'acheteur pour la fin de la transaction en cours ({@code pg_advisory_xact_lock}) :
+     * sérialise ses vérifications avant libération, pour que deux séquestres en doublon ne soient
+     * jamais libérés tous les deux.
+     */
+    Mono<Void> verrouiller(String acheteurId);
+
+    /**
+     * Autres commandes de l'acheteur dont le séquestre est libéré ou en cours de libération : ce
+     * qu'il possède déjà « par un autre achat » (vérification avant libération).
+     */
+    Flux<Commande> achatsRetenus(String acheteurId, UUID commandeExclue);
 }

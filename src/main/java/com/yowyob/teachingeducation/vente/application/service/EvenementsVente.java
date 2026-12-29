@@ -11,11 +11,18 @@ import java.util.UUID;
 /**
  * Charges des événements publiés par le module vente (docs/evenements.md). Toute évolution se fait
  * en AJOUTANT des champs, jamais en en retirant.
+ *
+ * <p>{@code vente.paiement.converti_en_avoir} n'est plus publié depuis l'abandon de l'avoir
+ * (27/12/2026).
  */
 public final class EvenementsVente {
 
     public static final String PAIEMENT_CONFIRME = "vente.paiement.confirme";
-    public static final String PAIEMENT_CONVERTI_EN_AVOIR = "vente.paiement.converti_en_avoir";
+    public static final String SEQUESTRE_LIBERE = "vente.sequestre.libere";
+    public static final String PAIEMENT_REMBOURSE = "vente.paiement.rembourse";
+
+    /** Moyen de règlement annoncé dans {@code vente.paiement.confirme} ({@code operateur}). */
+    public static final String PORTEFEUILLE = "PORTEFEUILLE";
 
     private EvenementsVente() {
     }
@@ -24,38 +31,33 @@ public final class EvenementsVente {
         return "paiement-confirme:" + paiementId;
     }
 
-    public static String clePaiementAvoir(UUID paiementId) {
-        return "paiement-avoir:" + paiementId;
+    public static String cleSequestreLibere(String sequestreId) {
+        return "sequestre-libere:" + sequestreId;
+    }
+
+    public static String clePaiementRembourse(UUID paiementId) {
+        return "paiement-rembourse:" + paiementId;
     }
 
     /**
-     * {@code vente.paiement.confirme} — abonnés : M8 (droits d'accès, registre), M9 (notification et
-     * facture).
+     * {@code vente.paiement.confirme} — publié UNE fois, quand le séquestre est tenu. Abonnés : M8
+     * (droit ACHAT), M9 (notification).
      *
-     * @param montantXaf       montant débité par Mobile Money (0 si la commande est couverte par l'avoir)
-     * @param avoirUtiliseXaf  part réglée par l'avoir de l'apprenant
-     * @param montantTotalXaf  montant de la commande = montantXaf + avoirUtiliseXaf
-     * @param sousCommandes    une par vendeur ; leur somme vaut montantTotalXaf
+     * @param montantXaf      montant mis en séquestre
+     * @param avoirUtiliseXaf toujours 0 (plus d'avoir)
+     * @param montantTotalXaf montant de la commande = montantXaf
+     * @param operateur       {@value #PORTEFEUILLE} : réglé depuis le portefeuille Yowyob de l'acheteur
+     * @param sousCommandes   une seule : un séquestre par vendeur
+     * @param sequestreId     ajouté avec le séquestre
      */
     public record PaiementConfirme(UUID paiementId, UUID commandeId, String acheteurId, long montantXaf,
             long avoirUtiliseXaf, long montantTotalXaf, String operateur, Instant confirmeLe,
-            List<SousCommandeConfirmee> sousCommandes) {
+            List<SousCommandeConfirmee> sousCommandes, String sequestreId) {
 
         public static PaiementConfirme de(Commande commande, Paiement paiement) {
-            List<SousCommandeConfirmee> sous = new ArrayList<>();
-            commande.sousCommandes().forEach(s -> {
-                List<UUID> unites = new ArrayList<>();
-                List<LigneConfirmee> lignes = new ArrayList<>();
-                for (LigneCommande l : s.lignes()) {
-                    unites.addAll(l.uniteIds());
-                    lignes.add(new LigneConfirmee(l.coursId(), List.copyOf(l.uniteIds()), l.coursComplet(),
-                            l.montant()));
-                }
-                sous.add(new SousCommandeConfirmee(s.vendeurId(), s.montant(), unites, lignes));
-            });
-            return new PaiementConfirme(paiement.id(), commande.id(), commande.acheteurId(), paiement.montant(),
-                    commande.avoirUtilise(), commande.montantTotal(), paiement.operateur().name(),
-                    paiement.confirmeLe(), sous);
+            return new PaiementConfirme(paiement.id(), commande.id(), commande.acheteurId(), paiement.montant(), 0,
+                    commande.montantTotal(), PORTEFEUILLE, paiement.tenuLe(), versSousCommandes(commande),
+                    paiement.sequestreId());
         }
     }
 
@@ -72,10 +74,50 @@ public final class EvenementsVente {
     }
 
     /**
-     * {@code vente.paiement.converti_en_avoir} — abonné : M8 (écriture AVOIR du registre). Débit
-     * confirmé que la plateforme ne peut pas honorer (règle 3.3) : aucun droit n'est créé.
+     * {@code vente.sequestre.libere} — publié après un {@code POST /escrows/{id}/release} réussi.
+     * Abonné : M8 (registre : vente, part vendeur, commission). montantXaf = partVendeurXaf +
+     * partPlateformeXaf.
+     *
+     * @param vendeurId organisation Yowyob du vendeur (propriétaire du portefeuille MERCHANT)
      */
-    public record PaiementConvertiEnAvoir(UUID paiementId, UUID commandeId, String acheteurId, long montantXaf,
-            Instant convertiLe) {
+    public record SequestreLibere(String sequestreId, UUID paiementId, UUID commandeId, String vendeurId,
+            String acheteurId, long montantXaf, long partVendeurXaf, long partPlateformeXaf, Instant libereLe) {
+
+        public static SequestreLibere de(Paiement p) {
+            return new SequestreLibere(p.sequestreId(), p.id(), p.commandeId(), p.organisationVendeur(),
+                    p.acheteurId(), p.montant(), p.parts().partVendeur(), p.parts().partPlateforme(), p.libereLe());
+        }
+    }
+
+    /**
+     * {@code vente.paiement.rembourse} — doublon ou cours indisponible, après un
+     * {@code POST /escrows/{id}/refund} réussi. Abonné : M8 (droit ACHAT révoqué, vente annulée au
+     * registre). Un seul séquestre par paiement : {@code lignes} est omis, tous les droits du paiement
+     * sont révoqués.
+     *
+     * @param avoirRestitueXaf toujours 0 (plus d'avoir)
+     * @param motif            {@code DOUBLON} ou {@code COURS_INDISPONIBLE}
+     */
+    public record PaiementRembourse(UUID paiementId, UUID commandeId, String acheteurId, String sequestreId,
+            long montantXaf, long avoirRestitueXaf, String motif, Instant rembourseLe) {
+
+        public static PaiementRembourse de(Paiement p) {
+            return new PaiementRembourse(p.id(), p.commandeId(), p.acheteurId(), p.sequestreId(), p.montant(), 0,
+                    p.motif(), p.rembourseLe());
+        }
+    }
+
+    private static List<SousCommandeConfirmee> versSousCommandes(Commande commande) {
+        List<SousCommandeConfirmee> sous = new ArrayList<>();
+        commande.sousCommandes().forEach(s -> {
+            List<UUID> unites = new ArrayList<>();
+            List<LigneConfirmee> lignes = new ArrayList<>();
+            for (LigneCommande l : s.lignes()) {
+                unites.addAll(l.uniteIds());
+                lignes.add(new LigneConfirmee(l.coursId(), List.copyOf(l.uniteIds()), l.coursComplet(), l.montant()));
+            }
+            sous.add(new SousCommandeConfirmee(s.vendeurId(), s.montant(), unites, lignes));
+        });
+        return sous;
     }
 }

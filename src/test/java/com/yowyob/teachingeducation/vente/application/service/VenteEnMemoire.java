@@ -1,5 +1,6 @@
 package com.yowyob.teachingeducation.vente.application.service;
 
+import com.yowyob.teachingeducation.plateforme.application.port.in.LireParametresCommerciauxUseCase;
 import com.yowyob.teachingeducation.shared.autorisation.application.port.in.GererAutorisationsUseCase;
 import com.yowyob.teachingeducation.shared.autorisation.domain.Appartenance;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
@@ -11,26 +12,28 @@ import com.yowyob.teachingeducation.shared.web.Erreurs;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import com.yowyob.teachingeducation.vente.VenteProperties;
 import com.yowyob.teachingeducation.vente.application.port.out.AnonymisationRepositoryPort;
-import com.yowyob.teachingeducation.vente.application.port.out.AvoirRepositoryPort;
 import com.yowyob.teachingeducation.vente.application.port.out.CatalogueVenteRepositoryPort;
 import com.yowyob.teachingeducation.vente.application.port.out.CommandeRepositoryPort;
 import com.yowyob.teachingeducation.vente.application.port.out.DevisRepositoryPort;
 import com.yowyob.teachingeducation.vente.application.port.out.FactureRepositoryPort;
+import com.yowyob.teachingeducation.vente.application.port.out.OrganisationsPort;
 import com.yowyob.teachingeducation.vente.application.port.out.PaiementRepositoryPort;
 import com.yowyob.teachingeducation.vente.application.port.out.PrestatairePaiementPort;
+import com.yowyob.teachingeducation.vente.application.port.out.VendeurRepositoryPort;
 import com.yowyob.teachingeducation.vente.domain.Commande;
+import com.yowyob.teachingeducation.vente.domain.CompteVendeur;
 import com.yowyob.teachingeducation.vente.domain.CoursVendable;
+import com.yowyob.teachingeducation.vente.domain.DefiPaiement;
 import com.yowyob.teachingeducation.vente.domain.DevisAchat;
 import com.yowyob.teachingeducation.vente.domain.EtatCommande;
 import com.yowyob.teachingeducation.vente.domain.EtatPaiement;
-import com.yowyob.teachingeducation.vente.domain.EtatPrestataire;
 import com.yowyob.teachingeducation.vente.domain.Facture;
 import com.yowyob.teachingeducation.vente.domain.LigneCommande;
-import com.yowyob.teachingeducation.vente.domain.MouvementAvoir;
 import com.yowyob.teachingeducation.vente.domain.OffreVendeur;
 import com.yowyob.teachingeducation.vente.domain.Paiement;
-import com.yowyob.teachingeducation.vente.domain.ResultatPrestataire;
+import com.yowyob.teachingeducation.vente.domain.Sequestre;
 import com.yowyob.teachingeducation.vente.domain.SituationAcheteur;
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -54,34 +57,53 @@ import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
-/** Le module vente câblé sur des ports en mémoire, avec une horloge réglable. */
+/** Le module vente câblé sur des ports en mémoire, un Kernel simulé réglable et une horloge réglable. */
 class VenteEnMemoire {
 
     final HorlogeReglable horloge = new HorlogeReglable(Instant.parse("2027-01-10T09:00:00Z"));
     final HorlogeVente horlogeVente = new HorlogeVente(horloge);
-    final VenteProperties proprietes = new VenteProperties(Duration.ofMinutes(15), Duration.ofHours(24),
-            Duration.ofMinutes(15), Duration.ofMinutes(2), VenteProperties.ModePaiement.SIMULE, false);
+    final VenteProperties proprietes = proprietes(VenteProperties.ModePaiement.SIMULE);
 
     final FauxCatalogue catalogue = new FauxCatalogue();
     final FauxDevis devis = new FauxDevis();
     final FaussesCommandes commandes = new FaussesCommandes();
     final FauxPaiements paiements = new FauxPaiements();
-    final FauxAvoirs avoirs = new FauxAvoirs();
+    final FauxVendeurs vendeurs = new FauxVendeurs();
+    final FaussesOrganisations organisations = new FaussesOrganisations();
     final FaussesFactures factures = new FaussesFactures();
-    final FauxPrestataire prestataire = new FauxPrestataire();
+    final KernelSimule kernel = new KernelSimule();
     final FausseBoiteEnvoi evenements = new FausseBoiteEnvoi();
     final TransactionalOperator transaction = transactionSansEffet();
     final ContexteRequete contexte = new ContexteRequete(new FaussesAutorisations());
+    /** Commission de la plateforme : 5 % (exemple de docs/kernel/sequestre.md). */
+    final LireParametresCommerciauxUseCase parametres = Mockito.mock(LireParametresCommerciauxUseCase.class);
 
-    final ReglementCommandes reglement = new ReglementCommandes(commandes, paiements, avoirs, factures, catalogue,
-            evenements, transaction, horlogeVente);
-    final OffreService offres = new OffreService(contexte, catalogue, horlogeVente);
-    final AchatService achats = new AchatService(contexte, catalogue, devis, commandes, paiements, avoirs, factures,
-            reglement, transaction, proprietes, horlogeVente);
-    final PaiementService paiementsService = new PaiementService(contexte, commandes, paiements, prestataire,
-            reglement, proprietes, horlogeVente);
+    final ReglementCommandes reglement = new ReglementCommandes(commandes, paiements, factures, catalogue, evenements,
+            transaction, horlogeVente);
+    final VendeurService vendeursService = new VendeurService(contexte, vendeurs, organisations, kernel, horlogeVente);
+    final OffreService offres = new OffreService(contexte, catalogue, vendeursService, horlogeVente);
+    final AchatService achats = new AchatService(contexte, catalogue, devis, commandes, factures, reglement,
+            transaction, proprietes, horlogeVente);
+    final PaiementService paiementsService = paiementService(proprietes);
     final FausseAnonymisation anonymisation = new FausseAnonymisation(commandes, paiements, devis);
     final CatalogueVenteService suiviCatalogue = new CatalogueVenteService(catalogue, anonymisation);
+
+    static VenteProperties proprietes(VenteProperties.ModePaiement mode) {
+        return new VenteProperties(Duration.ofMinutes(15), Duration.ofHours(24), Duration.ofMinutes(2),
+                Duration.ofMinutes(5), mode, null, null, null, null, null, null, null, null, null, false);
+    }
+
+    PaiementService paiementService(VenteProperties avec) {
+        return new PaiementService(contexte, commandes, paiements, catalogue, vendeursService, kernel, parametres,
+                reglement, avec, horlogeVente);
+    }
+
+    VenteEnMemoire() {
+        commandes.paiements = paiements;
+        paiements.commandes = commandes;
+        Mockito.when(parametres.commissionPourcent(ArgumentMatchers.any()))
+                .thenReturn(Mono.just(new BigDecimal("5")));
+    }
 
     // ------------------------------------------------------------------ horloge
 
@@ -129,7 +151,7 @@ class VenteEnMemoire {
             return Mono.fromRunnable(() -> {
                 boolean retire = retraits.getOrDefault(c.coursId(), -1) >= c.version();
                 CoursVendable projete = new CoursVendable(c.coursId(), c.vendeurId(), c.version(), c.publie() && !retire,
-                        c.unites());
+                        c.unites(), c.institutionId());
                 cours.merge(c.coursId(), projete, (ancien, nouveau) -> ancien.version() <= nouveau.version() ? nouveau : ancien);
             });
         }
@@ -139,7 +161,7 @@ class VenteEnMemoire {
             return Mono.fromRunnable(() -> {
                 retraits.merge(coursId, version, Math::max);
                 cours.computeIfPresent(coursId, (id, c) -> c.version() <= version
-                        ? new CoursVendable(id, c.vendeurId(), c.version(), false, c.unites()) : c);
+                        ? new CoursVendable(id, c.vendeurId(), c.version(), false, c.unites(), c.institutionId()) : c);
             });
         }
 
@@ -179,6 +201,8 @@ class VenteEnMemoire {
 
     static final class FaussesCommandes implements CommandeRepositoryPort {
         final Map<UUID, Commande> lignes = new ConcurrentHashMap<>();
+        FauxPaiements paiements;
+        final AtomicInteger verrous = new AtomicInteger();
         /** Clé : acheteur + cours ; valeur : commande en attente qui le réserve. */
         final Map<String, UUID> reservations = new ConcurrentHashMap<>();
 
@@ -275,55 +299,37 @@ class VenteEnMemoire {
         public Mono<Void> liberer(UUID commandeId) {
             return Mono.fromRunnable(() -> reservations.values().removeIf(commandeId::equals));
         }
+    
+        @Override
+        public Mono<Void> verrouiller(String acheteurId) {
+            return Mono.fromRunnable(verrous::incrementAndGet);
+        }
+
+        @Override
+        public Flux<Commande> achatsRetenus(String acheteurId, UUID commandeExclue) {
+            return Flux.fromIterable(paiements.lignes.values())
+                    .filter(p -> p.acheteurId().equals(acheteurId) && !p.commandeId().equals(commandeExclue)
+                            && (p.etat() == EtatPaiement.LIBERATION || p.etat() == EtatPaiement.LIBERE))
+                    .map(p -> lignes.get(p.commandeId()))
+                    .filter(Objects::nonNull);
+        }
     }
 
     static final class FauxPaiements implements PaiementRepositoryPort {
         final Map<UUID, Paiement> lignes = new ConcurrentHashMap<>();
-        final Map<UUID, Instant> demandes = new ConcurrentHashMap<>();
+        FaussesCommandes commandes;
         final Map<UUID, Instant> verifications = new ConcurrentHashMap<>();
 
         @Override
-        public synchronized Mono<Boolean> reserverDemande(UUID paiementId, Instant maintenant, Instant limite) {
-            Paiement p = lignes.get(paiementId);
-            Instant actuelle = demandes.get(paiementId);
-            if (p == null || p.debitDemandeLe() != null || !p.etat().estEnCours()
-                    || (actuelle != null && !actuelle.isBefore(limite))) {
+        public synchronized Mono<Boolean> preparer(Paiement p) {
+            Paiement actuel = lignes.values().stream().filter(x -> x.commandeId().equals(p.commandeId())).findFirst()
+                    .orElse(null);
+            if (actuel != null && !actuel.etat().preparable()) {
                 return Mono.just(false);
             }
-            demandes.put(paiementId, maintenant);
-            return Mono.just(true);
-        }
-
-        @Override
-        public Mono<Void> libererDemande(UUID paiementId) {
-            return Mono.fromRunnable(() -> demandes.remove(paiementId));
-        }
-
-        @Override
-        public Mono<Void> marquerDebitDemande(UUID paiementId, Instant le) {
-            return Mono.fromRunnable(() -> lignes.computeIfPresent(paiementId, (id, p) -> p.avecDebitDemande(le)));
-        }
-
-        @Override
-        public Mono<Void> marquerVerifie(UUID paiementId, Instant le) {
-            return Mono.fromRunnable(() -> verifications.put(paiementId, le));
-        }
-
-        @Override
-        public Flux<Paiement> parEtat(EtatPaiement etat, PageDemandee page) {
-            return Flux.fromIterable(lignes.values()).filter(p -> p.etat() == etat).skip(page.decalage())
-                    .take(page.taille());
-        }
-
-        @Override
-        public Mono<Long> compterParEtat(EtatPaiement etat) {
-            return Flux.fromIterable(lignes.values()).filter(p -> p.etat() == etat).count();
-        }
-
-        @Override
-        public synchronized Mono<Boolean> inserer(Paiement p) {
-            if (lignes.values().stream().anyMatch(x -> x.cleIdempotence().equals(p.cleIdempotence()))) {
-                return Mono.just(false);
+            if (actuel != null) {
+                lignes.remove(actuel.id());
+                verifications.remove(actuel.id());
             }
             lignes.put(p.id(), p);
             return Mono.just(true);
@@ -336,18 +342,13 @@ class VenteEnMemoire {
 
         @Override
         public Mono<Paiement> trouver(UUID paiementId) {
-            return Mono.justOrEmpty(lignes.get(paiementId));
+            return Mono.fromSupplier(() -> lignes.get(paiementId));
         }
 
         @Override
-        public Mono<Paiement> parCle(String cle) {
-            return Mono.justOrEmpty(lignes.values().stream().filter(p -> p.cleIdempotence().equals(cle)).findFirst());
-        }
-
-        @Override
-        public Mono<Void> enregistrerSession(UUID paiementId, String sessionId) {
-            return Mono.fromRunnable(() -> lignes.computeIfPresent(paiementId,
-                    (id, p) -> p.sessionId() == null ? p.avecSession(sessionId) : p));
+        public Mono<Paiement> parCommande(UUID commandeId) {
+            return Mono.fromSupplier(() -> lignes.values().stream().filter(p -> p.commandeId().equals(commandeId))
+                    .findFirst().orElse(null));
         }
 
         @Override
@@ -356,47 +357,65 @@ class VenteEnMemoire {
             if (actuel == null || !attendus.contains(actuel.etat())) {
                 return Mono.just(false);
             }
-            lignes.put(nouveau.id(), new Paiement(actuel.id(), actuel.commandeId(), actuel.acheteurId(),
-                    actuel.operateur(), actuel.numero(), actuel.montant(), actuel.devise(), nouveau.etat(),
-                    actuel.cleIdempotence(), actuel.sessionId(), actuel.debitDemandeLe(), actuel.creeLe(),
-                    nouveau.confirmeLe()));
+            lignes.put(nouveau.id(), nouveau);
             return Mono.just(true);
         }
 
         @Override
-        public Flux<Paiement> aRapprocher(Instant avant, int lot) {
-            return Flux.fromIterable(lignes.values())
-                    .filter(p -> p.etat().estEnCours() && !p.creeLe().isAfter(avant))
-                    .sort(Comparator.comparing((Paiement p) -> verifications.getOrDefault(p.id(), Instant.MIN))
-                            .thenComparing(Paiement::creeLe))
+        public Mono<Void> marquerVerifie(UUID paiementId, Instant le) {
+            return Mono.fromRunnable(() -> verifications.put(paiementId, le));
+        }
+
+        @Override
+        public Flux<Paiement> aRattraper(Instant soumisAvant, Instant decideAvant, Instant maintenant, int lot) {
+            return Flux.fromIterable(new ArrayList<>(lignes.values()))
+                    .filter(p -> p.etat() == EtatPaiement.EN_COURS && !p.enCoursDepuis().isAfter(soumisAvant)
+                            && commandes != null && commandes.lignes.get(p.commandeId()) != null
+                            && commandes.lignes.get(p.commandeId()).expireLe().isAfter(maintenant)
+                            || (p.etat() == EtatPaiement.TENU || p.etat() == EtatPaiement.LIBERATION
+                                    || p.etat() == EtatPaiement.REMBOURSEMENT) && !p.tenuLe().isAfter(decideAvant))
+                    .sort(Comparator.comparing((Paiement p) -> verifications.getOrDefault(p.id(), Instant.MIN)))
                     .take(lot);
+        }
+
+        @Override
+        public Flux<Paiement> parEtat(EtatPaiement etat, PageDemandee page) {
+            return Flux.fromIterable(lignes.values()).filter(p -> p.etat() == etat).skip(page.decalage())
+                    .take(page.taille());
+        }
+
+        @Override
+        public Mono<Long> compterParEtat(EtatPaiement etat) {
+            return Flux.fromIterable(lignes.values()).filter(p -> p.etat() == etat).count();
         }
     }
 
-    static final class FauxAvoirs implements AvoirRepositoryPort {
-        final List<MouvementAvoir> mouvements = new CopyOnWriteArrayList<>();
+    /** Organisations des institutions (port de M3). */
+    static final class FaussesOrganisations implements OrganisationsPort {
+        final Map<UUID, String> parInstitution = new ConcurrentHashMap<>();
 
         @Override
-        public Mono<Void> verrouiller(String acheteurId) {
-            return Mono.empty();
+        public Mono<String> organisationDeLInstitution(UUID institutionId) {
+            return Mono.justOrEmpty(parInstitution.get(institutionId));
         }
 
         @Override
-        public Mono<Long> solde(String acheteurId) {
-            return Mono.just(mouvements.stream().filter(m -> m.acheteurId().equals(acheteurId))
-                    .mapToLong(MouvementAvoir::montantSigne).sum());
+        public Mono<Boolean> estUneInstitution(String organisationId) {
+            return Mono.just(parInstitution.containsValue(organisationId));
+        }
+    }
+
+    static final class FauxVendeurs implements VendeurRepositoryPort {
+        final Map<String, CompteVendeur> comptes = new ConcurrentHashMap<>();
+
+        @Override
+        public Mono<CompteVendeur> trouver(String vendeurId) {
+            return Mono.justOrEmpty(comptes.get(vendeurId));
         }
 
         @Override
-        public synchronized Mono<Boolean> enregistrer(MouvementAvoir m) {
-            UUID reference = m.paiementId() != null ? m.paiementId() : m.commandeId();
-            boolean existe = mouvements.stream().anyMatch(x -> x.motif() == m.motif()
-                    && Objects.equals(x.paiementId() != null ? x.paiementId() : x.commandeId(), reference));
-            if (existe) {
-                return Mono.just(false);
-            }
-            mouvements.add(m);
-            return Mono.just(true);
+        public Mono<Void> enregistrer(CompteVendeur compte) {
+            return Mono.fromRunnable(() -> comptes.put(compte.vendeurId(), compte));
         }
     }
 
@@ -420,40 +439,140 @@ class VenteEnMemoire {
         }
     }
 
-    /** Prestataire réglable : état rapporté, écart de montant, pannes de chaque appel. */
-    static final class FauxPrestataire implements PrestatairePaiementPort {
-        volatile EtatPrestataire etat = EtatPrestataire.CONFIRME;
-        volatile long ecartMontant;
-        volatile boolean enPanne;
-        volatile boolean debitEnPanne;
-        final AtomicInteger sessions = new AtomicInteger();
-        final AtomicInteger demandes = new AtomicInteger();
+    /**
+     * Kernel simulé réglable, au format du séquestre : scénario de la mise en séquestre, pannes de
+     * relecture et de libération, compteurs d'appels. Garde les séquestres par commande, comme le Kernel.
+     */
+    static final class KernelSimule implements PrestatairePaiementPort {
+
+        enum Scenario { TENU, CODE_REFUSE, SOLDE_INSUFFISANT, REFUS_INCONNU, REPONSE_PERDUE, REPONSE_PERDUE_ETAT_INCONNU,
+            PANNE_AVANT }
+
+        volatile Scenario scenario = Scenario.TENU;
+        volatile boolean relectureEnPanne;
+        /** La relecture ne tombe en panne qu'après une mise en séquestre (pas celle qui la précède). */
+        volatile boolean relectureEnPanneApresCreation;
+        /** La libération a lieu mais sa réponse se perd (une fois). */
+        volatile boolean reponseLiberationPerdue;
+        volatile boolean liberationEnPanne;
+        final Set<String> organisationsSansPortefeuille = ConcurrentHashMap.newKeySet();
+        final Map<UUID, Sequestre> parCommande = new ConcurrentHashMap<>();
+        final Map<String, UUID> commandeDe = new ConcurrentHashMap<>();
+        final List<Map<String, Object>> demandesDeCode = new CopyOnWriteArrayList<>();
+        final AtomicInteger creations = new AtomicInteger();
+        final AtomicInteger relectures = new AtomicInteger();
+        final AtomicInteger liberations = new AtomicInteger();
+        final AtomicInteger remboursements = new AtomicInteger();
 
         @Override
-        public Mono<String> creerSession(Paiement paiement, String libelle) {
-            if (enPanne) {
-                return Mono.error(new IllegalStateException("prestataire injoignable"));
-            }
-            sessions.incrementAndGet();
-            return Mono.just("session-" + paiement.id());
+        public Mono<String> portefeuilleAcheteur(String jetonAcheteur) {
+            return Mono.just("w-acheteur");
         }
 
         @Override
-        public Mono<Void> demanderDebit(Paiement paiement) {
-            if (enPanne || debitEnPanne) {
-                return Mono.error(new IllegalStateException("réponse perdue"));
-            }
-            demandes.incrementAndGet();
-            return Mono.empty();
+        public Mono<String> portefeuilleOrganisation(String organisationId) {
+            return organisationsSansPortefeuille.contains(organisationId) ? Mono.empty()
+                    : Mono.just("w-" + organisationId);
         }
 
         @Override
-        public Mono<ResultatPrestataire> consulter(Paiement paiement) {
-            if (enPanne) {
-                return Mono.error(new IllegalStateException("prestataire injoignable"));
+        public Mono<DefiPaiement> demanderCode(Paiement p, String jetonAcheteur) {
+            demandesDeCode.add(Map.of("commande", p.commandeId(), "vendeur", p.parts().partVendeur(), "plateforme",
+                    p.parts().partPlateforme(), "portefeuilleVendeur", p.portefeuilles().vendeur()));
+            return Mono.just(new DefiPaiement("defi-" + demandesDeCode.size(), 300L, null));
+        }
+
+        @Override
+        public Mono<Sequestre> creerSequestre(Paiement p, String jetonDefi, String code, String jetonAcheteur) {
+            return Mono.defer(() -> {
+                creations.incrementAndGet();
+                return switch (scenario) {
+                    case CODE_REFUSE -> Mono.error(new EchecPrestataire(true, Paiement.CODE_REFUSE, "code", null));
+                    case SOLDE_INSUFFISANT -> Mono.error(new EchecPrestataire(true, Paiement.SOLDE_INSUFFISANT,
+                            "solde", null));
+                    case REFUS_INCONNU -> Mono.error(new EchecPrestataire(true, Paiement.REFUSE, "400", null));
+                    case PANNE_AVANT -> Mono.error(new EchecPrestataire(false, null, "délai dépassé", null));
+                    case REPONSE_PERDUE_ETAT_INCONNU -> {
+                        Sequestre s = new Sequestre("esc-" + UUID.randomUUID(), Sequestre.Statut.INCONNU, "PENDING",
+                                p.montant());
+                        parCommande.put(p.commandeId(), s);
+                        commandeDe.put(s.id(), p.commandeId());
+                        yield Mono.error(new EchecPrestataire(false, null, "délai dépassé", null));
+                    }
+                    case REPONSE_PERDUE -> {
+                        tenir(p);
+                        yield Mono.error(new EchecPrestataire(false, null, "délai dépassé", null));
+                    }
+                    case TENU -> Mono.just(tenir(p));
+                };
+            });
+        }
+
+        /** Un second séquestre pour la même commande est refusé par le Kernel simulé (question 4 de M1). */
+        Sequestre tenir(Paiement p) {
+            return parCommande.computeIfAbsent(p.commandeId(), c -> {
+                Sequestre s = new Sequestre("esc-" + UUID.randomUUID(), Sequestre.Statut.TENU, p.montant());
+                commandeDe.put(s.id(), c);
+                return s;
+            });
+        }
+
+        @Override
+        public Mono<Sequestre> sequestreDe(UUID commandeId) {
+            relectures.incrementAndGet();
+            boolean panne = relectureEnPanne || relectureEnPanneApresCreation && creations.get() > 0;
+            return panne ? Mono.error(new IllegalStateException("Kernel injoignable"))
+                    : Mono.justOrEmpty(parCommande.get(commandeId));
+        }
+
+        @Override
+        public Mono<Sequestre> sequestre(String id) {
+            return relectureEnPanne ? Mono.error(new IllegalStateException("Kernel injoignable"))
+                    : Mono.justOrEmpty(parCommande.get(commandeDe.get(id)));
+        }
+
+        @Override
+        public Mono<Sequestre> liberer(String id) {
+            return Mono.defer(() -> {
+                if (liberationEnPanne) {
+                    return Mono.error(new EchecPrestataire(false, null, "Kernel injoignable", null));
+                }
+                liberations.incrementAndGet();
+                Mono<Sequestre> resultat = changer(id, Sequestre.Statut.LIBERE);
+                if (reponseLiberationPerdue) {
+                    reponseLiberationPerdue = false;
+                    return resultat.then(Mono.error(new EchecPrestataire(false, null, "réponse perdue", null)));
+                }
+                return resultat;
+            });
+        }
+
+        @Override
+        public Mono<Sequestre> rembourser(String id, String motif) {
+            return Mono.defer(() -> {
+                remboursements.incrementAndGet();
+                return changer(id, Sequestre.Statut.REMBOURSE);
+            });
+        }
+
+        @Override
+        public Mono<Sequestre> geler(String id, String motif) {
+            return changer(id, Sequestre.Statut.GELE);
+        }
+
+        /** Comme le Kernel : un séquestre libéré ou remboursé ne change plus (refus 409). */
+        private Mono<Sequestre> changer(String id, Sequestre.Statut cible) {
+            UUID commande = commandeDe.get(id);
+            Sequestre s = commande == null ? null : parCommande.get(commande);
+            if (s == null) {
+                return Mono.error(new EchecPrestataire(true, null, "inconnu", null));
             }
-            return Mono.just(etat == EtatPrestataire.EN_COURS ? ResultatPrestataire.enCours()
-                    : new ResultatPrestataire(etat, paiement.montant() + ecartMontant, "XAF", paiement.cleIdempotence()));
+            if (s.statut() == Sequestre.Statut.LIBERE || s.statut() == Sequestre.Statut.REMBOURSE) {
+                return Mono.error(new EchecPrestataire(true, null, "déjà " + s.statut(), null));
+            }
+            Sequestre nouveau = new Sequestre(id, cible, s.montant());
+            parCommande.put(commande, nouveau);
+            return Mono.just(nouveau);
         }
     }
 
@@ -471,9 +590,10 @@ class VenteEnMemoire {
         @Override
         public Mono<Boolean> reglementEnCours(String acheteurId) {
             return Mono.fromSupplier(() -> commandes.lignes.values().stream()
-                    .anyMatch(c -> c.acheteurId().equals(acheteurId) && c.etat() == EtatCommande.EN_ATTENTE)
+                    .anyMatch(c -> c.acheteurId().equals(acheteurId) && (c.etat() == EtatCommande.EN_ATTENTE
+                            || c.etat() == EtatCommande.PAIEMENT_EN_COURS))
                     || paiements.lignes.values().stream()
-                    .anyMatch(p -> p.acheteurId().equals(acheteurId) && p.etat().estEnCours()));
+                    .anyMatch(p -> p.acheteurId().equals(acheteurId) && EtatPaiement.A_RATTRAPER.contains(p.etat())));
         }
 
         @Override
@@ -484,9 +604,10 @@ class VenteEnMemoire {
                                 c.expireLe(), c.regleLe())
                         : c);
                 paiements.lignes.replaceAll((id, p) -> p.acheteurId().equals(acheteurId)
-                        ? new Paiement(p.id(), p.commandeId(), alias, p.operateur(), null, p.montant(), p.devise(),
-                                p.etat(), p.cleIdempotence(), p.sessionId(), p.debitDemandeLe(), p.creeLe(),
-                                p.confirmeLe())
+                        ? new Paiement(p.id(), p.commandeId(), alias, p.vendeurId(), p.organisationVendeur(), p.parts(),
+                                p.portefeuilles() == null ? null : new Paiement.Portefeuilles("anonyme",
+                                        p.portefeuilles().vendeur(), p.portefeuilles().plateforme()), p.etat(), p.sequestreId(), p.motif(), p.creeLe(), p.enCoursDepuis(), p.tenuLe(),
+                                p.libereLe(), p.rembourseLe())
                         : p);
                 devis.lignes.values().removeIf(d -> d.acheteurId().equals(acheteurId));
             });

@@ -221,3 +221,80 @@ databaseChangeLog:
             tableName: vente_facture
             columnNames: commande_id
             constraintName: uk_vente_facture_commande
+  - changeSet:
+      id: vente-006-sequestre
+      author: M7
+      comment: Ventes par le séquestre du Kernel (docs/kernel/sequestre.md) - un paiement par commande, parts et taux figés ; organisation des formateurs indépendants ; institution des cours.
+      changes:
+        - createTable:
+            tableName: vente_paiement_sequestre
+            columns:
+              - column: { name: id, type: "uuid", constraints: { primaryKey: true, nullable: false } }
+              - column: { name: commande_id, type: "uuid", constraints: { nullable: false } }
+              - column: { name: acheteur_id, type: "varchar(64)", constraints: { nullable: false } }
+              - column: { name: vendeur_id, type: "varchar(64)", constraints: { nullable: false } }
+              # Organisation Yowyob du vendeur (portefeuille MERCHANT) ; nulle pour une commande gratuite.
+              - column: { name: organisation_vendeur, type: "varchar(64)" }
+              # Montant et parts, figés à la préparation : montant = part_vendeur + part_plateforme.
+              - column: { name: montant, type: "numeric(14,0)", constraints: { nullable: false } }
+              - column: { name: part_vendeur, type: "numeric(14,0)", constraints: { nullable: false } }
+              - column: { name: part_plateforme, type: "numeric(14,0)", constraints: { nullable: false } }
+              - column: { name: devise, type: "varchar(3)", constraints: { nullable: false } }
+              # Taux de commission appliqué (0,05 = 5 %), figé avec les parts : un changement de M9 ne touche
+              # pas une commande en cours.
+              - column: { name: taux_commission, type: "numeric(7,6)", constraints: { nullable: false } }
+              # Remplacé par « anonyme » à la suppression du compte (comptes.compte.supprime).
+              - column: { name: portefeuille_acheteur, type: "varchar(100)" }
+              - column: { name: portefeuille_vendeur, type: "varchar(100)" }
+              - column: { name: portefeuille_plateforme, type: "varchar(100)" }
+              # PREPARE, EN_COURS, TENU, LIBERATION, LIBERE, REMBOURSEMENT, REMBOURSE, ABANDONNE.
+              - column: { name: etat, type: "varchar(20)", constraints: { nullable: false } }
+              - column: { name: sequestre_id, type: "varchar(100)" }
+              - column: { name: motif, type: "varchar(40)" }
+              - column: { name: cree_le, type: "timestamp with time zone", constraints: { nullable: false } }
+              # Code soumis : âge pour la tâche de rattrapage.
+              - column: { name: en_cours_depuis, type: "timestamp with time zone" }
+              - column: { name: tenu_le, type: "timestamp with time zone" }
+              - column: { name: libere_le, type: "timestamp with time zone" }
+              - column: { name: rembourse_le, type: "timestamp with time zone" }
+              # Dernier passage de la tâche de rattrapage : ordre de sa file.
+              - column: { name: verifie_le, type: "timestamp with time zone" }
+        # Un seul paiement par commande : une tentative abandonnée est préparée de nouveau sur la même ligne.
+        - addUniqueConstraint:
+            tableName: vente_paiement_sequestre
+            columnNames: commande_id
+            constraintName: uk_vente_paiement_sequestre_commande
+        - createIndex:
+            tableName: vente_paiement_sequestre
+            indexName: ix_vente_paiement_sequestre_rattrapage
+            columns:
+              - column: { name: etat }
+              - column: { name: verifie_le }
+        - createIndex:
+            tableName: vente_paiement_sequestre
+            indexName: ix_vente_paiement_sequestre_acheteur
+            columns:
+              - column: { name: acheteur_id }
+        - createTable:
+            tableName: vente_compte_vendeur
+            columns:
+              - column: { name: vendeur_id, type: "varchar(64)", constraints: { primaryKey: true, nullable: false } }
+              - column: { name: organisation_id, type: "varchar(64)", constraints: { nullable: false } }
+              - column: { name: portefeuille_id, type: "varchar(100)", constraints: { nullable: false } }
+              - column: { name: verifie_le, type: "timestamp with time zone", constraints: { nullable: false } }
+        # Institution du cours (catalogue.cours.publie) : son organisation Kernel encaisse la vente ; nulle
+        # pour un formateur indépendant, dont l'organisation est gardée dans vente_compte_vendeur.
+        - addColumn:
+            tableName: vente_cours
+            columns:
+              - column: { name: institution_id, type: "uuid" }
+  - changeSet:
+      id: vente-007-retrait-mobile-money-et-avoir
+      author: M7
+      comment: Suppression des tables de l'ancien paiement Mobile Money et de l'avoir, plus lues ni écrites depuis le séquestre. vente_paiement contenait des numéros de téléphone - pas de table morte avec des données personnelles. Aucune clé étrangère ne pointe vers elles ; pas de données de production.
+      changes:
+        - dropTable:
+            tableName: vente_paiement
+        - dropTable:
+            tableName: vente_avoir_mouvement
+

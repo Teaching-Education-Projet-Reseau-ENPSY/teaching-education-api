@@ -100,3 +100,21 @@ n'est plus publié ; le code d'avoir de M8 reste en place sans être appelé.
 4. Un second `POST /api/payments/escrows` avec les mêmes `subjectType` et `subjectId` est-il refusé ? Quelles
    sont les valeurs possibles de `status` ? (La lecture par `subjectType`/`subjectId` ne renvoie qu'un
    séquestre, ce qui le laisse penser ; nos protections ne dépendent pas de la réponse.)
+
+## Implémentation (M7, module `vente`)
+
+- Routes : `POST /api/vente/commandes/{id}/paiement/code` (étapes 1 à 3), puis
+  `POST /api/vente/commandes/{id}/paiement` avec `challengeToken` et `code` (étapes 4 à 6). Contrat :
+  `docs/contrats/vente.yaml`.
+- **Un seul vendeur par panier** (422 `PANIER_PLUSIEURS_VENDEURS`) : un séquestre par vendeur demande
+  un code par séquestre ; plutôt que de faire saisir plusieurs codes, une commande porte un vendeur.
+- Commission : paramètre commercial de la plateforme (`LireParametresCommerciauxUseCase`, M9).
+- Qui encaisse : l'organisation Kernel de l'institution du cours (port de M3, en attente), ou, pour un
+  formateur indépendant, l'organisation de sa session retenue à son premier prix ; jamais choisie
+  librement. Sans portefeuille, pas de prix.
+- Sans portefeuille de la plateforme ou compte de service : vente désactivée (503 `VENTE_DESACTIVEE`).
+- États et `errorCode` non supposés : configurables, un état non reconnu n'est jamais décidé.
+- Tâche de rattrapage toutes les 2 minutes : paiement soumis depuis plus de 5 minutes relu au Kernel ;
+  décisions de libération ou de remboursement menées à leur terme.
+- Développement : `VENTE_MODE_PAIEMENT=SIMULE`, séquestre simulé au même format.
+

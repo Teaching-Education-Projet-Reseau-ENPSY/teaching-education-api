@@ -47,7 +47,7 @@ class CoursCatalogueAbonne implements AbonneEvenement {
         }
         CoursPublie p = evenement.charge(CoursPublie.class);
         return catalogue.coursPublie(new CoursVendable(p.coursId(), p.vendeurId(),
-                p.version() == null ? 1 : p.version(), true, unites(p.unites())));
+                p.version() == null ? 1 : p.version(), true, unites(p.unites()), p.institutionId()));
     }
 
     /**
@@ -69,7 +69,7 @@ class CoursCatalogueAbonne implements AbonneEvenement {
     }
 
     /** Lecture de la charge de M6 : seuls les champs utiles, les autres sont ignorés. */
-    record CoursPublie(UUID coursId, Integer version, String vendeurId, List<Object> unites) {
+    record CoursPublie(UUID coursId, Integer version, String vendeurId, List<Object> unites, UUID institutionId) {
     }
 
     record CoursRetire(UUID coursId, Integer version, String motif) {

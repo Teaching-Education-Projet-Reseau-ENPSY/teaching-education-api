@@ -184,6 +184,29 @@ class CommandeRepositoryAdapter implements CommandeRepositoryPort {
                 .then();
     }
 
+    @Override
+    public Mono<Void> verrouiller(String acheteurId) {
+        // pg_advisory_xact_lock renvoie void : converti en texte pour que le pilote lise la ligne.
+        return base.sql("SELECT pg_advisory_xact_lock(hashtext(:cle))::text AS verrou")
+                .bind("cle", "vente-acheteur:" + acheteurId)
+                .map(l -> Boolean.TRUE)
+                .all()
+                .then();
+    }
+
+    @Override
+    public Flux<Commande> achatsRetenus(String acheteurId, UUID commandeExclue) {
+        return base.sql("SELECT c.id, c.acheteur_id, c.devis_id, c.etat, c.lignes::text AS lignes, c.avoir_utilise, "
+                        + "c.cree_le, c.expire_le, c.regle_le FROM vente_commande c "
+                        + "JOIN vente_paiement_sequestre p ON p.commande_id = c.id "
+                        + "WHERE c.acheteur_id = :acheteur AND c.id <> :exclue "
+                        + "AND p.etat IN ('LIBERATION', 'LIBERE')")
+                .bind("acheteur", acheteurId)
+                .bind("exclue", commandeExclue)
+                .map(this::lire)
+                .all();
+    }
+
     private Commande lire(Readable l) {
         LigneCommande[] lignes = json.readValue(l.get("lignes", String.class), LigneCommande[].class);
         return new Commande(l.get("id", UUID.class), l.get("acheteur_id", String.class), l.get("devis_id", UUID.class),

@@ -13,6 +13,8 @@ public class PanierInvalideException extends IllegalArgumentException {
     public static final String UNITE_DEJA_DETENUE = "UNITE_DEJA_DETENUE";
     public static final String MODE_VENTE_COMPLET = "MODE_VENTE_COMPLET";
     public static final String MODE_VENTE_UNITES = "MODE_VENTE_UNITES";
+    /** Un panier ne porte que les cours d'un seul vendeur (un séquestre par vendeur). */
+    public static final String PLUSIEURS_VENDEURS = "PANIER_PLUSIEURS_VENDEURS";
 
     private final String code;
 

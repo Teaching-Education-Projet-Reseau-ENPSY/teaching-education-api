@@ -1,33 +1,46 @@
 package com.yowyob.teachingeducation.vente.application.port.in;
 
+import com.yowyob.teachingeducation.shared.web.PageDemandee;
+import com.yowyob.teachingeducation.shared.web.PageReponse;
 import com.yowyob.teachingeducation.vente.domain.Commande;
-import com.yowyob.teachingeducation.vente.domain.Operateur;
+import com.yowyob.teachingeducation.vente.domain.DefiPaiement;
+import com.yowyob.teachingeducation.vente.domain.EtatPaiement;
 import com.yowyob.teachingeducation.vente.domain.Paiement;
 import java.util.UUID;
 import reactor.core.publisher.Mono;
 
-/** Paiement Mobile Money d'une commande (CU10). */
+/**
+ * Paiement d'une commande par le séquestre du Kernel, en deux appels faits avec le jeton de
+ * l'acheteur (CU10 ; docs/kernel/sequestre.md, étapes 2 à 6).
+ */
 public interface PayerUseCase {
 
     /**
-     * Demande le débit au prestataire. Idempotent : tant qu'un paiement de la commande est en cours,
-     * le rejouer renvoie le même paiement sans nouvelle demande de débit.
+     * Étape 1 : prépare le paiement (portefeuilles, parts figées) et demande le code à Yowyob, qui
+     * l'envoie à l'acheteur. Peut être rejouée tant que le code n'a pas été soumis.
      */
-    Mono<PaiementDemande> payer(UUID commandeId, PayerCommande commande);
+    Mono<CodeDemande> demanderCode(UUID commandeId);
 
-    /** Retour de l'apprenant : interroge le prestataire et applique le résultat (CU10 étape 6). */
-    Mono<SuiviPaiement> verifier(UUID paiementId);
+    /**
+     * Étape 2 : met l'argent en séquestre avec le code saisi. Une seule tentative à la fois par
+     * commande (409 {@code PAIEMENT_DEJA_EN_COURS}) ; jamais de nouvel essai automatique. Un séquestre
+     * tenu publie {@code vente.paiement.confirme}, puis il est vérifié et libéré aussitôt.
+     */
+    Mono<SuiviPaiement> payer(UUID commandeId, PayerCommande commande);
 
     Mono<SuiviPaiement> consulter(UUID paiementId);
 
-    /** Administration de la plateforme : paiements en anomalie, à examiner (débit incohérent). */
-    Mono<com.yowyob.teachingeducation.shared.web.PageReponse<Paiement>> paiementsEnAnomalie(
-            com.yowyob.teachingeducation.shared.web.PageDemandee page);
+    /** Paiement de la commande, pour suivre son état depuis la page de la commande. */
+    Mono<SuiviPaiement> paiementDeCommande(UUID commandeId);
 
-    record PayerCommande(Operateur operateur, String numero) {
+    /** Administration de la plateforme : paiements dans un état donné (ex. TENU ou LIBERATION bloqués). */
+    Mono<PageReponse<Paiement>> paiementsParEtat(EtatPaiement etat, PageDemandee page);
+
+    /** @param jetonDefi {@code challengeToken} reçu à l'étape 1 */
+    record PayerCommande(String jetonDefi, String code) {
     }
 
-    record PaiementDemande(Paiement paiement, boolean cree) {
+    record CodeDemande(Paiement paiement, DefiPaiement defi) {
     }
 
     record SuiviPaiement(Paiement paiement, Commande commande) {
