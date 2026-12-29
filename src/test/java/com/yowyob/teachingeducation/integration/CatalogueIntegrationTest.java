@@ -440,14 +440,23 @@ class CatalogueIntegrationTest {
         lire("acheteur-l", chemin).expectStatus().isNotFound();
 
         // prévisualisation sans publication (TE-08-13) : lien partageable, lu sans compte
-        String jeton = post(vendeur, "/api/catalogue/cours/" + coursId + "/previsualisations", null)
-                .expectStatus().isCreated().expectBody(Map.class).returnResult().getResponseBody().get("jeton").toString();
+        Map<?, ?> lien = post(vendeur, "/api/catalogue/cours/" + coursId + "/previsualisations", null)
+                .expectStatus().isCreated().expectBody(Map.class).returnResult().getResponseBody();
+        String jeton = lien.get("jeton").toString();
         client.get().uri("/api/public/catalogue/previsualisations/{j}", jeton).exchange().expectStatus().isOk()
                 .expectBody().jsonPath("$.cours.version.etat").isEqualTo("BROUILLON")
                 .jsonPath("$.cours.version.sections[0].unites[0].contenu.lienLecture")
                 .value(l -> assertThat((String) l).startsWith("https://files.test/"));
         client.get().uri("/api/public/catalogue/previsualisations/{j}", "inconnu").exchange().expectStatus().isNotFound();
         post("acheteur-l", "/api/catalogue/cours/" + coursId + "/previsualisations", null).expectStatus().isNotFound();
+        // l'équipe liste ses liens (sans jeton) et en révoque un : il répond alors 404
+        lire(vendeur, "/api/catalogue/cours/" + coursId + "/previsualisations").expectStatus().isOk()
+                .expectBody().jsonPath("$[0].id").isEqualTo(lien.get("id")).jsonPath("$[0].jeton").doesNotExist();
+        post(vendeur, "/api/catalogue/cours/" + coursId + "/previsualisations/" + lien.get("id") + "/revocation", null)
+                .expectStatus().isNoContent();
+        client.get().uri("/api/public/catalogue/previsualisations/{j}", jeton).exchange().expectStatus().isNotFound();
+        post(vendeur, "/api/catalogue/cours/" + coursId + "/previsualisations/" + lien.get("id") + "/revocation", null)
+                .expectStatus().isNotFound();
 
         post(vendeur, "/api/catalogue/cours/" + coursId + "/soumission", null).expectStatus().isOk();
         post("admin-p", "/api/catalogue/moderation/cours/" + coursId + "/publication", null).expectStatus().isOk();
@@ -525,6 +534,13 @@ class CatalogueIntegrationTest {
                 .expectBody().jsonPath("$.role").isEqualTo("CO_FORMATEUR");
         post(co, "/api/catalogue/cours/" + coursId + "/versions", null).expectStatus().isCreated();
         post(co, "/api/catalogue/cours/" + coursId + "/sections", Map.of("titre", "Exercices")).expectStatus().isCreated();
+        // note de version de l'unité dans la v2 (TE-08-11)
+        put(co, "/api/catalogue/cours/" + coursId + "/unites/" + su[1] + "/note-de-version",
+                Map.of("note", "Sous-titres ajoutés")).expectStatus().isOk()
+                .expectBody().jsonPath("$.version").isEqualTo(2).jsonPath("$.notePar").isEqualTo(co);
+        lire(vendeur, "/api/catalogue/cours/" + coursId + "/unites/" + su[1] + "/historique").expectStatus().isOk()
+                .expectBody().jsonPath("$.length()").isEqualTo(2)
+                .jsonPath("$[1].note").isEqualTo("Sous-titres ajoutés");
         post(co, "/api/catalogue/cours/" + coursId + "/soumission", null).expectStatus().isForbidden()
                 .expectBody().jsonPath("$.code").isEqualTo("CO_FORMATEUR_LIMITE");
         lire(co, "/api/catalogue/co-formateur/cours").expectStatus().isOk()
