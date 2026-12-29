@@ -1,5 +1,6 @@
 package com.yowyob.teachingeducation.catalogue.application.service;
 
+import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterEtatCoursUseCase;
 import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterUnitesUseCase;
 import com.yowyob.teachingeducation.catalogue.application.port.out.CoursRepositoryPort;
 import java.util.UUID;
@@ -8,9 +9,12 @@ import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
-/** Unités du catalogue pour les autres modules (voir {@link ConsulterUnitesUseCase}). */
+/**
+ * Unités et état des cours du catalogue pour les autres modules (voir {@link ConsulterUnitesUseCase} et
+ * {@link ConsulterEtatCoursUseCase}).
+ */
 @Service
-public class UnitesService implements ConsulterUnitesUseCase {
+public class UnitesService implements ConsulterUnitesUseCase, ConsulterEtatCoursUseCase {
 
     private final CoursRepositoryPort depot;
 
@@ -28,5 +32,11 @@ public class UnitesService implements ConsulterUnitesUseCase {
     @Transactional(readOnly = true)
     public Flux<UniteCatalogue> unitesDuCours(UUID coursId) {
         return coursId == null ? Flux.empty() : depot.unitesDuCours(coursId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Mono<EtatCours> etatDuCours(UUID coursId) {
+        return coursId == null ? Mono.empty() : depot.etatDuCours(coursId);
     }
 }

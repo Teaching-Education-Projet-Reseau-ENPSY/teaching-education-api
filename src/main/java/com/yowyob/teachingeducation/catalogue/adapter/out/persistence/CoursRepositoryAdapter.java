@@ -3,6 +3,8 @@ package com.yowyob.teachingeducation.catalogue.adapter.out.persistence;
 import static org.springframework.data.relational.core.query.Criteria.where;
 import static org.springframework.data.relational.core.query.Query.query;
 
+import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterEtatCoursUseCase;
+import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterEtatCoursUseCase.EtatCours;
 import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterUnitesUseCase.UniteCatalogue;
 import com.yowyob.teachingeducation.catalogue.application.port.in.LireUniteUseCase;
 import com.yowyob.teachingeducation.catalogue.application.port.out.CoursRepositoryPort;
@@ -399,6 +401,20 @@ class CoursRepositoryAdapter implements CoursRepositoryPort {
                 .bind("c", coursId)
                 .map((row, meta) -> uniteCatalogue(row))
                 .all();
+    }
+
+    @Override
+    public Mono<EtatCours> etatDuCours(UUID coursId) {
+        // La plus récente version publiée une fois est PUBLIE ou RETIRE : une version n'est REMPLACEE que
+        // par une plus récente, elle-même publiée.
+        return template.getDatabaseClient().sql("SELECT c.id, c.institution_id, v.numero, v.etat" + DEPUIS
+                        + "WHERE c.id = :c AND " + PUBLIEE_UNE_FOIS + "ORDER BY v.numero DESC LIMIT 1")
+                .bind("c", coursId)
+                .map((row, meta) -> new EtatCours(row.get("id", UUID.class), row.get("institution_id", UUID.class),
+                        EtatVersion.PUBLIE.name().equals(row.get("etat", String.class))
+                                ? ConsulterEtatCoursUseCase.Etat.PUBLIE : ConsulterEtatCoursUseCase.Etat.RETIRE,
+                        row.get("numero", Integer.class)))
+                .one();
     }
 
     @Override
