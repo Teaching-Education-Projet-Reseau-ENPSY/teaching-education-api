@@ -2,6 +2,8 @@ package com.yowyob.teachingeducation.institutions.application.port.in;
 
 import com.yowyob.teachingeducation.institutions.domain.EtatInvitation;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
+import com.yowyob.teachingeducation.shared.web.PageDemandee;
+import com.yowyob.teachingeducation.shared.web.PageReponse;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -19,6 +21,9 @@ public interface GererInvitationsUseCase {
     Mono<InvitationEtat> renvoyer(UUID institutionId, UUID invitationId);
 
     Mono<InvitationEtat> annuler(UUID institutionId, UUID invitationId);
+
+    Mono<PageReponse<InvitationListee>> lister(
+            UUID institutionId, EtatInvitation etat, PageDemandee page);
 
     Mono<ImportationResultat> importerCsv(UUID institutionId, String csv);
 
@@ -59,6 +64,16 @@ public interface GererInvitationsUseCase {
     }
 
     record InvitationEtat(UUID id, EtatInvitation etat, Instant expireLe, boolean echecEnvoi) {
+    }
+
+    record InvitationListee(
+            UUID id,
+            String emailMasque,
+            RoleCampus role,
+            EtatInvitation etat,
+            Instant expireLe,
+            boolean echecEnvoi,
+            Instant creeLe) {
     }
 
     record ImportationResultat(List<LigneImportation> lignes) {

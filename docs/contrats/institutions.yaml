@@ -265,6 +265,24 @@ paths:
         '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
         '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
         '409': { $ref: 'exemple.yaml#/components/responses/Conflit' }
+    get:
+      summary: Lister les invitations d'une institution
+      parameters:
+        - name: etat
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/EtatInvitation' }
+        - $ref: 'exemple.yaml#/components/parameters/Page'
+        - $ref: 'exemple.yaml#/components/parameters/Taille'
+      responses:
+        '200':
+          description: Page d'invitations triée de la plus récente à la plus ancienne
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageInvitationListee' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
 
   /api/institutions/{institutionId}/invitations/importer:
     parameters:
@@ -274,6 +292,8 @@ paths:
       description: >
         Colonnes : matricule, nom, prenom, email, programmeVersionId. Une ligne valide crée
         une invitation étudiant en attente puis demande son e-mail. Le rapport est ligne par ligne.
+        Les champs entre guillemets sont acceptés ; une ligne sur plusieurs lignes est refusée.
+        Au plus 500 lignes de données par import.
       requestBody:
         required: true
         content:
@@ -285,7 +305,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ImportationInvitationsReponse' }
-        '400': { $ref: 'exemple.yaml#/components/responses/RequeteInvalide' }
+        '400':
+          description: Requête invalide, CSV mal formé ou import dépassant 500 lignes
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
         '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
         '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
         '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
@@ -457,6 +481,28 @@ components:
         etat: { $ref: '#/components/schemas/EtatInvitation' }
         expireLe: { type: string, format: date-time }
         echecEnvoi: { type: boolean }
+    InvitationListeeReponse:
+      type: object
+      required: [id, emailMasque, role, etat, expireLe, echecEnvoi, creeLe]
+      properties:
+        id: { type: string, format: uuid }
+        emailMasque: { type: string }
+        role: { $ref: '#/components/schemas/RoleCampus' }
+        etat: { $ref: '#/components/schemas/EtatInvitation' }
+        expireLe: { type: string, format: date-time }
+        echecEnvoi: { type: boolean }
+        creeLe: { type: string, format: date-time }
+    PageInvitationListee:
+      type: object
+      required: [elements, page, taille, total, pages]
+      properties:
+        elements:
+          type: array
+          items: { $ref: '#/components/schemas/InvitationListeeReponse' }
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer, format: int64 }
+        pages: { type: integer }
     InvitationConsulteeReponse:
       type: object
       required: [id, institutionId, nomInstitution, emailMasque, role, etat, expireLe, echecEnvoi]

@@ -6,6 +6,7 @@ import static org.springframework.data.relational.core.query.Query.query;
 import com.yowyob.teachingeducation.institutions.application.port.out.InvitationRepositoryPort;
 import com.yowyob.teachingeducation.institutions.domain.EtatInvitation;
 import com.yowyob.teachingeducation.institutions.domain.Invitation;
+import com.yowyob.teachingeducation.shared.web.PageDemandee;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
 import com.yowyob.teachingeducation.shared.web.Erreurs;
 import java.time.Instant;
@@ -14,9 +15,12 @@ import java.util.Map;
 import java.util.UUID;
 import org.springframework.data.r2dbc.core.R2dbcEntityTemplate;
 import org.springframework.data.relational.core.query.Update;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.relational.core.query.Criteria;
 import org.springframework.data.relational.core.sql.SqlIdentifier;
 import org.springframework.stereotype.Repository;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Flux;
 
 /** Implémentation R2DBC du dépôt des invitations. */
 @Repository
@@ -30,7 +34,9 @@ class InvitationRepositoryAdapter implements InvitationRepositoryPort {
 
     @Override
     public Mono<Boolean> existeParEmail(UUID institutionId, String email) {
-        return template.exists(query(where("institution_id").is(institutionId).and("email").is(email)),
+        return template.exists(query(where("institution_id").is(institutionId)
+                        .and("email").is(email)
+                        .and("etat").is(EtatInvitation.EN_ATTENTE.name())),
                 InvitationEntity.class);
     }
 
@@ -49,6 +55,30 @@ class InvitationRepositoryAdapter implements InvitationRepositoryPort {
     public Mono<Invitation> trouverParEmpreinte(String empreinteJeton) {
         return template.selectOne(query(where("empreinte_jeton").is(empreinteJeton)), InvitationEntity.class)
                 .map(this::versDomaine);
+    }
+
+    @Override
+    public Flux<Invitation> page(UUID institutionId, EtatInvitation etat, PageDemandee page) {
+        Criteria critere = where("institution_id").is(institutionId);
+        if (etat != null) {
+            critere = critere.and("etat").is(etat.name());
+        }
+        return template.select(InvitationEntity.class)
+                .matching(query(critere)
+                        .sort(Sort.by(Sort.Order.desc("cree_le"), Sort.Order.desc("id")))
+                        .limit(page.taille())
+                        .offset(page.decalage()))
+                .all()
+                .map(this::versDomaine);
+    }
+
+    @Override
+    public Mono<Long> compter(UUID institutionId, EtatInvitation etat) {
+        Criteria critere = where("institution_id").is(institutionId);
+        if (etat != null) {
+            critere = critere.and("etat").is(etat.name());
+        }
+        return template.count(query(critere), InvitationEntity.class);
     }
 
     @Override

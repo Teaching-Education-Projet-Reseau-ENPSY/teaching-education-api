@@ -20,6 +20,8 @@ import com.yowyob.teachingeducation.shared.securite.ContexteInstitution;
 import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
 import com.yowyob.teachingeducation.shared.securite.UtilisateurCourant;
 import com.yowyob.teachingeducation.shared.web.Erreurs;
+import com.yowyob.teachingeducation.shared.web.PageDemandee;
+import com.yowyob.teachingeducation.shared.web.PageReponse;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -27,6 +29,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Flux;
@@ -55,7 +58,7 @@ public class InvitationService implements GererInvitationsUseCase {
             PublicationEvenements evenements,
             TransactionalOperator transaction,
             InvitationProperties proprietes,
-            Clock horloge) {
+            @Qualifier("horlogeInstitutions") Clock horloge) {
         this.contexte = contexte;
         this.institutions = institutions;
         this.invitations = invitations;
@@ -166,6 +169,7 @@ public class InvitationService implements GererInvitationsUseCase {
                                     if (!invitation.institutionId().equals(ctx.institutionId())) {
                                         return Mono.error(new Erreurs.AccesRefuse());
                                     }
+
                                     return invitations.annulerSiEnAttente(invitation.id(), horloge.instant())
                                             .flatMap(annulee -> annulee
                                                     ? Mono.just(new InvitationEtat(
@@ -180,14 +184,35 @@ public class InvitationService implements GererInvitationsUseCase {
     }
 
     @Override
+    public Mono<PageReponse<InvitationListee>> lister(
+            UUID institutionId, EtatInvitation etat, PageDemandee page) {
+        return contexte.institution(RoleCampus.ADMINISTRATEUR)
+                .flatMap(ctx -> verifierInstitution(ctx, institutionId)
+                        .then(PageReponse.de(
+                                invitations.page(ctx.institutionId(), etat, page)
+                                        .map(this::versListee),
+                                invitations.compter(ctx.institutionId(), etat),
+                                page)));
+    }
+
+    @Override
     public Mono<ImportationResultat> importerCsv(UUID institutionId, String csv) {
         return contexte.institution(RoleCampus.ADMINISTRATEUR)
                 .flatMap(ctx -> verifierInstitution(ctx, institutionId)
                         .then(institution(ctx.institutionId()))
-                        .flatMap(institution -> Flux.fromIterable(lireCsv(csv))
-                                .concatMap(ligne -> importerLigne(institution, ctx.utilisateurId(), ligne))
-                                .collectList()
-                                .map(ImportationResultat::new)));
+                        .flatMap(institution -> {
+                            List<LigneCsv> lignes = lireCsv(csv);
+                            if (lignes.size() > 500) {
+                                return Mono.error(new Erreurs.RequeteInvalide(
+                                        "IMPORT_TROP_GRAND",
+                                        "500 lignes au plus par import."));
+                            }
+                            return Flux.fromIterable(lignes)
+                                    .concatMap(ligne -> importerLigne(
+                                            institution, ctx.utilisateurId(), ligne))
+                                    .collectList()
+                                    .map(ImportationResultat::new);
+                        }));
     }
 
     private Mono<InvitationAcceptee> accepter(UtilisateurCourant moi, Invitation invitation) {
@@ -260,7 +285,7 @@ public class InvitationService implements GererInvitationsUseCase {
                 .flatMap(existe -> existe
                         ? Mono.error(new Erreurs.Conflit(
                                 "INVITATION_DEJA_EXISTANTE",
-                                "Une invitation existe déjà pour cet e-mail."))
+                                "Une invitation est déjà en attente pour cet e-mail : utilisez Renvoyer."))
                         : Mono.defer(() -> {
                             JetonInvitation jeton = JetonInvitation.generer();
                             Invitation invitation = Invitation.creer(
@@ -399,6 +424,17 @@ public class InvitationService implements GererInvitationsUseCase {
                 invitation.echecEnvoiRaison() != null);
     }
 
+    private InvitationListee versListee(Invitation invitation) {
+        return new InvitationListee(
+                invitation.id(),
+                masquerEmail(invitation.email()),
+                invitation.role(),
+                invitation.etat(),
+                invitation.expireLe(),
+                invitation.echecEnvoiRaison() != null,
+                invitation.creeLe());
+    }
+
     private static List<LigneCsv> lireCsv(String csv) {
         if (csv == null || csv.isBlank()) {
             return List.of(new LigneCsv(1, null, null, null, null, "CSV vide."));
@@ -414,7 +450,12 @@ public class InvitationService implements GererInvitationsUseCase {
             if (lignes[i].isBlank()) {
                 continue;
             }
-            String[] colonnes = lignes[i].split(",", -1);
+            String[] colonnes = decouperLigneCsv(lignes[i]);
+            if (colonnes == null) {
+                resultat.add(new LigneCsv(i + 1, null, null, null, null,
+                        "La ligne contient des guillemets invalides ou un champ entre guillemets sur plusieurs lignes."));
+                continue;
+            }
             if (colonnes.length != 5) {
                 resultat.add(new LigneCsv(i + 1, null, null, null, null,
                         "La ligne doit contenir 5 champs."));
@@ -444,6 +485,44 @@ public class InvitationService implements GererInvitationsUseCase {
             }
         }
         return resultat;
+    }
+
+    private static String[] decouperLigneCsv(String ligne) {
+        List<String> champs = new ArrayList<>();
+        StringBuilder champ = new StringBuilder();
+        boolean guillemets = false;
+        boolean apresGuillemets = false;
+        for (int i = 0; i < ligne.length(); i++) {
+            char c = ligne.charAt(i);
+            if (guillemets) {
+                if (c == '"') {
+                    if (i + 1 < ligne.length() && ligne.charAt(i + 1) == '"') {
+                        champ.append('"');
+                        i++;
+                    } else {
+                        guillemets = false;
+                        apresGuillemets = true;
+                    }
+                } else {
+                    champ.append(c);
+                }
+            } else if (c == ',' ) {
+                champs.add(champ.toString());
+                champ.setLength(0);
+                apresGuillemets = false;
+            } else if (c == '"' && champ.length() == 0 && !apresGuillemets) {
+                guillemets = true;
+            } else if (c == '"' || (apresGuillemets && !Character.isWhitespace(c))) {
+                return null;
+            } else {
+                champ.append(c);
+            }
+        }
+        if (guillemets) {
+            return null;
+        }
+        champs.add(champ.toString());
+        return champs.toArray(String[]::new);
     }
 
     private record LigneCsv(

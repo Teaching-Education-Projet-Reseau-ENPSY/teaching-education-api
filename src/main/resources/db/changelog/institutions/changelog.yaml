@@ -141,10 +141,11 @@ databaseChangeLog:
             referencedColumnNames: id
             constraintName: fk_institutions_invitation_institution
             onDelete: CASCADE
-        - addUniqueConstraint:
-            tableName: institutions_invitation
-            columnNames: institution_id,email
-            constraintName: uk_institutions_invitation_email
+        - sql:
+            sql: >
+              CREATE UNIQUE INDEX uk_institutions_invitation_email
+              ON institutions_invitation (institution_id, email)
+              WHERE etat = 'EN_ATTENTE'
         - addUniqueConstraint:
             tableName: institutions_invitation
             columnNames: empreinte_jeton

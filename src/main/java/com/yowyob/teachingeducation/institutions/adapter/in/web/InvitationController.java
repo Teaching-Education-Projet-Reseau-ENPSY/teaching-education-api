@@ -5,10 +5,13 @@ import com.yowyob.teachingeducation.institutions.application.port.in.GererInvita
 import com.yowyob.teachingeducation.institutions.application.port.in.GererInvitationsUseCase.InvitationAcceptee;
 import com.yowyob.teachingeducation.institutions.application.port.in.GererInvitationsUseCase.InvitationCreee;
 import com.yowyob.teachingeducation.institutions.application.port.in.GererInvitationsUseCase.InvitationEtat;
+import com.yowyob.teachingeducation.institutions.application.port.in.GererInvitationsUseCase.InvitationListee;
 import com.yowyob.teachingeducation.institutions.application.port.in.GererInvitationsUseCase.InviterCommande;
 import com.yowyob.teachingeducation.institutions.application.port.in.GererInvitationsUseCase.LigneImportation;
 import com.yowyob.teachingeducation.institutions.domain.EtatInvitation;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
+import com.yowyob.teachingeducation.shared.web.PageDemandee;
+import com.yowyob.teachingeducation.shared.web.PageReponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -20,9 +23,11 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
@@ -51,6 +56,17 @@ public class InvitationController {
                         requete.role(),
                         requete.programmeVersionId()))
                 .map(InvitationReponse::de);
+    }
+
+    @GetMapping("/{institutionId}/invitations")
+    @Operation(summary = "Lister les invitations d'une institution")
+    public Mono<PageReponse<InvitationListeeReponse>> lister(
+            @PathVariable UUID institutionId,
+            @RequestParam(required = false) EtatInvitation etat,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer taille) {
+        return invitations.lister(institutionId, etat, PageDemandee.de(page, taille))
+                .map(p -> p.map(InvitationListeeReponse::de));
     }
 
     @PostMapping(value = "/{institutionId}/invitations/importer", consumes = "text/csv")
@@ -126,6 +142,28 @@ public class InvitationController {
                     invitation.etat(),
                     invitation.expireLe(),
                     invitation.echecEnvoi());
+        }
+
+    }
+
+    public record InvitationListeeReponse(
+            UUID id,
+            String emailMasque,
+            RoleCampus role,
+            EtatInvitation etat,
+            Instant expireLe,
+            boolean echecEnvoi,
+            Instant creeLe) {
+
+        static InvitationListeeReponse de(InvitationListee invitation) {
+            return new InvitationListeeReponse(
+                    invitation.id(),
+                    invitation.emailMasque(),
+                    invitation.role(),
+                    invitation.etat(),
+                    invitation.expireLe(),
+                    invitation.echecEnvoi(),
+                    invitation.creeLe());
         }
     }
 

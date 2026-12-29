@@ -28,6 +28,7 @@ import com.yowyob.teachingeducation.shared.evenement.PublicationEvenements;
 import com.yowyob.teachingeducation.shared.securite.ContexteInstitution;
 import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
 import com.yowyob.teachingeducation.shared.securite.UtilisateurCourant;
+import com.yowyob.teachingeducation.shared.web.Erreurs;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -119,6 +120,101 @@ class InvitationServiceTest {
                 .isEqualTo(JetonInvitation.empreinte(jeton));
         assertThat(invitationCaptoree.getValue().empreinteJeton()).hasSize(64);
         assertThat(invitationCaptoree.getValue().empreinteJeton()).doesNotContain(jeton);
+    }
+
+    @Test
+    void inviterAnnulerPuisReinviterLeMemeEmailDoitMarcher() {
+        UtilisateurCourant admin = utilisateur("admin-1", "admin@isl.cm", true);
+        ContexteInstitution contexteInstitution = new ContexteInstitution(
+                institution.id(), admin, Set.of(RoleCampus.ADMINISTRATEUR));
+        when(contexte.institution(RoleCampus.ADMINISTRATEUR)).thenReturn(Mono.just(contexteInstitution));
+        when(institutions.trouver(institution.id())).thenReturn(Mono.just(institution));
+        when(invitations.existeParEmail(institution.id(), "invite@exemple.test"))
+                .thenReturn(Mono.just(false));
+        when(invitations.creer(any())).thenAnswer(invocation ->
+                Mono.just(invocation.getArgument(0)));
+        when(envoiEmail.envoyerInvitationEmail(any())).thenReturn(Mono.just(
+                new ResultatEnvoiInvitation.Succes("delivery-1", "i***e@exemple.test")));
+        when(invitations.marquerEnvoiReussi(any(), anyString(), any())).thenReturn(Mono.empty());
+
+        StepVerifier.create(service.inviter(new InviterCommande(
+                        institution.id(), "invite@exemple.test", RoleCampus.FORMATEUR, null)))
+                .assertNext(reponse -> assertThat(reponse.etat()).isEqualTo(EtatInvitation.EN_ATTENTE))
+                .verifyComplete();
+        ArgumentCaptor<Invitation> invitationCapturee = ArgumentCaptor.forClass(Invitation.class);
+        verify(invitations).creer(invitationCapturee.capture());
+        Invitation invitation = invitationCapturee.getValue();
+        when(invitations.trouver(invitation.id())).thenReturn(Mono.just(invitation));
+        when(invitations.annulerSiEnAttente(invitation.id(), T0)).thenReturn(Mono.just(true));
+
+        StepVerifier.create(service.annuler(institution.id(), invitation.id()))
+                .assertNext(reponse -> assertThat(reponse.etat()).isEqualTo(EtatInvitation.ANNULEE))
+                .verifyComplete();
+        StepVerifier.create(service.inviter(new InviterCommande(
+                        institution.id(), "invite@exemple.test", RoleCampus.FORMATEUR, null)))
+                .assertNext(reponse -> assertThat(reponse.etat()).isEqualTo(EtatInvitation.EN_ATTENTE))
+                .verifyComplete();
+    }
+
+    @Test
+    void inviterCommeFormateurAccepterPuisReinviterCommeAdministrateurDoitMarcher() {
+        UtilisateurCourant admin = utilisateur("admin-1", "admin@isl.cm", true);
+        ContexteInstitution contexteInstitution = new ContexteInstitution(
+                institution.id(), admin, Set.of(RoleCampus.ADMINISTRATEUR));
+        when(contexte.institution(RoleCampus.ADMINISTRATEUR)).thenReturn(Mono.just(contexteInstitution));
+        when(institutions.trouver(institution.id())).thenReturn(Mono.just(institution));
+        when(invitations.existeParEmail(institution.id(), "invite@exemple.test"))
+                .thenReturn(Mono.just(false));
+        when(invitations.creer(any())).thenAnswer(invocation ->
+                Mono.just(invocation.getArgument(0)));
+        when(envoiEmail.envoyerInvitationEmail(any())).thenReturn(Mono.just(
+                new ResultatEnvoiInvitation.Succes("delivery-1", "i***e@exemple.test")));
+        when(invitations.marquerEnvoiReussi(any(), anyString(), any())).thenReturn(Mono.empty());
+
+        StepVerifier.create(service.inviter(new InviterCommande(
+                        institution.id(), "invite@exemple.test", RoleCampus.FORMATEUR, null)))
+                .assertNext(reponse -> assertThat(reponse.role()).isEqualTo(RoleCampus.FORMATEUR))
+                .verifyComplete();
+
+        UtilisateurCourant membre = utilisateur("membre-1", "invite@exemple.test", true);
+        when(contexte.utilisateur()).thenReturn(Mono.just(membre));
+        Invitation invitation = Invitation.creer(
+                institution.id(), "invite@exemple.test", RoleCampus.FORMATEUR, null,
+                JetonInvitation.empreinte("jeton-formateur"), T0);
+        when(invitations.trouverParEmpreinte(JetonInvitation.empreinte("jeton-formateur")))
+                .thenReturn(Mono.just(invitation));
+        when(invitations.accepterSiEnAttente(invitation.id(), membre.id(), T0))
+                .thenReturn(Mono.just(true));
+        when(autorisations.attribuer(institution.id(), membre.id(), RoleCampus.FORMATEUR))
+                .thenReturn(Mono.empty());
+        when(evenements.publier(any())).thenReturn(Mono.just(true));
+        StepVerifier.create(service.accepter("jeton-formateur"))
+                .assertNext(reponse -> assertThat(reponse.effetApplique()).isTrue())
+                .verifyComplete();
+
+        StepVerifier.create(service.inviter(new InviterCommande(
+                        institution.id(), "invite@exemple.test", RoleCampus.ADMINISTRATEUR, null)))
+                .assertNext(reponse -> assertThat(reponse.role()).isEqualTo(RoleCampus.ADMINISTRATEUR))
+                .verifyComplete();
+    }
+
+    @Test
+    void deuxInvitationsEnAttentePourLeMemeEmailDonnentUn409() {
+        UtilisateurCourant admin = utilisateur("admin-1", "admin@isl.cm", true);
+        ContexteInstitution contexteInstitution = new ContexteInstitution(
+                institution.id(), admin, Set.of(RoleCampus.ADMINISTRATEUR));
+        when(contexte.institution(RoleCampus.ADMINISTRATEUR)).thenReturn(Mono.just(contexteInstitution));
+        when(institutions.trouver(institution.id())).thenReturn(Mono.just(institution));
+        when(invitations.existeParEmail(institution.id(), "invite@exemple.test"))
+                .thenReturn(Mono.just(true));
+
+        StepVerifier.create(service.inviter(new InviterCommande(
+                        institution.id(), "invite@exemple.test", RoleCampus.FORMATEUR, null)))
+                .expectErrorSatisfies(e -> assertThat(e)
+                        .isInstanceOfSatisfying(Erreurs.Conflit.class,
+                                conflit -> assertThat(conflit.code())
+                                        .isEqualTo("INVITATION_DEJA_EXISTANTE")))
+                .verify();
     }
 
     @Test
