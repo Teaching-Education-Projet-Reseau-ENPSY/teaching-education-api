@@ -19,7 +19,7 @@ Exemples concrets :
 | Awa achète l'unité A après un paiement Mobile Money confirmé | un droit d'origine `ACHAT` | événement de M7 (vente) |
 | Un étudiant est inscrit à un programme | un droit `INSCRIPTION` sur les cours du programme | événement de M4 (campus) |
 | Un étudiant est inséré dans une classe virtuelle | un droit `CLASSE` | à brancher avec M4 |
-| Un co-formateur reçoit un cours à éditer | un droit `CO_FORMATEUR` | à brancher avec M6 |
+| Un co-formateur reçoit un cours à éditer | un droit `CO_FORMATEUR` sur le cours entier | événements `catalogue.co_formateur.attribue` / `retire` (M6), abonné `DroitsCoFormateur` |
 
 Quand l'utilisateur ouvre un contenu, **le module `acces` décide** : autorisé ou refusé, et pourquoi.
 (Cahier des charges : RF-APP-01 ; isolation entre institutions : RNF-06 ; idempotence : RNF-03.)
@@ -227,7 +227,8 @@ Lancer : `mvn verify`, avec Docker démarré (sinon les tests d'intégration son
 | Remplacer `CatalogueUnitesProvisoire` (rien n'est lisible tant qu'il est là) | M6 |
 | Remplacer `PhaseCampusProvisoire` (lecture campus refusée) | M3 |
 | Remplacer `CoursDuProgrammeProvisoire` : les événements d'inscription créée restent en échec ; les relancer ensuite | M4 |
-| Droits `CLASSE` et `CO_FORMATEUR` ; événements `institutions.*` ; unités ajoutées à un cours | M3, M4, M6 |
+| Droit `CLASSE` ; événements `institutions.*` ; unités ajoutées à un cours | M3, M4, M6 |
+| Désactivation d'un formateur de campus : retirer ses attributions de co-formateur (M6) puis ses droits `CO_FORMATEUR` ; événement M3 à confirmer | M3, M6 |
 | Brancher `StructureUnitesProvisoire` (découpage des unités) | M6 |
 | Brancher `PrixUnitesProvisoire` (prix de base, poids de la progression) | M7 |
 | Partenariats : le séquestre n'a que les parts `MERCHANT` et `PLATFORM`, les parts de partenaires sont à décider (section 13) | M8, M7, M1 |
