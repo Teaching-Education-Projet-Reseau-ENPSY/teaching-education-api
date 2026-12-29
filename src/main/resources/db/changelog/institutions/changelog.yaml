@@ -110,3 +110,57 @@ databaseChangeLog:
             tableName: institutions_institution
             columnNames: organisation_kernel_id
             constraintName: uk_institutions_institution_organisation_kernel
+
+  - changeSet:
+      id: institutions-003-invitations
+      author: M3
+      changes:
+        - createTable:
+            tableName: institutions_invitation
+            remarks: Invitations d'un membre campus, avec uniquement l'empreinte du jeton (CU06-CU08)
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: institution_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: email, type: varchar(180), constraints: { nullable: false } }
+              - column: { name: role, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: programme_version_id, type: uuid }
+              - column: { name: etat, type: varchar(20), constraints: { nullable: false } }
+              - column: { name: expire_le, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: empreinte_jeton, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: cree_le, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: modifiee_le, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: acceptee_le, type: timestamp with time zone }
+              - column: { name: acceptee_par, type: varchar(64) }
+              - column: { name: envoi_le, type: timestamp with time zone }
+              - column: { name: kernel_delivery_id, type: varchar(128) }
+              - column: { name: echec_envoi_raison, type: varchar(1000) }
+        - addForeignKeyConstraint:
+            baseTableName: institutions_invitation
+            baseColumnNames: institution_id
+            referencedTableName: institutions_institution
+            referencedColumnNames: id
+            constraintName: fk_institutions_invitation_institution
+            onDelete: CASCADE
+        - sql:
+            sql: >
+              CREATE UNIQUE INDEX uk_institutions_invitation_email
+              ON institutions_invitation (institution_id, email)
+              WHERE etat = 'EN_ATTENTE'
+        - addUniqueConstraint:
+            tableName: institutions_invitation
+            columnNames: empreinte_jeton
+            constraintName: uk_institutions_invitation_empreinte
+        - sql:
+            sql: >
+              ALTER TABLE institutions_invitation ADD CONSTRAINT ck_institutions_invitation_role
+              CHECK (role IN ('ADMINISTRATEUR','FORMATEUR','ETUDIANT'))
+        - sql:
+            sql: >
+              ALTER TABLE institutions_invitation ADD CONSTRAINT ck_institutions_invitation_etat
+              CHECK (etat IN ('EN_ATTENTE','ACCEPTEE','EXPIRE','ANNULEE'))
+        - createIndex:
+            tableName: institutions_invitation
+            indexName: ix_institutions_invitation_institution
+            columns:
+              - column: { name: institution_id }
+              - column: { name: etat }
