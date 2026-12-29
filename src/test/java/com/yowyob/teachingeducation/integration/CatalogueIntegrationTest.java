@@ -11,6 +11,9 @@ import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
+import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterEtatCoursUseCase;
+import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterEtatCoursUseCase.Etat;
+import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterEtatCoursUseCase.EtatCours;
 import com.yowyob.teachingeducation.kernel.KernelAppel;
 import com.yowyob.teachingeducation.kernel.KernelClientProperties;
 import com.yowyob.teachingeducation.plateforme.application.port.out.MetadonneesFichier;
@@ -135,6 +138,9 @@ class CatalogueIntegrationTest {
     com.yowyob.teachingeducation.catalogue.application.port.out.ProgressionPort progressionM8;
 
     @Autowired
+    ConsulterEtatCoursUseCase etats;
+
+    @Autowired
     RelaisEvenements relais;
 
     @Autowired
@@ -186,6 +192,7 @@ class CatalogueIntegrationTest {
 
         // pas encore publié : invisible du public
         client.get().uri("/api/public/catalogue/cours/{id}", coursId).exchange().expectStatus().isNotFound();
+        assertThat(etats.etatDuCours(UUID.fromString(coursId)).block()).isNull();
 
         post(vendeur, "/api/catalogue/cours/" + coursId + "/soumission", null).expectStatus().isOk()
                 .expectBody().jsonPath("$.version.etat").isEqualTo("EN_REVUE");
@@ -235,6 +242,8 @@ class CatalogueIntegrationTest {
                 .expectStatus().isOk().expectBody().jsonPath("$.version.etat").isEqualTo("RETIRE");
         client.get().uri("/api/public/catalogue/cours/{id}", coursId).exchange().expectStatus().isNotFound();
         assertThat(evenement("cours-retire:" + coursId + ":v1")).isEqualTo("catalogue.cours.retire");
+        assertThat(etats.etatDuCours(UUID.fromString(coursId)).block())
+                .isEqualTo(new EtatCours(UUID.fromString(coursId), null, Etat.RETIRE, 1));
 
         // un cours retiré se corrige dans une nouvelle version, qui repasse par la revue
         post(vendeur, "/api/catalogue/cours/" + coursId + "/versions", null).expectStatus().isCreated()
@@ -247,6 +256,8 @@ class CatalogueIntegrationTest {
         client.get().uri("/api/public/catalogue/cours/{id}", coursId).exchange().expectStatus().isOk()
                 .expectBody().jsonPath("$.version").isEqualTo(2);
         assertThat(evenement("cours-publie:" + coursId + ":v2")).isEqualTo("catalogue.cours.publie");
+        assertThat(etats.etatDuCours(UUID.fromString(coursId)).block())
+                .isEqualTo(new EtatCours(UUID.fromString(coursId), null, Etat.PUBLIE, 2));
     }
 
     @Test
@@ -385,6 +396,12 @@ class CatalogueIntegrationTest {
                 .header("X-Institution-Id", institutionB.toString())
                 .exchange().expectStatus().isOk()
                 .expectBody().jsonPath("$.elements[?(@.id == '" + coursId + "')]").doesNotExist();
+
+        // les autres modules lisent l'institution d'un cours publié
+        base.sql("UPDATE catalogue_cours_version SET etat = 'PUBLIE', publiee_le = now() WHERE cours_id = :c")
+                .bind("c", UUID.fromString(coursId)).then().block();
+        assertThat(etats.etatDuCours(UUID.fromString(coursId)).block())
+                .isEqualTo(new EtatCours(UUID.fromString(coursId), institutionA, Etat.PUBLIE, 1));
     }
 
     // ------------------------------------------------------------------ contraintes du schéma
