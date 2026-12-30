@@ -323,7 +323,26 @@ class CertificationTest extends CatalogueTestBase {
 
         suivi.documentEmis(certification.tous().get(1).id()).block();
         assertThat(notifications.envoyees).containsExactly("etudiant2:DOCUMENT_DELIVRE");
-        assertThat(notifications.corps.get(0)).contains(CodeDocument.lisible(certification.tous().get(1).code()));
+        assertThat(notifications.corps.get(0)).contains(CodeDocument.lisible(certification.tous().get(1).code()))
+                .contains("/verifier/" + certification.tous().get(1).code());
+    }
+
+    @Test
+    void unDocumentDelivreAvecLAncienGabaritResteIntact() {
+        regleComplete();
+        progression.terminer("etudiant1");
+        DocumentCertification d = admin(certifier.emettre(cours, new EmissionCommande(TypeDocument.ATTESTATION_SUIVI,
+                "etudiant1", "Awa Ndiaye")));
+        DocumentCertification ancien = new DocumentCertification(UUID.randomUUID(), "A".repeat(20), d.type(),
+                d.coursId(), d.numero(), d.formationTitre(), d.institutionId(), "etudiant2", "Paul Essomba", null,
+                null, d.etatEmetteur(), d.emisLe(), d.emisPar(), d.etat(), null, null, null, "", 0L, 1);
+        String empreinte = DocumentPdf.empreinte(DocumentPdf.generer(ancien));
+        certification.insererDocument(ancien.avecEmpreinte(empreinte)).block();
+
+        assertThat(d.gabarit()).isEqualTo(2);
+        assertThat(verification.verifier(ancien.code()).block().integre()).isTrue();
+        assertThat(verification.comparerEmpreinte(ancien.code(), empreinte).block()).isTrue();
+        assertThat(verification.verifier(d.code()).block().integre()).isTrue();
     }
 
     @Test
