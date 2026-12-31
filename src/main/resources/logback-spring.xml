@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Journaux sur la console, au format par défaut de Spring Boot, avec un seul changement : %m, %msg
+  et %message masquent « signature=… » (liens d'export signés, MessageMasque). Les réglages
+  logging.* de application.yml (niveaux, motif de corrélation) s'appliquent toujours.
+  Pas de fichier : l'API tourne en conteneur et journalise sur la sortie standard.
+-->
+<configuration>
+    <conversionRule conversionWord="m" class="com.yowyob.teachingeducation.shared.config.MessageMasque"/>
+    <conversionRule conversionWord="msg" class="com.yowyob.teachingeducation.shared.config.MessageMasque"/>
+    <conversionRule conversionWord="message" class="com.yowyob.teachingeducation.shared.config.MessageMasque"/>
+    <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+    <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+</configuration>
