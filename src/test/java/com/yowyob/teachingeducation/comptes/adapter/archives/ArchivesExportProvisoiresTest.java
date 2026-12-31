@@ -1,6 +1,7 @@
 package com.yowyob.teachingeducation.comptes.adapter.archives;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.yowyob.teachingeducation.comptes.application.port.in.ExporterDonneesUseCase.Lien;
 import java.nio.charset.StandardCharsets;
@@ -28,6 +29,39 @@ class ArchivesExportProvisoiresTest {
 
     private static ArchivesExportProvisoires a(Instant maintenant, byte[] cle) {
         return new ArchivesExportProvisoires(null, cle, Clock.fixed(maintenant, ZoneOffset.UTC));
+    }
+
+    @Test
+    void unSecretDe32OctetsEstAccepteDansTousLesProfils() {
+        String secret = "x".repeat(ArchivesExportProvisoires.OCTETS_MIN);
+        assertThat(ArchivesExportProvisoires.cle(secret, "prod")).hasSize(32);
+        assertThat(ArchivesExportProvisoires.cle(secret)).hasSize(32);
+    }
+
+    @Test
+    void unSecretTropCourtEstRefuseMemeEnDeveloppement() {
+        assertThatThrownBy(() -> ArchivesExportProvisoires.cle("court-mais-secret", "local"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("trop court")
+                .hasMessageNotContaining("court-mais-secret");
+    }
+
+    @Test
+    void sansSecretLeDemarrageEstRefuseHorsDesProfilsDeDeveloppement() {
+        for (String[] profils : new String[][] {{}, {"prod"}, {"staging", "kubernetes"}}) {
+            assertThatThrownBy(() -> ArchivesExportProvisoires.cle("", profils))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("TEACHING_COMPTES_EXPORTS_SECRET est obligatoire");
+        }
+        assertThatThrownBy(() -> ArchivesExportProvisoires.cle(null)).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void sansSecretUneCleAleatoireEstTireeEnLocalDevOuTest() {
+        for (String profil : new String[] {"local", "dev", "test"}) {
+            assertThat(ArchivesExportProvisoires.cle("  ", profil)).hasSize(32);
+        }
+        assertThat(ArchivesExportProvisoires.cle("", "test")).isNotEqualTo(ArchivesExportProvisoires.cle("", "test"));
     }
 
     @Test

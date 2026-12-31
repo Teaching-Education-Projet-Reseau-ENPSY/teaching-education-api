@@ -8,12 +8,17 @@ import com.yowyob.teachingeducation.comptes.application.port.out.ArchivesExportP
 import com.yowyob.teachingeducation.comptes.application.port.out.ExportRepositoryPort;
 import com.yowyob.teachingeducation.comptes.application.port.out.SectionExportDonnees;
 import com.yowyob.teachingeducation.comptes.application.service.ExportsService;
+import com.yowyob.teachingeducation.comptes.domain.Consentement;
+import com.yowyob.teachingeducation.comptes.domain.DocumentConsentement;
 import com.yowyob.teachingeducation.comptes.domain.ExportDonnees;
 import com.yowyob.teachingeducation.comptes.domain.Horodatage;
 import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
 import com.yowyob.teachingeducation.shared.web.ErreurApplication;
 import com.yowyob.teachingeducation.shared.web.PageDemandee;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -23,6 +28,9 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import org.springframework.util.unit.DataSize;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -42,15 +50,17 @@ class ExportsServiceTest {
             new DonneesPersonnellesServiceTest.FaussesAutorisations();
     private final List<String> notifiees = new CopyOnWriteArrayList<>();
     private final List<SectionExportDonnees> sections = new ArrayList<>();
+    private final DonneesPersonnellesServiceTest.FauxDepot consentements = new DonneesPersonnellesServiceTest.FauxDepot();
     private boolean notificationEnPanne;
+    private DataSize tailleMax = DataSize.ofMegabytes(10);
 
     /** Production exécutée tout de suite : l'archive est prête quand demander() rend la main. */
     private ExportsService service() {
         return new ExportsService(new ContexteRequete(autorisations), autorisations, exports, archives,
-                new DonneesPersonnellesServiceTest.FauxDepot(),
+                consentements,
                 u -> notificationEnPanne ? Mono.error(new IllegalStateException("panne")) : Mono.fromRunnable(() -> notifiees.add(u)),
                 sections, JsonMapper.builder().build(),
-                new ComptesProperties.Exports(Duration.ofDays(7), Duration.ofMinutes(30), ""), Schedulers.immediate());
+                new ComptesProperties.Exports(Duration.ofDays(7), Duration.ofMinutes(30), "", tailleMax), Schedulers.immediate());
     }
 
     private static <T> Mono<T> en(String utilisateur, Mono<T> appel) {
@@ -96,6 +106,86 @@ class ExportsServiceTest {
         en("u1", service().demander()).block();
 
         assertThat(en("u1", service().lister(PageDemandee.de(0, 20))).block().total()).isEqualTo(2);
+    }
+
+    @Test
+    void uneNouvelleDemandeExpireLesExportsPretsPrecedentsEtSupprimeLeurArchive() {
+        ExportDonnees premier = en("u1", service().demander()).block();
+        ExportDonnees autre = en("u2", service().demander()).block();
+        assertThat(archives.contenus).containsKey(premier.id());
+
+        ExportDonnees second = en("u1", service().demander()).block();
+
+        assertThat(exports.lignes.get(premier.id()).etat()).isEqualTo(ExportDonnees.Etat.EXPIRE);
+        assertThat(archives.contenus).doesNotContainKey(premier.id()).containsKeys(second.id(), autre.id());
+        assertThat(exports.lignes.get(second.id()).etat()).isEqualTo(ExportDonnees.Etat.PRET);
+        codeAttendu(en("u1", service().lien(premier.id())), 410, "EXPORT_EXPIRE");
+    }
+
+    @Test
+    void uneArchiveTropGrandePasseLExportAEchecSansRienRanger() {
+        tailleMax = DataSize.ofBytes(100);
+
+        ExportDonnees demande = en("u1", service().demander()).block();
+
+        assertThat(exports.lignes.get(demande.id()).etat()).isEqualTo(ExportDonnees.Etat.ECHEC);
+        assertThat(archives.contenus).isEmpty();
+        assertThat(notifiees).isEmpty();
+    }
+
+    @Test
+    void lArchiveContientToutLHistoriqueDesConsentementsAuDelaDUnePage() throws IOException {
+        for (int i = 0; i < 2 * PageDemandee.TAILLE_MAX + 30; i++) {
+            consentements.lignes.add(Consentement.nouveau("u1", DocumentConsentement.POLITIQUE_CONFIDENTIALITE, "v" + i));
+        }
+        consentements.lignes.add(Consentement.nouveau("u2", DocumentConsentement.POLITIQUE_CONFIDENTIALITE, "autre"));
+
+        ExportDonnees demande = en("u1", service().demander()).block();
+
+        String json = fichier(archives.contenus.get(demande.id()), "consentements.json");
+        assertThat(json.split("\"version\"", -1)).hasSize(2 * PageDemandee.TAILLE_MAX + 30 + 1);
+        assertThat(json).doesNotContain("\"autre\"");
+    }
+
+    @Test
+    void leNettoyageContinueTantQueLesLotsSontPleins() {
+        for (int i = 0; i < 250; i++) {
+            ExportDonnees echu = new ExportDonnees(UUID.randomUUID(), "u" + i, ExportDonnees.Etat.PRET,
+                    Instant.now().minus(Duration.ofDays(8)), Instant.now().minus(Duration.ofDays(8)),
+                    Instant.now().minusSeconds(1), 10L);
+            exports.lignes.put(echu.id(), echu);
+            archives.contenus.put(echu.id(), new byte[10]);
+        }
+
+        assertThat(service().nettoyer().block()).isEqualTo(250);
+
+        assertThat(exports.lignes.values()).allMatch(e -> e.etat() == ExportDonnees.Etat.EXPIRE);
+        assertThat(archives.contenus).isEmpty();
+    }
+
+    @Test
+    void unLotQuiNePeutPasEtreTraiteArreteLeNettoyageSansBoucler() {
+        for (int i = 0; i < 150; i++) {
+            ExportDonnees echu = new ExportDonnees(UUID.randomUUID(), "u" + i, ExportDonnees.Etat.PRET,
+                    Instant.now().minus(Duration.ofDays(8)), Instant.now().minus(Duration.ofDays(8)),
+                    Instant.now().minusSeconds(1), 10L);
+            exports.lignes.put(echu.id(), echu);
+        }
+        archives.enPanne = true;
+
+        assertThat(service().nettoyer().block()).isZero();
+        assertThat(exports.lotsLus).isEqualTo(1);
+    }
+
+    private static String fichier(byte[] zip, String nom) throws IOException {
+        try (ZipInputStream entree = new ZipInputStream(new ByteArrayInputStream(zip), StandardCharsets.UTF_8)) {
+            for (ZipEntry e; (e = entree.getNextEntry()) != null; ) {
+                if (e.getName().equals(nom)) {
+                    return new String(entree.readAllBytes(), StandardCharsets.UTF_8);
+                }
+            }
+        }
+        throw new AssertionError("Fichier absent de l'archive : " + nom);
     }
 
     @Test
@@ -203,6 +293,7 @@ class ExportsServiceTest {
 
     static class FauxExports implements ExportRepositoryPort {
         final Map<UUID, ExportDonnees> lignes = new ConcurrentHashMap<>();
+        int lotsLus;
 
         private Flux<ExportDonnees> de(String utilisateurId) {
             return Flux.fromIterable(lignes.values()).filter(e -> e.utilisateurId().equals(utilisateurId))
@@ -270,6 +361,7 @@ class ExportsServiceTest {
 
         @Override
         public Flux<UUID> echus(Instant maintenant, int lot) {
+            lotsLus++;
             return Flux.fromIterable(lignes.values())
                     .filter(e -> e.etat() == ExportDonnees.Etat.PRET && !e.disponibleJusquAu().isAfter(maintenant))
                     .map(ExportDonnees::id).take(lot);
@@ -283,6 +375,11 @@ class ExportsServiceTest {
         }
 
         @Override
+        public Flux<UUID> prets(String utilisateurId) {
+            return de(utilisateurId).filter(e -> e.etat() == ExportDonnees.Etat.PRET).map(ExportDonnees::id);
+        }
+
+        @Override
         public Flux<UUID> nonExpires(String utilisateurId) {
             return de(utilisateurId).filter(e -> e.etat() != ExportDonnees.Etat.EXPIRE).map(ExportDonnees::id);
         }
@@ -290,6 +387,7 @@ class ExportsServiceTest {
 
     static class FaussesArchives implements ArchivesExportPort {
         final Map<UUID, byte[]> contenus = new ConcurrentHashMap<>();
+        boolean enPanne;
 
         @Override
         public Mono<Void> ranger(UUID exportId, String utilisateurId, byte[] contenu) {
@@ -303,7 +401,8 @@ class ExportsServiceTest {
 
         @Override
         public Mono<Void> supprimer(UUID exportId) {
-            return Mono.fromRunnable(() -> contenus.remove(exportId));
+            return enPanne ? Mono.error(new IllegalStateException("stockage en panne"))
+                    : Mono.fromRunnable(() -> contenus.remove(exportId));
         }
     }
 }

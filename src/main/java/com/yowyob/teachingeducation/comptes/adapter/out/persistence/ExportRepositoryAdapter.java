@@ -122,6 +122,14 @@ class ExportRepositoryAdapter implements ExportRepositoryPort {
     }
 
     @Override
+    public Flux<UUID> prets(String utilisateurId) {
+        return template.select(ExportEntity.class)
+                .matching(query(where("utilisateur_id").is(utilisateurId).and("etat").is(PRET)))
+                .all()
+                .map(ExportEntity::id);
+    }
+
+    @Override
     public Flux<UUID> nonExpires(String utilisateurId) {
         return template.select(ExportEntity.class)
                 .matching(query(where("utilisateur_id").is(utilisateurId).and("etat").not(EXPIRE)))

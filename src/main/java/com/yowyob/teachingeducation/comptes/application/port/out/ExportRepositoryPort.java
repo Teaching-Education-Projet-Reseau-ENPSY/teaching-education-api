@@ -35,6 +35,9 @@ public interface ExportRepositoryPort {
     /** Exports restés en préparation depuis avant {@code avant}. */
     Flux<UUID> preparationsInterrompues(Instant avant, int lot);
 
+    /** Exports PRET d'un utilisateur, échus ou non. */
+    Flux<UUID> prets(String utilisateurId);
+
     /** Exports d'un utilisateur qui ne sont pas encore expirés. */
     Flux<UUID> nonExpires(String utilisateurId);
 }
