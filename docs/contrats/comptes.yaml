@@ -136,6 +136,9 @@ paths:
       description: |
         L'archive est produite en tâche de fond ; l'utilisateur est prévenu quand elle est prête
         (notification `EXPORT_PRET`). Une seule demande en préparation à la fois.
+        Une seule archive par compte : la nouvelle demande passe les exports `PRET` précédents à
+        `EXPIRE` et supprime leur archive. Une archive qui dépasserait la taille maximale
+        (`TEACHING_COMPTES_EXPORTS_TAILLE_MAX`, 10 Mo par défaut) fait passer l'export à `ECHEC`.
       responses:
         '202':
           description: Export demandé, en préparation
