@@ -83,22 +83,33 @@ public class InscriptionService implements GererInscriptionsUseCase {
                                     .flatMap(existante -> Mono.<Inscription>error(new Erreurs.Conflit(
                                             "INSCRIPTION_EXISTANTE",
                                             "Cet étudiant est déjà inscrit à ce programme.")))
-                                    .switchIfEmpty(Mono.defer(() -> {
-                                        Inscription nouvelle = Inscription.nouvelle(ctx.institutionId(), etudiantIdNormalise, p.id());
-                                        return transactions.transactional(
-                                                inscriptions.enregistrer(nouvelle)
-                                                        .flatMap(saved -> evenements.publier(EvenementAPublier.de(
-                                                                        "campus.inscription.creee",
-                                                                        "inscription-creee:" + saved.id(),
-                                                                        ctx.institutionId(),
-                                                                        new InscriptionCreeeCharge(
-                                                                                saved.id(),
-                                                                                saved.institutionId(),
-                                                                                saved.etudiantId(),
-                                                                                saved.programmeId())))
-                                                                .thenReturn(saved)));
-                                    }));
+                                    .switchIfEmpty(Mono.defer(() -> inscrire(ctx.institutionId(), etudiantIdNormalise, p.id())));
                         }));
+    }
+
+    /**
+     * Inscrit un étudiant à un programme de façon idempotente et publie l'événement
+     * {@code campus.inscription.creee} dans la même transaction, sans lire le contexte HTTP.
+     * Utilisée à la fois par l'API d'inscription et par l'abonné à {@code institutions.invitation.acceptee}.
+     */
+    public Mono<Inscription> inscrire(UUID institutionId, String etudiantId, UUID programmeId) {
+        String etudiantIdNormalise = etudiantId == null ? "" : etudiantId.trim();
+        return inscriptions.trouverParEtudiantEtProgramme(institutionId, etudiantIdNormalise, programmeId)
+                .switchIfEmpty(Mono.defer(() -> {
+                    Inscription nouvelle = Inscription.nouvelle(institutionId, etudiantIdNormalise, programmeId);
+                    return transactions.transactional(
+                            inscriptions.enregistrer(nouvelle)
+                                    .flatMap(saved -> evenements.publier(EvenementAPublier.de(
+                                                    "campus.inscription.creee",
+                                                    "inscription-creee:" + saved.id(),
+                                                    institutionId,
+                                                    new InscriptionCreeeCharge(
+                                                            saved.id(),
+                                                            saved.institutionId(),
+                                                            saved.etudiantId(),
+                                                            saved.programmeId())))
+                                            .thenReturn(saved)));
+                }));
     }
 
     private Mono<Void> verifierEtudiantInstitution(UUID institutionId, String etudiantId) {
