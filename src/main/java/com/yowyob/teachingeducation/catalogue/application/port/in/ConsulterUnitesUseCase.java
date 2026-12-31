@@ -15,7 +15,10 @@ public interface ConsulterUnitesUseCase {
     /** L'unité dans la plus récente version publiée une fois qui la contient ; vide si aucune. */
     Mono<UniteCatalogue> trouverUnite(UUID uniteId);
 
-    /** Unités de la plus récente version publiée une fois du cours, dans l'ordre du plan. */
+    /**
+     * Unités de la plus récente version publiée une fois du cours, dans l'ordre du plan. Un cours retiré
+     * y répond aussi : pour savoir s'il est en ligne, voir {@link ConsulterEtatCoursUseCase}.
+     */
     Flux<UniteCatalogue> unitesDuCours(UUID coursId);
 
     /**

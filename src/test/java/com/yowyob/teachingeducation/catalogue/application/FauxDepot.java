@@ -1,5 +1,7 @@
 package com.yowyob.teachingeducation.catalogue.application;
 
+import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterEtatCoursUseCase;
+import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterEtatCoursUseCase.EtatCours;
 import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterUnitesUseCase.UniteCatalogue;
 import com.yowyob.teachingeducation.catalogue.application.port.out.CoursRepositoryPort;
 import com.yowyob.teachingeducation.catalogue.domain.BadgesCours;
@@ -282,6 +284,17 @@ final class FauxDepot implements CoursRepositoryPort {
                     return new UniteCatalogue(u.id(), c.id(), v.numero(), c.institutionId(), c.auteurId(),
                             u.type(), u.obligatoire(), u.apercu(), u.nombreElements(), u.telechargeable());
                 })));
+    }
+
+    @Override
+    public Mono<EtatCours> etatDuCours(UUID coursId) {
+        return Mono.justOrEmpty(versions.getOrDefault(coursId, List.of()).stream()
+                .filter(v -> v.etat() == EtatVersion.PUBLIE || v.etat() == EtatVersion.REMPLACEE
+                        || v.etat() == EtatVersion.RETIRE)
+                .max(Comparator.comparingInt(VersionCours::numero))
+                .map(v -> new EtatCours(coursId, cours.get(coursId).institutionId(),
+                        v.etat() == EtatVersion.PUBLIE ? ConsulterEtatCoursUseCase.Etat.PUBLIE
+                                : ConsulterEtatCoursUseCase.Etat.RETIRE, v.numero())));
     }
 
     @Override
