@@ -53,7 +53,7 @@ public class SuiviCertificationService implements SuivreCertificationUseCase {
                         d.type().libelle() + " : " + d.formationTitre(),
                         "Votre " + d.type().libelle().toLowerCase(java.util.Locale.FRENCH) + " pour la formation « "
                                 + d.formationTitre() + " » vous a été délivré. Code de vérification : "
-                                + CodeDocument.lisible(d.code()) + " (" + DocumentPdf.CHEMIN_VERIFICATION + d.code()
+                                + CodeDocument.lisible(d.code()) + " (" + DocumentPdf.PAGE_VERIFICATION + d.code()
                                 + ")."));
     }
 

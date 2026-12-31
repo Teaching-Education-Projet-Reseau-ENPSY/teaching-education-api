@@ -27,8 +27,10 @@ import java.util.Locale;
  */
 public final class DocumentPdf {
 
-    /** Chemin public de vérification imprimé sur le document. */
+    /** Route publique de vérification de l'API. Imprimée par le gabarit 1 : ne pas la modifier. */
     public static final String CHEMIN_VERIFICATION = "/api/public/certificats/";
+    /** Page de vérification du site web, celle qu'on donne à une personne. Imprimée par le gabarit 2. */
+    public static final String PAGE_VERIFICATION = "/verifier/";
 
     private static final Charset WIN_ANSI = Charset.forName("windows-1252");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.FRENCH)
@@ -39,17 +41,21 @@ public final class DocumentPdf {
     }
 
     /** Gabarit des documents délivrés à partir de maintenant. */
-    public static final int GABARIT_ACTUEL = 1;
+    public static final int GABARIT_ACTUEL = 2;
 
     public static byte[] generer(DocumentCertification d) {
         return switch (d.gabarit()) {
-            case 1 -> gabarit1(d);
+            case 1 -> premiereMiseEnPage(d, CHEMIN_VERIFICATION + d.code());
+            case 2 -> premiereMiseEnPage(d, "sur Teaching/Education, page " + PAGE_VERIFICATION + d.code());
             default -> throw new IllegalStateException("Gabarit de document inconnu : " + d.gabarit());
         };
     }
 
-    /** Gabarit 1 (décembre 2026). Ne pas modifier. */
-    private static byte[] gabarit1(DocumentCertification d) {
+    /**
+     * Mise en page des gabarits 1 et 2 (décembre 2026), qui ne diffèrent que par l'adresse de
+     * vérification : l'API pour le premier, le site web pour le second. Ne pas modifier.
+     */
+    private static byte[] premiereMiseEnPage(DocumentCertification d, String adresse) {
         StringBuilder flux = new StringBuilder("BT\n");
         texte(flux, "F2", 30, 70, 500, d.type().libelle());
         texte(flux, "F1", 14, 70, 450, d.type() == TypeDocument.CERTIFICAT_REUSSITE ? "Décerné à" : "Délivrée à");
@@ -70,7 +76,7 @@ public final class DocumentPdf {
                 + d.institutionId());
         texte(flux, "F1", 12, 70, y - 48, "État de l'émetteur à la date d'émission : " + d.etatEmetteur().name());
         texte(flux, "F2", 14, 70, 110, "Code de vérification : " + CodeDocument.lisible(d.code()));
-        texte(flux, "F1", 11, 70, 90, "Vérification publique, sans compte : " + CHEMIN_VERIFICATION + d.code());
+        texte(flux, "F1", 11, 70, 90, "Vérification publique, sans compte : " + adresse);
         texte(flux, "F1", 9, 70, 60, "L'empreinte SHA-256 de ce fichier est enregistrée par la plateforme "
                 + "Teaching/Education ; toute modification du fichier la rend différente.");
         flux.append("ET\n");
