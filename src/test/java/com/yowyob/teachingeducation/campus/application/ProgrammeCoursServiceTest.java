@@ -1,5 +1,6 @@
 package com.yowyob.teachingeducation.campus.application;
 
+import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterEtatCoursUseCase.Etat;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -15,9 +16,8 @@ import com.yowyob.teachingeducation.campus.application.service.ProgrammeCoursSer
 import com.yowyob.teachingeducation.campus.application.service.ProgrammeService;
 import com.yowyob.teachingeducation.campus.domain.Programme;
 import com.yowyob.teachingeducation.campus.domain.ProgrammeCours;
-import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterUnitesUseCase;
-import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterUnitesUseCase.UniteCatalogue;
-import com.yowyob.teachingeducation.catalogue.domain.TypeUnite;
+import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterEtatCoursUseCase;
+import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterEtatCoursUseCase.EtatCours;
 import com.yowyob.teachingeducation.shared.autorisation.application.port.in.GererAutorisationsUseCase;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
 import com.yowyob.teachingeducation.shared.securite.ContexteInstitution;
@@ -51,18 +51,16 @@ class ProgrammeCoursServiceTest {
         ContexteRequete contexte = mockContexteAdmin();
         ProgrammeRepositoryPort programmes = mock(ProgrammeRepositoryPort.class);
         ProgrammeCoursRepositoryPort liens = mock(ProgrammeCoursRepositoryPort.class);
-        ConsulterUnitesUseCase catalogue = mock(ConsulterUnitesUseCase.class);
+        ConsulterEtatCoursUseCase etatsCours = mock(ConsulterEtatCoursUseCase.class);
 
         Programme brouillon = Programme.nouveau(institutionId, "Licence Info", "2026-2027");
         UUID coursId = UUID.randomUUID();
-        UniteCatalogue uniteAutreInst = new UniteCatalogue(
-                UUID.randomUUID(), coursId, 1, autreInstitutionId, "auteur-1",
-                TypeUnite.VIDEO, true, false, 10, false);
+        EtatCours etatAutreInst = new EtatCours(coursId, autreInstitutionId, Etat.PUBLIE, 1);
 
         when(programmes.trouver(brouillon.id(), institutionId)).thenReturn(Mono.just(brouillon));
-        when(catalogue.unitesDuCours(coursId)).thenReturn(Flux.just(uniteAutreInst));
+        when(etatsCours.etatDuCours(coursId)).thenReturn(Mono.just(etatAutreInst));
 
-        ProgrammeCoursService service = new ProgrammeCoursService(contexte, programmes, liens, catalogue);
+        ProgrammeCoursService service = new ProgrammeCoursService(contexte, programmes, liens, etatsCours);
 
         assertThatThrownBy(() -> service.ajouterCours(brouillon.id(), coursId).block())
                 .isInstanceOf(Erreurs.RegleMetier.class)
@@ -73,18 +71,41 @@ class ProgrammeCoursServiceTest {
     }
 
     @Test
+    void refuserCoursRetire() {
+        ContexteRequete contexte = mockContexteAdmin();
+        ProgrammeRepositoryPort programmes = mock(ProgrammeRepositoryPort.class);
+        ProgrammeCoursRepositoryPort liens = mock(ProgrammeCoursRepositoryPort.class);
+        ConsulterEtatCoursUseCase etatsCours = mock(ConsulterEtatCoursUseCase.class);
+
+        Programme brouillon = Programme.nouveau(institutionId, "Licence Info", "2026-2027");
+        UUID coursId = UUID.randomUUID();
+        EtatCours etatRetire = new EtatCours(coursId, institutionId, Etat.RETIRE, 1);
+
+        when(programmes.trouver(brouillon.id(), institutionId)).thenReturn(Mono.just(brouillon));
+        when(etatsCours.etatDuCours(coursId)).thenReturn(Mono.just(etatRetire));
+
+        ProgrammeCoursService service = new ProgrammeCoursService(contexte, programmes, liens, etatsCours);
+
+        assertThatThrownBy(() -> service.ajouterCours(brouillon.id(), coursId).block())
+                .isInstanceOf(Erreurs.RegleMetier.class)
+                .hasMessageContaining("retiré");
+
+        verify(liens, never()).enregistrer(any());
+    }
+
+    @Test
     void refuserModificationProgrammePublie() {
         ContexteRequete contexte = mockContexteAdmin();
         ProgrammeRepositoryPort programmes = mock(ProgrammeRepositoryPort.class);
         ProgrammeCoursRepositoryPort liens = mock(ProgrammeCoursRepositoryPort.class);
-        ConsulterUnitesUseCase catalogue = mock(ConsulterUnitesUseCase.class);
+        ConsulterEtatCoursUseCase etatsCours = mock(ConsulterEtatCoursUseCase.class);
 
         Programme publie = Programme.nouveau(institutionId, "Licence Info", "2026-2027").publier();
         UUID coursId = UUID.randomUUID();
 
         when(programmes.trouver(publie.id(), institutionId)).thenReturn(Mono.just(publie));
 
-        ProgrammeCoursService service = new ProgrammeCoursService(contexte, programmes, liens, catalogue);
+        ProgrammeCoursService service = new ProgrammeCoursService(contexte, programmes, liens, etatsCours);
 
         assertThatThrownBy(() -> service.ajouterCours(publie.id(), coursId).block())
                 .isInstanceOf(Erreurs.RegleMetier.class);

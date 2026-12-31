@@ -1,5 +1,6 @@
 package com.yowyob.teachingeducation.campus.adapter.in.evenement;
 
+
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -7,22 +8,26 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.yowyob.teachingeducation.campus.adapter.in.evenement.InscrireEtudiantSurInvitationAcceptee.InvitationAccepteeCharge;
-import com.yowyob.teachingeducation.campus.application.port.out.InscriptionRepositoryPort;
 import com.yowyob.teachingeducation.campus.application.port.out.ProgrammeRepositoryPort;
+import com.yowyob.teachingeducation.campus.application.service.InscriptionService;
 import com.yowyob.teachingeducation.campus.domain.Inscription;
 import com.yowyob.teachingeducation.campus.domain.Programme;
-import com.yowyob.teachingeducation.shared.evenement.EvenementAPublier;
+import com.yowyob.teachingeducation.plateforme.application.port.in.NotifierUseCase;
+import com.yowyob.teachingeducation.plateforme.application.port.in.NotifierUseCase.EnvoyerNotificationCommande;
+import com.yowyob.teachingeducation.shared.autorisation.application.port.in.GererAutorisationsUseCase;
+import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
 import com.yowyob.teachingeducation.shared.evenement.EvenementRecu;
-import com.yowyob.teachingeducation.shared.evenement.PublicationEvenements;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import org.springframework.transaction.reactive.TransactionalOperator;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 class InscrireEtudiantSurInvitationAccepteeTest {
 
+    private final UUID invitationId = UUID.randomUUID();
     private final UUID institutionId = UUID.randomUUID();
     private final String etudiantId = "etudiant-1";
+    private final String adminId = "admin-1";
 
     private EvenementRecu mockEvenement(InvitationAccepteeCharge charge) {
         EvenementRecu evenement = mock(EvenementRecu.class);
@@ -30,90 +35,90 @@ class InscrireEtudiantSurInvitationAccepteeTest {
         return evenement;
     }
 
-    private TransactionalOperator mockTx() {
-        TransactionalOperator tx = mock(TransactionalOperator.class);
-        when(tx.transactional(any(Mono.class))).thenAnswer(inv -> inv.getArgument(0));
-        return tx;
+    @Test
+    void ignorerSiRoleNestPasEtudiant() {
+        ProgrammeRepositoryPort programmes = mock(ProgrammeRepositoryPort.class);
+        InscriptionService inscriptionService = mock(InscriptionService.class);
+        GererAutorisationsUseCase autorisations = mock(GererAutorisationsUseCase.class);
+        NotifierUseCase notifier = mock(NotifierUseCase.class);
+
+        UUID programmeId = UUID.randomUUID();
+
+        InscrireEtudiantSurInvitationAcceptee abonne =
+                new InscrireEtudiantSurInvitationAcceptee(programmes, inscriptionService, autorisations, notifier);
+
+        abonne.traiter(mockEvenement(
+                new InvitationAccepteeCharge(invitationId, institutionId, "formateur-1", "FORMATEUR", programmeId))).block();
+
+        verify(programmes, never()).trouver(any(), any());
+        verify(inscriptionService, never()).inscrire(any(), any(), any());
+        verify(notifier, never()).envoyer(any());
     }
 
     @Test
-    void ignorerProgrammeIntrouvableOuAutreInstitution() {
+    void notifierAdminsSiProgrammeIntrouvableOuAutreInstitution() {
         ProgrammeRepositoryPort programmes = mock(ProgrammeRepositoryPort.class);
-        InscriptionRepositoryPort inscriptions = mock(InscriptionRepositoryPort.class);
-        PublicationEvenements evenements = mock(PublicationEvenements.class);
+        InscriptionService inscriptionService = mock(InscriptionService.class);
+        GererAutorisationsUseCase autorisations = mock(GererAutorisationsUseCase.class);
+        NotifierUseCase notifier = mock(NotifierUseCase.class);
 
         UUID programmeId = UUID.randomUUID();
         when(programmes.trouver(programmeId, institutionId)).thenReturn(Mono.empty());
+        when(autorisations.utilisateursAyant(institutionId, RoleCampus.ADMINISTRATEUR)).thenReturn(Flux.just(adminId));
+        when(notifier.envoyer(any(EnvoyerNotificationCommande.class))).thenReturn(Mono.empty());
 
         InscrireEtudiantSurInvitationAcceptee abonne =
-                new InscrireEtudiantSurInvitationAcceptee(programmes, inscriptions, evenements, mockTx());
+                new InscrireEtudiantSurInvitationAcceptee(programmes, inscriptionService, autorisations, notifier);
 
-        abonne.traiter(mockEvenement(new InvitationAccepteeCharge(institutionId, etudiantId, programmeId))).block();
+        abonne.traiter(mockEvenement(
+                new InvitationAccepteeCharge(invitationId, institutionId, etudiantId, "ETUDIANT", programmeId))).block();
 
-        verify(inscriptions, never()).enregistrer(any());
-        verify(evenements, never()).publier(any());
+        verify(inscriptionService, never()).inscrire(any(), any(), any());
+        verify(notifier).envoyer(any(EnvoyerNotificationCommande.class));
     }
 
     @Test
-    void ignorerProgrammeNonPublie() {
+    void notifierAdminsSiProgrammeNonPublie() {
         ProgrammeRepositoryPort programmes = mock(ProgrammeRepositoryPort.class);
-        InscriptionRepositoryPort inscriptions = mock(InscriptionRepositoryPort.class);
-        PublicationEvenements evenements = mock(PublicationEvenements.class);
+        InscriptionService inscriptionService = mock(InscriptionService.class);
+        GererAutorisationsUseCase autorisations = mock(GererAutorisationsUseCase.class);
+        NotifierUseCase notifier = mock(NotifierUseCase.class);
 
         Programme brouillon = Programme.nouveau(institutionId, "Licence Info", "2026-2027");
         when(programmes.trouver(brouillon.id(), institutionId)).thenReturn(Mono.just(brouillon));
+        when(autorisations.utilisateursAyant(institutionId, RoleCampus.ADMINISTRATEUR)).thenReturn(Flux.just(adminId));
+        when(notifier.envoyer(any(EnvoyerNotificationCommande.class))).thenReturn(Mono.empty());
 
         InscrireEtudiantSurInvitationAcceptee abonne =
-                new InscrireEtudiantSurInvitationAcceptee(programmes, inscriptions, evenements, mockTx());
+                new InscrireEtudiantSurInvitationAcceptee(programmes, inscriptionService, autorisations, notifier);
 
-        abonne.traiter(mockEvenement(new InvitationAccepteeCharge(institutionId, etudiantId, brouillon.id()))).block();
+        abonne.traiter(mockEvenement(
+                new InvitationAccepteeCharge(invitationId, institutionId, etudiantId, "ETUDIANT", brouillon.id()))).block();
 
-        verify(inscriptions, never()).enregistrer(any());
-        verify(evenements, never()).publier(any());
+        verify(inscriptionService, never()).inscrire(any(), any(), any());
+        verify(notifier).envoyer(any(EnvoyerNotificationCommande.class));
     }
 
     @Test
-    void nePasDupliquerSiEtudiantDejaInscrit() {
+    void inscrireEtudiantSurProgrammePublie() {
         ProgrammeRepositoryPort programmes = mock(ProgrammeRepositoryPort.class);
-        InscriptionRepositoryPort inscriptions = mock(InscriptionRepositoryPort.class);
-        PublicationEvenements evenements = mock(PublicationEvenements.class);
+        InscriptionService inscriptionService = mock(InscriptionService.class);
+        GererAutorisationsUseCase autorisations = mock(GererAutorisationsUseCase.class);
+        NotifierUseCase notifier = mock(NotifierUseCase.class);
 
         Programme publie = Programme.nouveau(institutionId, "Licence Info", "2026-2027").publier();
-        Inscription existante = Inscription.nouvelle(institutionId, etudiantId, publie.id());
+        Inscription inscription = Inscription.nouvelle(institutionId, etudiantId, publie.id());
 
         when(programmes.trouver(publie.id(), institutionId)).thenReturn(Mono.just(publie));
-        when(inscriptions.trouverParEtudiantEtProgramme(institutionId, etudiantId, publie.id()))
-                .thenReturn(Mono.just(existante));
+        when(inscriptionService.inscrire(institutionId, etudiantId, publie.id())).thenReturn(Mono.just(inscription));
 
         InscrireEtudiantSurInvitationAcceptee abonne =
-                new InscrireEtudiantSurInvitationAcceptee(programmes, inscriptions, evenements, mockTx());
+                new InscrireEtudiantSurInvitationAcceptee(programmes, inscriptionService, autorisations, notifier);
 
-        abonne.traiter(mockEvenement(new InvitationAccepteeCharge(institutionId, etudiantId, publie.id()))).block();
+        abonne.traiter(mockEvenement(
+                new InvitationAccepteeCharge(invitationId, institutionId, etudiantId, "ETUDIANT", publie.id()))).block();
 
-        verify(inscriptions, never()).enregistrer(any());
-        verify(evenements, never()).publier(any());
-    }
-
-    @Test
-    void inscrireEtPublierEvenement() {
-        ProgrammeRepositoryPort programmes = mock(ProgrammeRepositoryPort.class);
-        InscriptionRepositoryPort inscriptions = mock(InscriptionRepositoryPort.class);
-        PublicationEvenements evenements = mock(PublicationEvenements.class);
-
-        Programme publie = Programme.nouveau(institutionId, "Licence Info", "2026-2027").publier();
-
-        when(programmes.trouver(publie.id(), institutionId)).thenReturn(Mono.just(publie));
-        when(inscriptions.trouverParEtudiantEtProgramme(institutionId, etudiantId, publie.id()))
-                .thenReturn(Mono.empty());
-        when(inscriptions.enregistrer(any(Inscription.class))).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
-        when(evenements.publier(any(EvenementAPublier.class))).thenReturn(Mono.empty());
-
-        InscrireEtudiantSurInvitationAcceptee abonne =
-                new InscrireEtudiantSurInvitationAcceptee(programmes, inscriptions, evenements, mockTx());
-
-        abonne.traiter(mockEvenement(new InvitationAccepteeCharge(institutionId, etudiantId, publie.id()))).block();
-
-        verify(inscriptions).enregistrer(any(Inscription.class));
-        verify(evenements).publier(any(EvenementAPublier.class));
+        verify(inscriptionService).inscrire(institutionId, etudiantId, publie.id());
+        verify(notifier, never()).envoyer(any());
     }
 }

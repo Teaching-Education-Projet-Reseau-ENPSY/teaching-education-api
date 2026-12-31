@@ -5,7 +5,7 @@ import com.yowyob.teachingeducation.campus.application.port.out.ProgrammeCoursRe
 import com.yowyob.teachingeducation.campus.application.port.out.ProgrammeRepositoryPort;
 import com.yowyob.teachingeducation.campus.domain.EtatProgramme;
 import com.yowyob.teachingeducation.campus.domain.ProgrammeCours;
-import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterUnitesUseCase;
+import com.yowyob.teachingeducation.catalogue.application.port.in.ConsulterEtatCoursUseCase;
 import com.yowyob.teachingeducation.shared.autorisation.domain.RoleCampus;
 import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
 import com.yowyob.teachingeducation.shared.web.Erreurs;
@@ -21,17 +21,17 @@ public class ProgrammeCoursService implements ConsulterCoursProgrammeUseCase {
     private final ContexteRequete contexte;
     private final ProgrammeRepositoryPort programmes;
     private final ProgrammeCoursRepositoryPort liens;
-    private final ConsulterUnitesUseCase catalogueUnites;
+    private final ConsulterEtatCoursUseCase etatsCours;
 
     public ProgrammeCoursService(
             ContexteRequete contexte,
             ProgrammeRepositoryPort programmes,
             ProgrammeCoursRepositoryPort liens,
-            ConsulterUnitesUseCase catalogueUnites) {
+            ConsulterEtatCoursUseCase etatsCours) {
         this.contexte = contexte;
         this.programmes = programmes;
         this.liens = liens;
-        this.catalogueUnites = catalogueUnites;
+        this.etatsCours = etatsCours;
     }
 
     public Mono<ProgrammeCours> ajouterCours(UUID programmeId, UUID coursId) {
@@ -79,16 +79,17 @@ public class ProgrammeCoursService implements ConsulterCoursProgrammeUseCase {
     }
 
     private Mono<Void> verifierCoursCatalogue(UUID coursId, UUID institutionId) {
-        return catalogueUnites.unitesDuCours(coursId)
-                .collectList()
-                .flatMap(unites -> {
-                    if (unites.isEmpty()) {
+        return etatsCours.etatDuCours(coursId)
+                .switchIfEmpty(Mono.error(() -> new Erreurs.RegleMetier(
+                        "COURS_NON_PUBLIE",
+                        "Ce cours n'existe pas ou n'a jamais été publié dans le catalogue.")))
+                .flatMap(etat -> {
+                    if (!etat.publie()) {
                         return Mono.error(new Erreurs.RegleMetier(
-                                "COURS_NON_PUBLIE",
-                                "Ce cours n'existe pas ou n'a jamais été publié dans le catalogue."));
+                                "COURS_RETIRE",
+                                "Ce cours est retiré du catalogue."));
                     }
-                    UUID coursInstitutionId = unites.getFirst().institutionId();
-                    if (!institutionId.equals(coursInstitutionId)) {
+                    if (!institutionId.equals(etat.institutionId())) {
                         return Mono.error(new Erreurs.RegleMetier(
                                 "COURS_AUTRE_INSTITUTION",
                                 "Ce cours n'appartient pas à cette institution."));

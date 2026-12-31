@@ -420,7 +420,8 @@ databaseChangeLog:
               CREATE UNIQUE INDEX uq_campus_inscription_active
               ON campus_inscription (institution_id, etudiant_id, programme_id)
               WHERE etat <> 'ANNULEE';
-              - changeSet:
+
+  - changeSet:
       id: campus-004-programme-cours
       author: M4
       changes:
