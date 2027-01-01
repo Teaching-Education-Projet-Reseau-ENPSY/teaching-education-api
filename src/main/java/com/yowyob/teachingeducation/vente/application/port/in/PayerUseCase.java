@@ -36,6 +36,13 @@ public interface PayerUseCase {
     /** Administration de la plateforme : paiements dans un état donné (ex. TENU ou LIBERATION bloqués). */
     Mono<PageReponse<Paiement>> paiementsParEtat(EtatPaiement etat, PageDemandee page);
 
+    /**
+     * Administration : rembourser un séquestre bloqué, avant libération seulement (motif PANNE).
+     * Renvoie le paiement après l'ordre (REMBOURSE, ou REMBOURSEMENT si le Kernel n'a pas répondu :
+     * la tâche de rattrapage terminera).
+     */
+    Mono<Paiement> rembourserParAdministrateur(UUID paiementId);
+
     /** @param jetonDefi {@code challengeToken} reçu à l'étape 1 */
     record PayerCommande(String jetonDefi, String code) {
     }

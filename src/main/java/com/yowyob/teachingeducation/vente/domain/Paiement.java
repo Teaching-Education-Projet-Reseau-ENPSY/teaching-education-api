@@ -27,6 +27,8 @@ public record Paiement(UUID id, UUID commandeId, String acheteurId, String vende
     public static final String SUJET = "TE_COMMANDE";
 
     public static final String DOUBLON = "DOUBLON";
+    /** Séquestre à rendre hors du parcours normal : parts discordantes, séquestre égaré, administrateur. */
+    public static final String PANNE = "PANNE";
     public static final String COURS_INDISPONIBLE = "COURS_INDISPONIBLE";
     public static final String CODE_REFUSE = "CODE_REFUSE";
     public static final String SOLDE_INSUFFISANT = "SOLDE_INSUFFISANT";
@@ -95,6 +97,14 @@ public record Paiement(UUID id, UUID commandeId, String acheteurId, String vende
         return acheteurId.equals(utilisateurId);
     }
 
+    /**
+     * Une nouvelle préparation (demande de code) est permise : préparation en cours, tentative
+     * abandonnée, ou séquestre rendu avant d'avoir été tenu (parts discordantes).
+     */
+    public boolean preparable() {
+        return etat.preparable() || etat == EtatPaiement.REMBOURSE && tenuLe == null;
+    }
+
     public Paiement enCours(Instant le) {
         exiger(etat == EtatPaiement.PREPARE, "en cours");
         return copie(EtatPaiement.EN_COURS, sequestreId, null, le, tenuLe, libereLe, rembourseLe);
@@ -129,6 +139,24 @@ public record Paiement(UUID id, UUID commandeId, String acheteurId, String vende
     public Paiement remboursement(String raison) {
         exiger(etat == EtatPaiement.TENU, "en remboursement");
         return copie(EtatPaiement.REMBOURSEMENT, sequestreId, raison, enCoursDepuis, tenuLe, libereLe, rembourseLe);
+    }
+
+    /**
+     * Séquestre trouvé mais refusé (montant ou parts discordants), ou trouvé après l'abandon de la
+     * tentative : il n'est jamais tenu, il est rendu avec le motif PANNE ; la commande redeviendra payable.
+     */
+    public Paiement aRendreSansTenue(String sequestre) {
+        exiger(etat == EtatPaiement.EN_COURS || etat == EtatPaiement.ABANDONNE, "à rendre");
+        return copie(EtatPaiement.REMBOURSEMENT, sequestre, PANNE, enCoursDepuis, tenuLe, libereLe, rembourseLe);
+    }
+
+    /**
+     * Remboursement décidé par un administrateur pour un séquestre bloqué, avant libération seulement
+     * (tenu, ou en libération sans release accepté).
+     */
+    public Paiement remboursementParAdministrateur() {
+        exiger(etat == EtatPaiement.TENU || etat == EtatPaiement.LIBERATION, "remboursé par un administrateur");
+        return copie(EtatPaiement.REMBOURSEMENT, sequestreId, PANNE, enCoursDepuis, tenuLe, libereLe, rembourseLe);
     }
 
     public Paiement rembourse(Instant le) {

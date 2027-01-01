@@ -88,13 +88,22 @@ class ReglementCommandes {
 
     /**
      * Séquestre tenu : enregistré, commande payée et {@code vente.paiement.confirme} publié (M8 crée
-     * les droits), une seule fois. La facture attend la libération. Renvoie le paiement TENU, ou vide si une autre voie (requête, tâche de
-     * rattrapage) l'avait déjà enregistré : c'est alors elle qui mène la suite.
+     * les droits), une seule fois. La facture attend la libération. Renvoie le paiement TENU, ou vide
+     * si une autre voie (requête, tâche de rattrapage) l'avait déjà enregistré : c'est alors elle qui
+     * mène la suite.
+     *
+     * <p>Un séquestre dont le montant ou les parts diffèrent de ceux figés dans le paiement n'est
+     * jamais tenu : le paiement passe en REMBOURSEMENT (motif PANNE) et le séquestre sera rendu. Un
+     * séquestre trouvé alors que la tentative a été abandonnée est rendu de la même façon.
      */
     Mono<Paiement> tenir(Paiement enCours, Sequestre sequestre) {
-        if (sequestre.montant() != enCours.montant()) {
-            JOURNAL.warn("Séquestre {} de la commande {} : {} XAF bloqués, {} XAF attendus.", sequestre.id(),
-                    enCours.commandeId(), sequestre.montant(), enCours.montant());
+        if (!sequestre.concorde(enCours)) {
+            JOURNAL.error("ALERTE séquestre {} de la commande {} : {} XAF (vendeur {}, plateforme {}) au lieu de "
+                    + "{} XAF (vendeur {}, plateforme {}) : il n'est pas tenu et sera remboursé (PANNE).",
+                    sequestre.id(), enCours.commandeId(), sequestre.montant(), sequestre.partVendeur(),
+                    sequestre.partPlateforme(), enCours.montant(), enCours.parts().partVendeur(),
+                    enCours.parts().partPlateforme());
+            return rendreSansTenue(enCours, sequestre, EtatPaiement.EN_COURS);
         }
         Mono<Paiement> effet = Mono.defer(() -> {
             Instant maintenant = horloge.maintenant();
@@ -109,13 +118,33 @@ class ReglementCommandes {
         return transaction.transactional(effet);
     }
 
+    /** Le paiement n'était plus EN_COURS : abandonné entre-temps, le séquestre trouvé est rendu. */
     private Mono<Paiement> signalerSiAbandonne(Paiement enCours, Sequestre sequestre) {
         return paiements.trouver(enCours.id())
                 .filter(p -> p.etat() == EtatPaiement.ABANDONNE)
-                .doOnNext(p -> JOURNAL.error("ANOMALIE séquestre {} tenu pour la commande {} dont le paiement {} "
-                        + "est ABANDONNE : à rembourser par un administrateur.", sequestre.id(),
-                        enCours.commandeId(), enCours.id()))
-                .then(Mono.empty());
+                .flatMap(abandonne -> {
+                    JOURNAL.error("ALERTE séquestre {} trouvé pour la commande {} dont le paiement {} est ABANDONNE : "
+                            + "il est remboursé (PANNE).", sequestre.id(), enCours.commandeId(), enCours.id());
+                    return paiements.changerEtat(abandonne.aRendreSansTenue(sequestre.id()), EtatPaiement.ABANDONNE)
+                            .flatMap(ok -> ok ? paiements.trouver(enCours.id()) : Mono.<Paiement>empty());
+                });
+    }
+
+    /** EN_COURS → REMBOURSEMENT (PANNE) : le séquestre est rendu sans jamais avoir été tenu. */
+    private Mono<Paiement> rendreSansTenue(Paiement paiement, Sequestre sequestre, EtatPaiement attendu) {
+        Paiement aRendre = paiement.aRendreSansTenue(sequestre.id());
+        return transaction.transactional(Mono.defer(() -> paiements.changerEtat(aRendre, attendu)
+                .flatMap(ok -> ok ? Mono.just(aRendre) : Mono.<Paiement>empty())));
+    }
+
+    /**
+     * Administration : un séquestre bloqué (tenu, ou en libération dont le {@code release} n'a pas
+     * abouti) sera remboursé, motif PANNE. Vide si le paiement a changé entre-temps.
+     */
+    Mono<Paiement> deciderRemboursementAdministrateur(Paiement bloque) {
+        Paiement decision = bloque.remboursementParAdministrateur();
+        return transaction.transactional(Mono.defer(() -> paiements.changerEtat(decision, bloque.etat())
+                .flatMap(ok -> ok ? Mono.just(decision) : Mono.<Paiement>empty())));
     }
 
     private Mono<Void> payer(Commande commande, Paiement tenu, Instant maintenant) {
@@ -213,8 +242,9 @@ class ReglementCommandes {
     }
 
     /**
-     * {@code refund} accepté : REMBOURSE, commande remboursée, puis {@code vente.paiement.rembourse}
-     * (M8 révoque le droit ACHAT), une seule fois.
+     * {@code refund} accepté : REMBOURSE, une seule fois. Commande payée : remboursée, puis
+     * {@code vente.paiement.rembourse} (M8 révoque le droit ACHAT). Séquestre rendu sans avoir été
+     * tenu (parts discordantes) : la commande redevient payable, aucun événement (aucun droit créé).
      */
     Mono<Paiement> constaterRemboursement(Paiement enRemboursement) {
         Mono<Paiement> effet = Mono.defer(() -> {
@@ -223,15 +253,25 @@ class ReglementCommandes {
             return paiements.changerEtat(rembourse, EtatPaiement.REMBOURSEMENT)
                     .flatMap(ok -> ok
                             ? commandes.trouver(rembourse.commandeId())
-                                    .filter(c -> c.etat() == EtatCommande.PAYEE)
-                                    .flatMap(c -> commandes.changerEtat(c.remboursee(maintenant), EtatCommande.PAYEE))
-                                    .then(evenements.publier(EvenementAPublier.de(EvenementsVente.PAIEMENT_REMBOURSE,
-                                            EvenementsVente.clePaiementRembourse(rembourse.id()), null,
-                                            PaiementRembourse.de(rembourse))))
+                                    .flatMap(c -> apresRemboursement(c, rembourse, maintenant))
                                     .thenReturn(rembourse)
                             : paiements.trouver(enRemboursement.id()));
         });
         return transaction.transactional(effet);
+    }
+
+    private Mono<Void> apresRemboursement(Commande commande, Paiement rembourse, Instant maintenant) {
+        if (commande.etat() == EtatCommande.PAYEE) {
+            return commandes.changerEtat(commande.remboursee(maintenant), EtatCommande.PAYEE)
+                    .then(evenements.publier(EvenementAPublier.de(EvenementsVente.PAIEMENT_REMBOURSE,
+                            EvenementsVente.clePaiementRembourse(rembourse.id()), null,
+                            PaiementRembourse.de(rembourse))))
+                    .then();
+        }
+        if (commande.etat() == EtatCommande.PAIEMENT_EN_COURS) {
+            return commandes.changerEtat(commande.redevientPayable(), EtatCommande.PAIEMENT_EN_COURS).then();
+        }
+        return Mono.empty();
     }
 
     // ------------------------------------------------------------------ expiration

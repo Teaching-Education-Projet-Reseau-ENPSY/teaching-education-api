@@ -37,12 +37,12 @@ public interface PaiementRepositoryPort {
     Mono<Void> marquerVerifie(UUID paiementId, Instant le);
 
     /**
-     * Paiements à reprendre : soumis (EN_COURS) depuis avant {@code soumisAvant} et dont la commande
-     * n'a pas dépassé son expiration ({@code maintenant}) ; tenus, en libération ou en remboursement
+     * Paiements à reprendre : soumis (EN_COURS) depuis avant {@code soumisAvant}, même si la commande
+     * a expiré (un séquestre créé tard doit être honoré) ; tenus, en libération ou en remboursement
      * depuis avant {@code decideAvant} (toujours : l'argent est bloqué). Les jamais vérifiés d'abord,
      * puis les moins récemment vérifiés : un séquestre qui ne répond pas ne bloque pas les autres.
      */
-    Flux<Paiement> aRattraper(Instant soumisAvant, Instant decideAvant, Instant maintenant, int lot);
+    Flux<Paiement> aRattraper(Instant soumisAvant, Instant decideAvant, int lot);
 
     /** Administration : paiements dans un état donné. */
     Flux<Paiement> parEtat(EtatPaiement etat, PageDemandee page);

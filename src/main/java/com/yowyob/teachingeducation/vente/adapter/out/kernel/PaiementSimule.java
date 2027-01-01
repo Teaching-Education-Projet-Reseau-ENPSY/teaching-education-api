@@ -23,7 +23,9 @@ import reactor.core.publisher.Mono;
  *   <li>{@value #CODE_REFUSE} : code refusé (rien n'est bloqué) ;</li>
  *   <li>{@value #SOLDE_INSUFFISANT} : solde insuffisant (rien n'est bloqué) ;</li>
  *   <li>{@value #REPONSE_PERDUE} : le séquestre est créé mais la réponse se perd (relecture) ;</li>
- *   <li>{@value #PANNE} : le Kernel tombe avant de créer le séquestre ;</li>
+ *   <li>{@value #PANNE} : le Kernel tombe avant de créer le séquestre ; l'erreur est incertaine,
+ *       le paiement reste en cours (409 PAIEMENT_A_VERIFIER) et la tâche de rattrapage l'abandonne
+ *       après le délai ({@code teaching.vente.delai-rattrapage}), n'ayant trouvé aucun séquestre ;</li>
  *   <li>tout autre code : séquestre tenu.</li>
  * </ul>
  * L'organisation {@value #ORGANISATION_SANS_PORTEFEUILLE} n'a pas de portefeuille. Les séquestres
@@ -85,8 +87,8 @@ class PaiementSimule implements PrestatairePaiementPort {
 
     private Sequestre creer(Paiement paiement) {
         return parCommande.computeIfAbsent(paiement.commandeId(), c -> {
-            Sequestre s = new Sequestre("sequestre-simule-" + UUID.randomUUID(), Sequestre.Statut.TENU,
-                    paiement.montant());
+            Sequestre s = new Sequestre("sequestre-simule-" + UUID.randomUUID(), Sequestre.Statut.TENU, "HELD",
+                    paiement.montant(), paiement.parts().partVendeur(), paiement.parts().partPlateforme());
             commandeDe.put(s.id(), c);
             return s;
         });
@@ -128,7 +130,8 @@ class PaiementSimule implements PrestatairePaiementPort {
             if (s.statut() == Sequestre.Statut.LIBERE || s.statut() == Sequestre.Statut.REMBOURSE) {
                 return Mono.error(new EchecPrestataire(true, null, "Séquestre déjà " + s.statut() + ".", null));
             }
-            Sequestre nouveau = new Sequestre(s.id(), cible, s.montant());
+            Sequestre nouveau = new Sequestre(s.id(), cible, cible.name(), s.montant(), s.partVendeur(),
+                    s.partPlateforme());
             parCommande.put(commandeDe.get(sequestreId), nouveau);
             return Mono.just(nouveau);
         });

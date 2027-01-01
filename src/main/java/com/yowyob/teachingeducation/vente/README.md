@@ -17,7 +17,7 @@ Calculs : « Modèle mathématique de la solution », chapitre 2 (tarification).
 | CU10 Payer (séquestre) | `POST /api/vente/commandes/{id}/paiement/code`, `POST /api/vente/commandes/{id}/paiement` | `PaiementService`, `ReglementCommandes` |
 | Suivi, facture | `GET /api/vente/commandes/{id}/paiement`, `GET /api/vente/paiements/{id}`, `GET /api/vente/commandes/{id}/facture` | `PaiementService`, `AchatService` |
 | Administration | `GET /api/vente/admin/paiements?etat=…` | `PaiementService` |
-| Rattrapage (2 min), expiration (24 h) | tâches planifiées | `TachesVente` |
+| Rattrapage (toutes les 5 min, paiement relu après 2 min), expiration (24 h) | tâches planifiées | `TachesVente` |
 
 ## Le paiement par séquestre
 
@@ -73,11 +73,22 @@ demande du code ──▶ PREPARE ──code soumis (1 seule tentative)──▶
   service. Réponse perdue : on relit le séquestre ; s'il est déjà libéré (remboursé), on enregistre
   `LIBERE` (`REMBOURSE`) et on publie `vente.sequestre.libere` (`vente.paiement.rembourse`), une fois.
 - **Tâche de rattrapage**, filet de sécurité (la relecture se fait d'abord tout de suite, dans la
-  requête, CU10 5a). Toutes les 2 minutes (`teaching.vente.rattrapage`), lot de 100, file triée par
-  dernière vérification : paiement `EN_COURS` depuis plus de 5 minutes (`teaching.vente.delai-rattrapage`)
-  → RELU (GET du séquestre, jamais de nouvelle demande de paiement), jusqu'à l'expiration de la
-  commande (24 h) ; `TENU`, `LIBERATION`, `REMBOURSEMENT` → menés à leur terme. Après l'expiration, un
-  séquestre tenu qui apparaît est honoré à la consultation du paiement par l'acheteur.
+  requête, CU10 5a). Toutes les 5 minutes (`teaching.vente.rattrapage`), lot de 100, file triée par
+  dernière vérification : paiement `EN_COURS` depuis plus de 2 minutes (`teaching.vente.delai-rattrapage`)
+  → RELU (GET du séquestre, jamais de nouvelle demande de paiement), même après l'expiration de la
+  commande ; `LIBERATION`, `REMBOURSEMENT` → séquestre RELU avant tout envoi (déjà libéré ou remboursé :
+  constaté ; encore tenu : ordre envoyé ; inconnu ou gelé : rien n'est envoyé, alerte) ; `TENU` → décidé
+  puis mené.
+- **Abandon** d'une tentative seulement sur un refus certain du Kernel (4xx sauf 408, 409, 429). Une
+  erreur incertaine (délai, 5xx, 409) sans séquestre relu laisse le paiement `EN_COURS`
+  (409 `PAIEMENT_A_VERIFIER`) : la tâche de rattrapage tranche après le délai.
+- **Montant et parts vérifiés** : un séquestre (créé ou relu) dont le montant ou les parts diffèrent du
+  paiement n'est jamais tenu ; il est remboursé (motif `PANNE`), alerte au journal, et la commande
+  redevient payable. Même chose pour un séquestre trouvé après l'abandon de la tentative.
+- **Remboursement par un administrateur** : `POST /api/vente/admin/paiements/{id}/rembourser`, avant
+  libération seulement (paiement `TENU`, ou `LIBERATION` dont le séquestre est encore tenu au Kernel),
+  motif `PANNE`.
+- **codePreview** du Kernel jamais transmis en mode KERNEL (seul le Kernel simulé donne un indice).
 - **Commande gratuite** (passage au cours complet déjà payé) : montant 0 calculé par le serveur sur le
   devis revalidé ; payée d'emblée, sans séquestre ni code ; trace : paiement `LIBERE` à 0 et facture à
   0 F ; `vente.paiement.confirme` à 0 (M8 crée les droits) ; pas de `vente.sequestre.libere`.
@@ -142,7 +153,7 @@ demande du code ──▶ PREPARE ──code soumis (1 seule tentative)──▶
 | 11-E1 | E | `vente.paiement.confirme` | même transaction que TENU | `unSequestreTenu…`, `unPaiementDejaPaye…` |
 | 11-E2 | E | `vente.sequestre.libere` | après release ; une fois | `uneLiberationAReponsePerdue…` |
 | 11-E3 | E | `vente.paiement.rembourse` | après refund ; une fois | `deuxCommandesDeLaMemeUnite…` |
-| 11-J1 | J | Rattrapage toutes les 2 min | EN_COURS > 5 min relu ; décisions menées | `unPlantageApresLaMiseEnSequestre…`, `desPaiementsSansReponseNeBloquentPas…` |
+| 11-J1 | J | Rattrapage toutes les 5 min | EN_COURS > 2 min relu, même expiré ; décisions relues puis menées | `unPlantageApresLaMiseEnSequestre…`, `desPaiementsSansReponseNeBloquentPas…` |
 | 11-J2 | J | Expiration à 24 h | libère les cours | `uneCommandeNonPayeeExpire…` |
 | 11-Q1 | Q | Mes commandes, un paiement, une facture | 404 pour un autre acheteur | `lesAchatsDUnAutreSontIntrouvables` |
 | 11-Q2 | Q | Paiements par état (administrateur) | 403 sinon | `seulLAdministrateurVoitLesPaiementsParEtat` |

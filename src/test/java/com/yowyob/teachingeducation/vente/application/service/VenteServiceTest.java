@@ -527,11 +527,19 @@ class VenteServiceTest {
     }
 
     @Test
-    void uneReponsePerdueSansSequestreLaisseLAcheteurReessayer() {
+    void uneErreurIncertaineNAbandonnePasLePaiementAvantLeRattrapage() {
         vente.kernel.scenario = Scenario.PANNE_AVANT;
         Commande commande = commander(AWA, unites(a));
 
-        erreur(payerAvecCode(AWA, commande), 409, "PAIEMENT_NON_ABOUTI");
+        // Délai dépassé sans séquestre relu : on ne sait pas, le paiement reste en cours.
+        erreur(payerAvecCode(AWA, commande), 409, "PAIEMENT_A_VERIFIER");
+        assertThat(etat(commande)).isEqualTo(EtatCommande.PAIEMENT_EN_COURS);
+        assertThat(paiementDe(commande).etat()).isEqualTo(EtatPaiement.EN_COURS);
+        erreur(en(AWA, vente.paiementsService.demanderCode(commande.id())), 409, "COMMANDE_NON_PAYABLE");
+
+        // Après le délai (2 min), le rattrapage relit : toujours aucun séquestre, la tentative est abandonnée.
+        vente.horloge.avancer(Duration.ofMinutes(3));
+        vente.paiementsService.rattraper().block();
         assertThat(etat(commande)).isEqualTo(EtatCommande.EN_ATTENTE);
         assertThat(paiementDe(commande).etat()).isEqualTo(EtatPaiement.ABANDONNE);
         assertThat(paiementDe(commande).motif()).isEqualTo(Paiement.AUCUN_SEQUESTRE);
@@ -583,12 +591,12 @@ class VenteServiceTest {
         assertThat(paiementDe(commande).etat()).isEqualTo(EtatPaiement.EN_COURS);
         assertThat(etat(commande)).isEqualTo(EtatCommande.PAIEMENT_EN_COURS);
 
-        // Trop tôt : rien n'est relu.
+        // Trop tôt (moins de 2 min) : rien n'est relu.
         vente.kernel.relectureEnPanneApresCreation = false;
-        vente.horloge.avancer(Duration.ofMinutes(2));
+        vente.horloge.avancer(Duration.ofMinutes(1));
         assertThat(vente.paiementsService.rattraper().block()).isZero();
 
-        vente.horloge.avancer(Duration.ofMinutes(4));
+        vente.horloge.avancer(Duration.ofMinutes(2));
         vente.paiementsService.rattraper().block();
 
         assertThat(paiementDe(commande).etat()).isEqualTo(EtatPaiement.ABANDONNE);
@@ -628,26 +636,86 @@ class VenteServiceTest {
     }
 
     @Test
-    void leRattrapageSArreteALExpirationMaisUnSequestreTenuEnsuiteEstHonore() {
+    void unPaiementEnCoursSurUneCommandeExpireeEstRattrape() {
         vente.kernel.scenario = Scenario.REPONSE_PERDUE_ETAT_INCONNU;
         Commande commande = commander(AWA, unites(a));
         erreur(payerAvecCode(AWA, commande), 409, "PAIEMENT_A_VERIFIER");
 
         vente.horloge.avancer(Duration.ofHours(25));
+        vente.paiementsService.expirerCommandes().block();
         int relectures = vente.kernel.relectures.get();
         vente.paiementsService.rattraper().block();
-        assertThat(vente.kernel.relectures.get()).isEqualTo(relectures);
-        assertThat(vente.kernel.creations.get()).isEqualTo(1);
+        // Relu même après l'expiration ; état encore inconnu : rien n'est décidé.
+        assertThat(vente.kernel.relectures.get()).isEqualTo(relectures + 1);
+        assertThat(paiementDe(commande).etat()).isEqualTo(EtatPaiement.EN_COURS);
 
-        // Yowyob finit par montrer le séquestre tenu : à la consultation, la vente est honorée.
+        // Yowyob finit par montrer le séquestre tenu : le rattrapage honore la vente.
         var s = vente.kernel.parCommande.get(commande.id());
         vente.kernel.parCommande.put(commande.id(), new Sequestre(s.id(), Sequestre.Statut.TENU, s.montant()));
-        SuiviPaiement suivi = en(AWA, vente.paiementsService.paiementDeCommande(commande.id())).block();
+        vente.paiementsService.rattraper().block();
 
-        assertThat(suivi.paiement().etat()).isEqualTo(EtatPaiement.LIBERE);
-        assertThat(suivi.commande().etat()).isEqualTo(EtatCommande.PAYEE);
+        assertThat(paiementDe(commande).etat()).isEqualTo(EtatPaiement.LIBERE);
+        assertThat(etat(commande)).isEqualTo(EtatCommande.PAYEE);
         assertThat(vente.kernel.creations.get()).isEqualTo(1);
         assertThat(vente.evenements.deType(EvenementsVente.PAIEMENT_CONFIRME)).hasSize(1);
+    }
+
+    @Test
+    void unPaiementEnCoursSansSequestreSurUneCommandeExpireeEstAbandonnePuisExpire() {
+        vente.kernel.scenario = Scenario.PANNE_AVANT;
+        Commande commande = commander(AWA, unites(a));
+        erreur(payerAvecCode(AWA, commande), 409, "PAIEMENT_A_VERIFIER");
+
+        vente.horloge.avancer(Duration.ofHours(25));
+        vente.paiementsService.rattraper().block();
+        vente.paiementsService.expirerCommandes().block();
+
+        assertThat(paiementDe(commande).etat()).isEqualTo(EtatPaiement.ABANDONNE);
+        assertThat(etat(commande)).isEqualTo(EtatCommande.EXPIREE);
+    }
+
+    @Test
+    void unSequestreAuxPartsDiscordantesNEstJamaisTenuEtEstRembourse() {
+        vente.kernel.decalagePartVendeur = 50;
+        Commande commande = commander(AWA, unites(a));
+
+        SuiviPaiement suivi = payer(AWA, commande);
+
+        assertThat(suivi.paiement().etat()).isEqualTo(EtatPaiement.REMBOURSE);
+        assertThat(suivi.paiement().motif()).isEqualTo(Paiement.PANNE);
+        assertThat(suivi.paiement().tenuLe()).isNull();
+        assertThat(suivi.commande().etat()).isEqualTo(EtatCommande.EN_ATTENTE);
+        assertThat(vente.kernel.remboursements.get()).isEqualTo(1);
+        assertThat(vente.kernel.liberations.get()).isZero();
+        // Aucun droit n'a été créé : ni confirmation, ni révocation.
+        assertThat(vente.evenements.publies).isEmpty();
+
+        // La commande redevient payable avec un nouveau code (un nouveau séquestre au nom de la commande).
+        vente.kernel.decalagePartVendeur = 0;
+        vente.kernel.parCommande.remove(commande.id());
+        assertThat(payer(AWA, commande).paiement().etat()).isEqualTo(EtatPaiement.LIBERE);
+        assertThat(etat(commande)).isEqualTo(EtatCommande.PAYEE);
+    }
+
+    @Test
+    void unSequestreTrouveApresLAbandonEstRembourse() {
+        vente.kernel.scenario = Scenario.CODE_REFUSE;
+        Commande commande = commander(AWA, unites(a));
+        erreur(payerAvecCode(AWA, commande), 422, "CODE_REFUSE");
+        Paiement abandonne = paiementDe(commande);
+
+        // Le Kernel montre pourtant un séquestre pour la commande, vu par une voie restée sur EN_COURS.
+        Paiement perime = new Paiement(abandonne.id(), abandonne.commandeId(), abandonne.acheteurId(),
+                abandonne.vendeurId(), abandonne.organisationVendeur(), abandonne.parts(), abandonne.portefeuilles(),
+                EtatPaiement.EN_COURS, null, null, abandonne.creeLe(), abandonne.creeLe(), null, null, null);
+        Sequestre egare = vente.kernel.tenir(perime);
+        Paiement aRendre = vente.reglement.tenir(perime, egare).block();
+        vente.paiementsService.mener(aRendre).block();
+
+        assertThat(paiementDe(commande).etat()).isEqualTo(EtatPaiement.REMBOURSE);
+        assertThat(paiementDe(commande).motif()).isEqualTo(Paiement.PANNE);
+        assertThat(etat(commande)).isEqualTo(EtatCommande.EN_ATTENTE);
+        assertThat(vente.evenements.publies).isEmpty();
     }
 
     @Test
@@ -800,6 +868,73 @@ class VenteServiceTest {
         assertThat(vente.evenements.deType(EvenementsVente.SEQUESTRE_LIBERE)).hasSize(1);
         assertThat(en(AWA, vente.achats.facture(commande.id())).block().montantPaye()).isEqualTo(8_000);
         assertThat(vente.factures.parCommande).hasSize(1);
+    }
+
+    @Test
+    void leRattrapageRelitUnSequestreDejaLibereSansRenvoyerDOrdre() {
+        vente.kernel.liberationEnPanne = true;
+        Commande commande = commander(AWA, unites(a));
+        payer(AWA, commande);
+        // Le release a eu lieu chez Yowyob mais nous ne l'avons pas su.
+        var s = vente.kernel.parCommande.get(commande.id());
+        vente.kernel.parCommande.put(commande.id(), new Sequestre(s.id(), Sequestre.Statut.LIBERE, s.montant()));
+        vente.kernel.liberationEnPanne = false;
+
+        vente.horloge.avancer(Duration.ofMinutes(5));
+        vente.paiementsService.rattraper().block();
+
+        assertThat(paiementDe(commande).etat()).isEqualTo(EtatPaiement.LIBERE);
+        assertThat(vente.kernel.liberations.get()).isZero();
+        assertThat(vente.evenements.deType(EvenementsVente.SEQUESTRE_LIBERE)).hasSize(1);
+    }
+
+    @Test
+    void leRattrapageNEnvoieRienSurUnSequestreDEtatInconnu() {
+        vente.kernel.liberationEnPanne = true;
+        Commande commande = commander(AWA, unites(a));
+        payer(AWA, commande);
+        vente.kernel.liberationEnPanne = false;
+        vente.kernel.etatReluInconnu = true;
+
+        vente.horloge.avancer(Duration.ofMinutes(5));
+        vente.paiementsService.rattraper().block();
+        vente.paiementsService.rattraper().block();
+
+        assertThat(paiementDe(commande).etat()).isEqualTo(EtatPaiement.LIBERATION);
+        assertThat(vente.kernel.liberations.get()).isZero();
+        assertThat(vente.kernel.remboursements.get()).isZero();
+        assertThat(vente.evenements.deType(EvenementsVente.SEQUESTRE_LIBERE)).isEmpty();
+    }
+
+    @Test
+    void unAdministrateurRembourseUnSequestreBloqueAvantLiberation() {
+        vente.kernel.liberationEnPanne = true;
+        Commande commande = commander(AWA, unites(a));
+        Paiement bloque = payer(AWA, commande).paiement();
+        assertThat(bloque.etat()).isEqualTo(EtatPaiement.LIBERATION);
+
+        erreur(en(AWA, vente.paiementsService.rembourserParAdministrateur(bloque.id())), 403, "ACCES_REFUSE");
+        Paiement rembourse = en(ADMIN, vente.paiementsService.rembourserParAdministrateur(bloque.id())).block();
+
+        assertThat(rembourse.etat()).isEqualTo(EtatPaiement.REMBOURSE);
+        assertThat(rembourse.motif()).isEqualTo(Paiement.PANNE);
+        assertThat(etat(commande)).isEqualTo(EtatCommande.REMBOURSEE);
+        assertThat(vente.kernel.liberations.get()).isZero();
+        assertThat(vente.kernel.remboursements.get()).isEqualTo(1);
+        PaiementRembourse evenement = (PaiementRembourse) vente.evenements
+                .deType(EvenementsVente.PAIEMENT_REMBOURSE).get(0).charge();
+        assertThat(evenement.motif()).isEqualTo("PANNE");
+        assertThat(vente.factures.parCommande).isEmpty();
+    }
+
+    @Test
+    void unSequestreLibereNePeutPlusEtreRembourseParUnAdministrateur() {
+        Commande commande = commander(AWA, unites(a));
+        Paiement libere = payer(AWA, commande).paiement();
+
+        erreur(en(ADMIN, vente.paiementsService.rembourserParAdministrateur(libere.id())), 409,
+                "PAIEMENT_NON_REMBOURSABLE");
+        assertThat(vente.kernel.remboursements.get()).isZero();
     }
 
     @Test

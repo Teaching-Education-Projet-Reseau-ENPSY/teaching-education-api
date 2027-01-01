@@ -73,12 +73,15 @@ class PaiementKernel implements PrestatairePaiementPort {
 
     // ------------------------------------------------------------------ mise en séquestre (jeton de l'acheteur)
 
+    /**
+     * Le {@code codePreview} éventuel n'est JAMAIS transmis : en mode KERNEL, le code n'arrive à
+     * l'acheteur que par Yowyob (SMS, application). Il n'existe que pour les tests du Kernel.
+     */
     @Override
     public Mono<DefiPaiement> demanderCode(Paiement paiement, String jetonAcheteur) {
         return paiements.post(ESCROWS + "/challenge", corps(paiement, null, null), Map.class,
                         KernelAppel.utilisateur(jetonAcheteur, null))
-                .map(r -> new DefiPaiement(texte(r, "challengeToken"), entier(r, "expiresInSeconds"),
-                        texte(r, "codePreview")))
+                .map(r -> new DefiPaiement(texte(r, "challengeToken"), entier(r, "expiresInSeconds"), null))
                 .onErrorMap(KernelApiException.class, this::echec);
     }
 
@@ -155,7 +158,7 @@ class PaiementKernel implements PrestatairePaiementPort {
         return compteService.appel()
                 .flatMap(appel -> paiements.post(ESCROWS + "/" + sequestreId + suffixe, corps, Map.class, appel)
                         .map(r -> sequestre(r, vise))
-                        .defaultIfEmpty(new Sequestre(sequestreId, vise, 0)))
+                        .defaultIfEmpty(new Sequestre(sequestreId, vise, vise.name(), null, null, null)))
                 .onErrorMap(KernelApiException.class, this::echec);
     }
 
@@ -173,15 +176,32 @@ class PaiementKernel implements PrestatairePaiementPort {
      *              lecture : l'état est alors traduit d'après les noms configurés
      */
     Sequestre sequestre(Map<?, ?> r, Sequestre.Statut force) {
-        Long montant = entier(r, "amount");
         String brut = texte(r, "status");
         Sequestre.Statut statut = force != null ? force : traduire(brut);
         if (statut == Sequestre.Statut.INCONNU) {
             JOURNAL.warn("Séquestre {} : état « {} » non reconnu (VENTE_STATUTS_*) ; aucune décision, il sera relu.",
                     texte(r, "id", "escrowId"), brut);
         }
-        return new Sequestre(texte(r, "id", "escrowId"), statut, brut == null ? "" : brut,
-                montant == null ? 0 : montant);
+        return new Sequestre(texte(r, "id", "escrowId"), statut, brut == null ? "" : brut, entier(r, "amount"),
+                part(r, "MERCHANT"), part(r, "PLATFORM"));
+    }
+
+    /** Montant de la part d'un rôle dans {@code shares}, ou nul si la réponse ne le donne pas. */
+    private static Long part(Map<?, ?> r, String role) {
+        if (!(r.get("shares") instanceof List<?> parts)) {
+            return null;
+        }
+        Long total = null;
+        for (Object element : parts) {
+            if (element instanceof Map<?, ?> p && role.equalsIgnoreCase(String.valueOf(p.get("role")))) {
+                Long montant = entier(p, "amount");
+                if (montant == null) {
+                    return null;
+                }
+                total = (total == null ? 0 : total) + montant;
+            }
+        }
+        return total;
     }
 
     Sequestre.Statut traduire(String brut) {
@@ -205,13 +225,14 @@ class PaiementKernel implements PrestatairePaiementPort {
     }
 
     /**
-     * D'après le statut HTTP et l'{@code errorCode}, sans rien supposer d'autre. Un refus (4xx sauf 408
-     * et 429) est CERTAIN : rien n'a été fait. Délai, coupure ou 5xx : la réponse s'est perdue.
+     * D'après le statut HTTP et l'{@code errorCode}, sans rien supposer d'autre. Un refus (4xx sauf 408,
+     * 409 et 429) est CERTAIN : rien n'a été fait. Délai, coupure, 5xx, ou 409 (conflit : un séquestre
+     * existe peut-être déjà pour la commande) : incertain, le séquestre sera relu.
      * {@code errorCode} reconnu (configuré) : code refusé ou solde insuffisant ; sinon échec générique.
      */
     EchecPrestataire echec(KernelApiException e) {
         int statut = e.status();
-        boolean certain = statut >= 400 && statut < 500 && statut != 408 && statut != 429;
+        boolean certain = statut >= 400 && statut < 500 && statut != 408 && statut != 409 && statut != 429;
         String code = e.code() == null ? "" : e.code().trim().toUpperCase(Locale.ROOT);
         String raison = null;
         if (certain) {

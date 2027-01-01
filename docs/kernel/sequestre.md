@@ -112,9 +112,17 @@ n'est plus publié ; le code d'avoir de M8 reste en place sans être appelé.
 - Qui encaisse : l'organisation Kernel de l'institution du cours (port de M3, en attente), ou, pour un
   formateur indépendant, l'organisation de sa session retenue à son premier prix ; jamais choisie
   librement. Sans portefeuille, pas de prix.
-- Sans portefeuille de la plateforme ou compte de service : vente désactivée (503 `VENTE_DESACTIVEE`).
+- Sans portefeuille de la plateforme, compte de service ou noms d'état tenu / libéré / remboursé
+  (`VENTE_STATUTS_*`) : vente désactivée (503 `VENTE_DESACTIVEE`).
 - États et `errorCode` non supposés : configurables, un état non reconnu n'est jamais décidé.
-- Tâche de rattrapage toutes les 2 minutes : paiement soumis depuis plus de 5 minutes relu au Kernel ;
-  décisions de libération ou de remboursement menées à leur terme.
+- Abandon d'une tentative seulement sur un refus CERTAIN du Kernel (4xx sauf 408, 409, 429). Erreur
+  incertaine sans séquestre relu : le paiement reste en cours (409 `PAIEMENT_A_VERIFIER`).
+- Tâche de rattrapage toutes les 5 minutes (`teaching.vente.rattrapage`) : un paiement soumis sans
+  issue depuis plus de 2 minutes (`teaching.vente.delai-rattrapage`) est considéré comme inconnu et
+  relu au Kernel, même si la commande a expiré. Libérations et remboursements décidés : le séquestre
+  est relu avant tout envoi (déjà fait : constaté ; encore tenu : envoyé ; autre état : rien, alerte).
+- Séquestre relu dont le montant ou les parts diffèrent du paiement : jamais tenu, remboursé (motif
+  `PANNE`), alerte. Un administrateur peut rembourser un séquestre bloqué avant sa libération :
+  `POST /api/vente/admin/paiements/{id}/rembourser` (motif `PANNE`).
 - Développement : `VENTE_MODE_PAIEMENT=SIMULE`, séquestre simulé au même format.
 

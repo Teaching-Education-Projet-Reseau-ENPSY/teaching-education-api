@@ -55,8 +55,12 @@ class PaiementRepositoryAdapter implements PaiementRepositoryPort {
                             sequestre_id = NULL,
                             motif = NULL,
                             en_cours_depuis = NULL,
+                            tenu_le = NULL,
+                            libere_le = NULL,
+                            rembourse_le = NULL,
                             verifie_le = NULL
                         WHERE vente_paiement_sequestre.etat IN ('PREPARE', 'ABANDONNE')
+                            OR (vente_paiement_sequestre.etat = 'REMBOURSE' AND vente_paiement_sequestre.tenu_le IS NULL)
                         """)
                 .bind("id", p.id())
                 .bind("commande", p.commandeId())
@@ -127,16 +131,17 @@ class PaiementRepositoryAdapter implements PaiementRepositoryPort {
     }
 
     @Override
-    public Flux<Paiement> aRattraper(Instant soumisAvant, Instant decideAvant, Instant maintenant, int lot) {
+    public Flux<Paiement> aRattraper(Instant soumisAvant, Instant decideAvant, int lot) {
+        // Toutes les commandes, même expirées : un séquestre créé tard doit être relu et honoré.
+        // Un séquestre refusé avant d'être tenu n'a pas de tenu_le : sa date de soumission compte.
         // Jamais vérifiés d'abord (verifie_le nul), puis les moins récemment vérifiés.
         return base.sql("SELECT " + COLONNES + " FROM " + TABLE + " WHERE "
-                        + "(etat = 'EN_COURS' AND en_cours_depuis <= :soumis AND EXISTS (SELECT 1 FROM vente_commande c "
-                        + "WHERE c.id = commande_id AND c.expire_le > :maintenant)) "
-                        + "OR (etat IN ('TENU', 'LIBERATION', 'REMBOURSEMENT') AND tenu_le <= :decide) "
+                        + "(etat = 'EN_COURS' AND en_cours_depuis <= :soumis) "
+                        + "OR (etat IN ('TENU', 'LIBERATION', 'REMBOURSEMENT') "
+                        + "AND coalesce(tenu_le, en_cours_depuis, cree_le) <= :decide) "
                         + "ORDER BY verifie_le ASC NULLS FIRST, cree_le LIMIT :lot")
                 .bind("soumis", soumisAvant)
                 .bind("decide", decideAvant)
-                .bind("maintenant", maintenant)
                 .bind("lot", lot)
                 .map(PaiementRepositoryAdapter::lire)
                 .all();

@@ -14,15 +14,16 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *
  * @param prixGaranti            durée de garantie du prix d'un devis (D3 : 15 minutes)
  * @param expirationCommande     délai de paiement d'une commande avant expiration (RNF-03 : 24 heures)
- * @param rattrapage             intervalle de la tâche de rattrapage des paiements
- * @param delaiRattrapage        âge à partir duquel un paiement soumis sans issue est relu au Kernel
+ * @param rattrapage             intervalle entre deux passages de la tâche de rattrapage (5 minutes)
+ * @param delaiRattrapage        âge à partir duquel un paiement soumis sans issue est considéré comme
+ *                               inconnu et relu au Kernel par la tâche (2 minutes)
  * @param modePaiement           {@code SIMULE} (Kernel simulé) ou {@code KERNEL}. OBLIGATOIRE
  * @param portefeuillePlateforme portefeuille Yowyob de la plateforme (part PLATFORM), fourni par Yowyob
  * @param compteService          connexion du compte de service (libération, remboursement, gel)
  * @param jetonCompteService     DÉPANNAGE EN DÉVELOPPEMENT seulement : jeton fixe du compte de service,
  *                               qui expire ; en production, {@code compteService}
- * @param statutsTenu            noms d'état du Kernel lus comme « tenu » (vides tant que Yowyob ne les a
- *                               pas donnés : tout état relu est alors INCONNU et rien n'est décidé dessus)
+ * @param statutsTenu            noms d'état du Kernel lus comme « tenu » ; en mode KERNEL, la vente reste
+ *                               désactivée tant que les noms tenu, libéré et remboursé ne sont pas donnés
  * @param statutsGele            noms d'état lus comme « gelé »
  * @param statutsLibere          noms d'état lus comme « libéré »
  * @param statutsRembourse       noms d'état lus comme « remboursé »
@@ -34,8 +35,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 public record VenteProperties(
         @DefaultValue("PT15M") Duration prixGaranti,
         @DefaultValue("PT24H") Duration expirationCommande,
-        @DefaultValue("PT2M") Duration rattrapage,
-        @DefaultValue("PT5M") Duration delaiRattrapage,
+        @DefaultValue("PT5M") Duration rattrapage,
+        @DefaultValue("PT2M") Duration delaiRattrapage,
         ModePaiement modePaiement,
         String portefeuillePlateforme,
         CompteService compteService,
@@ -72,7 +73,8 @@ public record VenteProperties(
 
     /**
      * La vente peut-elle créer des séquestres ? En mode KERNEL, il faut le portefeuille de la
-     * plateforme ET un compte de service : on ne crée jamais un séquestre qu'on ne pourrait pas libérer.
+     * plateforme, un compte de service et les noms d'état tenu, libéré et remboursé : on ne crée jamais
+     * un séquestre qu'on ne pourrait pas relire, libérer ou rembourser.
      */
     public boolean venteActive() {
         return modePaiement == ModePaiement.SIMULE || raisonInactivite() == null;
@@ -89,7 +91,24 @@ public record VenteProperties(
         if (!compteService.configure() && jetonCompteService == null) {
             return "compte de service absent (VENTE_COMPTE_SERVICE_URL_JETON, _IDENTIFIANT, _SECRET)";
         }
+        if (statutsTenu.isEmpty() || statutsLibere.isEmpty() || statutsRembourse.isEmpty()) {
+            return "noms d'état des séquestres absents (VENTE_STATUTS_TENU, VENTE_STATUTS_LIBERE, "
+                    + "VENTE_STATUTS_REMBOURSE)";
+        }
         return null;
+    }
+
+    /** Sans le jeton du compte de service, qui ne doit jamais apparaître dans un journal. */
+    @Override
+    public String toString() {
+        return "VenteProperties[prixGaranti=" + prixGaranti + ", expirationCommande=" + expirationCommande
+                + ", rattrapage=" + rattrapage + ", delaiRattrapage=" + delaiRattrapage + ", modePaiement="
+                + modePaiement + ", portefeuillePlateforme=" + portefeuillePlateforme + ", compteService="
+                + compteService + ", jetonCompteService=" + (jetonCompteService == null ? null : "***")
+                + ", statutsTenu=" + statutsTenu + ", statutsGele=" + statutsGele + ", statutsLibere="
+                + statutsLibere + ", statutsRembourse=" + statutsRembourse + ", erreursCodeRefuse="
+                + erreursCodeRefuse + ", erreursSoldeInsuffisant=" + erreursSoldeInsuffisant + ", tachesActives="
+                + tachesActives + "]";
     }
 
     /**

@@ -89,8 +89,8 @@ class VenteEnMemoire {
     final CatalogueVenteService suiviCatalogue = new CatalogueVenteService(catalogue, anonymisation);
 
     static VenteProperties proprietes(VenteProperties.ModePaiement mode) {
-        return new VenteProperties(Duration.ofMinutes(15), Duration.ofHours(24), Duration.ofMinutes(2),
-                Duration.ofMinutes(5), mode, null, null, null, null, null, null, null, null, null, false);
+        return new VenteProperties(Duration.ofMinutes(15), Duration.ofHours(24), Duration.ofMinutes(5),
+                Duration.ofMinutes(2), mode, null, null, null, null, null, null, null, null, null, false);
     }
 
     PaiementService paiementService(VenteProperties avec) {
@@ -324,7 +324,7 @@ class VenteEnMemoire {
         public synchronized Mono<Boolean> preparer(Paiement p) {
             Paiement actuel = lignes.values().stream().filter(x -> x.commandeId().equals(p.commandeId())).findFirst()
                     .orElse(null);
-            if (actuel != null && !actuel.etat().preparable()) {
+            if (actuel != null && !actuel.preparable()) {
                 return Mono.just(false);
             }
             if (actuel != null) {
@@ -367,13 +367,12 @@ class VenteEnMemoire {
         }
 
         @Override
-        public Flux<Paiement> aRattraper(Instant soumisAvant, Instant decideAvant, Instant maintenant, int lot) {
+        public Flux<Paiement> aRattraper(Instant soumisAvant, Instant decideAvant, int lot) {
             return Flux.fromIterable(new ArrayList<>(lignes.values()))
                     .filter(p -> p.etat() == EtatPaiement.EN_COURS && !p.enCoursDepuis().isAfter(soumisAvant)
-                            && commandes != null && commandes.lignes.get(p.commandeId()) != null
-                            && commandes.lignes.get(p.commandeId()).expireLe().isAfter(maintenant)
                             || (p.etat() == EtatPaiement.TENU || p.etat() == EtatPaiement.LIBERATION
-                                    || p.etat() == EtatPaiement.REMBOURSEMENT) && !p.tenuLe().isAfter(decideAvant))
+                                    || p.etat() == EtatPaiement.REMBOURSEMENT)
+                                    && !(p.tenuLe() != null ? p.tenuLe() : p.enCoursDepuis()).isAfter(decideAvant))
                     .sort(Comparator.comparing((Paiement p) -> verifications.getOrDefault(p.id(), Instant.MIN)))
                     .take(lot);
         }
@@ -455,6 +454,10 @@ class VenteEnMemoire {
         /** La libération a lieu mais sa réponse se perd (une fois). */
         volatile boolean reponseLiberationPerdue;
         volatile boolean liberationEnPanne;
+        /** Le Kernel crée le séquestre avec une part vendeur décalée de ce montant (parts discordantes). */
+        volatile long decalagePartVendeur;
+        /** Le séquestre relu par son identifiant est dans un état non reconnu. */
+        volatile boolean etatReluInconnu;
         final Set<String> organisationsSansPortefeuille = ConcurrentHashMap.newKeySet();
         final Map<UUID, Sequestre> parCommande = new ConcurrentHashMap<>();
         final Map<String, UUID> commandeDe = new ConcurrentHashMap<>();
@@ -494,7 +497,7 @@ class VenteEnMemoire {
                     case PANNE_AVANT -> Mono.error(new EchecPrestataire(false, null, "délai dépassé", null));
                     case REPONSE_PERDUE_ETAT_INCONNU -> {
                         Sequestre s = new Sequestre("esc-" + UUID.randomUUID(), Sequestre.Statut.INCONNU, "PENDING",
-                                p.montant());
+                                p.montant(), null, null);
                         parCommande.put(p.commandeId(), s);
                         commandeDe.put(s.id(), p.commandeId());
                         yield Mono.error(new EchecPrestataire(false, null, "délai dépassé", null));
@@ -511,7 +514,8 @@ class VenteEnMemoire {
         /** Un second séquestre pour la même commande est refusé par le Kernel simulé (question 4 de M1). */
         Sequestre tenir(Paiement p) {
             return parCommande.computeIfAbsent(p.commandeId(), c -> {
-                Sequestre s = new Sequestre("esc-" + UUID.randomUUID(), Sequestre.Statut.TENU, p.montant());
+                Sequestre s = new Sequestre("esc-" + UUID.randomUUID(), Sequestre.Statut.TENU, "HELD", p.montant(),
+                        p.parts().partVendeur() + decalagePartVendeur, p.parts().partPlateforme());
                 commandeDe.put(s.id(), c);
                 return s;
             });
@@ -527,8 +531,13 @@ class VenteEnMemoire {
 
         @Override
         public Mono<Sequestre> sequestre(String id) {
-            return relectureEnPanne ? Mono.error(new IllegalStateException("Kernel injoignable"))
-                    : Mono.justOrEmpty(parCommande.get(commandeDe.get(id)));
+            relectures.incrementAndGet();
+            if (relectureEnPanne) {
+                return Mono.error(new IllegalStateException("Kernel injoignable"));
+            }
+            Sequestre s = parCommande.get(commandeDe.get(id));
+            return Mono.justOrEmpty(s == null || !etatReluInconnu ? s
+                    : new Sequestre(s.id(), Sequestre.Statut.INCONNU, "PENDING", s.montant(), null, null));
         }
 
         @Override
@@ -570,7 +579,7 @@ class VenteEnMemoire {
             if (s.statut() == Sequestre.Statut.LIBERE || s.statut() == Sequestre.Statut.REMBOURSE) {
                 return Mono.error(new EchecPrestataire(true, null, "déjà " + s.statut(), null));
             }
-            Sequestre nouveau = new Sequestre(id, cible, s.montant());
+            Sequestre nouveau = new Sequestre(id, cible, cible.name(), s.montant(), s.partVendeur(), s.partPlateforme());
             parCommande.put(commande, nouveau);
             return Mono.just(nouveau);
         }

@@ -93,8 +93,8 @@ teaching:
     erreurs-solde-insuffisant: ${VENTE_ERREURS_SOLDE_INSUFFISANT:}
     prix-garanti: PT15M          # D3 : prix d'un devis garanti 15 minutes
     expiration-commande: PT24H   # RNF-03 : commande non payée expirée après 24 heures
-    rattrapage: PT2M             # tâche de rattrapage des paiements soumis sans issue
-    delai-rattrapage: PT5M       # un paiement soumis depuis plus longtemps est relu au Kernel
+    rattrapage: PT5M             # intervalle entre deux passages de la tâche de rattrapage
+    delai-rattrapage: PT2M       # un paiement soumis sans issue depuis plus longtemps est relu au Kernel
     taches-actives: ${VENTE_TACHES_ACTIVES:true}
   comptes:
     # Module comptes (M2). Politique de confidentialité en vigueur : changer la version oblige chaque

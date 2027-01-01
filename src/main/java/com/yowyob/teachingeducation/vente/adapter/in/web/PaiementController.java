@@ -72,6 +72,12 @@ public class PaiementController {
                 .map(p -> p.map(x -> PaiementReponse.de(x, null)));
     }
 
+    @PostMapping("/admin/paiements/{paiementId}/rembourser")
+    @Operation(summary = "Rembourser un séquestre bloqué, avant libération seulement, motif PANNE (administrateur)")
+    public Mono<PaiementReponse> rembourser(@PathVariable UUID paiementId) {
+        return paiements.rembourserParAdministrateur(paiementId).map(p -> PaiementReponse.de(p, null));
+    }
+
     public record PayerRequete(
             @NotBlank(message = "Renvoyez le challengeToken reçu à la demande du code.") @Size(max = 500)
             String challengeToken,

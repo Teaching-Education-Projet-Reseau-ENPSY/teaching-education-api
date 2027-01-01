@@ -27,7 +27,7 @@ class TachesVente {
         this.traitements = traitements;
     }
 
-    @Scheduled(fixedDelayString = "${teaching.vente.rattrapage:PT2M}", initialDelayString = "PT1M")
+    @Scheduled(fixedDelayString = "${teaching.vente.rattrapage:PT5M}", initialDelayString = "PT1M")
     void rattraper() {
         traitements.rattraper()
                 .doOnNext(n -> {

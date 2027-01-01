@@ -297,4 +297,24 @@ databaseChangeLog:
             tableName: vente_paiement
         - dropTable:
             tableName: vente_avoir_mouvement
+      # Pas de retour arrière : les tables supprimées ne sont plus utilisées par le code et ne
+      # contenaient aucune donnée à reprendre. Rollback volontairement sans effet.
+      rollback:
+        - sql:
+            comment: Rien à restaurer (tables abandonnées, sans données de production).
+            sql: SELECT 1
 
+  - changeSet:
+      id: vente-008-operateur-facture
+      author: M7
+      comment: La facture d'un paiement par séquestre porte le moyen PORTEFEUILLE (12 caractères), trop long pour varchar(10).
+      changes:
+        - modifyDataType:
+            tableName: vente_facture
+            columnName: operateur
+            newDataType: varchar(20)
+      rollback:
+        - modifyDataType:
+            tableName: vente_facture
+            columnName: operateur
+            newDataType: varchar(10)

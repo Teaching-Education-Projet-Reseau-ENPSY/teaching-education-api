@@ -26,6 +26,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -39,8 +40,9 @@ import reactor.core.publisher.Mono;
  *   <li>{@link #demanderCode} : portefeuilles, parts figées, {@code POST /escrows/challenge} ;</li>
  *   <li>{@link #payer} : une seule tentative par commande (mise à jour conditionnelle), puis
  *       {@code POST /escrows} avec le code. Jamais rejoué : en cas d'échec, le séquestre est RELU
- *       ({@code GET /escrows?subjectType=TE_COMMANDE&subjectId=…}) ; tenu : on continue ; absent :
- *       l'acheteur peut réessayer ;</li>
+ *       ({@code GET /escrows?subjectType=TE_COMMANDE&subjectId=…}) ; tenu : on continue ; absent
+ *       après un refus certain : l'acheteur peut réessayer ; sinon le paiement reste en cours et la
+ *       tâche de rattrapage tranche après le délai ;</li>
  *   <li>séquestre tenu : {@code vente.paiement.confirme} (une fois), vérification, puis libération
  *       immédiate ou remboursement d'un doublon.</li>
  * </ol>
@@ -54,8 +56,8 @@ public class PaiementService implements PayerUseCase, TraiterPaiementsUseCase {
 
     /**
      * Une décision (libérer, rembourser) plus ancienne est reprise par le rattrapage. Les deux délais
-     * de la tâche (intervalle 2 min, relecture après 5 min) sont en configuration ; celui-ci ne sert
-     * qu'à ne pas doubler la requête en cours.
+     * de la tâche (un paiement soumis est relu après 2 min ; la tâche passe toutes les 5 min) sont en
+     * configuration ; celui-ci ne sert qu'à ne pas doubler la requête en cours.
      */
     static final Duration AGE_MIN_DECISION = Duration.ofMinutes(1);
     static final int LOT = 100;
@@ -105,7 +107,7 @@ public class PaiementService implements PayerUseCase, TraiterPaiementsUseCase {
                             return paiements.parCommande(commande.id())
                                     .map(Optional::of).defaultIfEmpty(Optional.empty())
                                     .flatMap(existant -> {
-                                        if (existant.isPresent() && !existant.get().etat().preparable()) {
+                                        if (existant.isPresent() && !existant.get().preparable()) {
                                             return Mono.error(dejaEnCours());
                                         }
                                         return preparer(moi, commande, existant.map(Paiement::id).orElse(null));
@@ -197,15 +199,17 @@ public class PaiementService implements PayerUseCase, TraiterPaiementsUseCase {
     /**
      * POST /escrows, UNE fois. Puis, séquestre tenu : vérification et libération (une erreur à ce
      * stade est laissée à la tâche de rattrapage : l'argent est en séquestre et l'accès accordé).
-     * Renvoie le paiement relu en base.
+     * Renvoie le paiement relu en base. Seul l'échec du POST passe par {@link #apresEchec} : une
+     * erreur en base après un séquestre créé n'est pas un échec de paiement.
      */
     private Mono<Paiement> mettreEnSequestre(Paiement enCours, PayerCommande demande, String jeton) {
         return avantMiseEnSequestre(enCours)
                 .flatMap(existant -> existant.isPresent()
                         ? continuerAvec(enCours, existant.get())
                         : prestataire.creerSequestre(enCours, demande.jetonDefi(), demande.code(), jeton)
-                                .flatMap(sequestre -> reglement.tenir(enCours, sequestre))
-                                .onErrorResume(e -> apresEchec(enCours, e)))
+                                .<Supplier<Mono<Paiement>>>map(sequestre -> () -> reglement.tenir(enCours, sequestre))
+                                .onErrorResume(e -> Mono.just(() -> apresEchec(enCours, e)))
+                                .flatMap(Supplier::get))
                 .flatMap(tenu -> mener(tenu)
                         .onErrorResume(e -> {
                             JOURNAL.warn("Libération du paiement {} différée : {}", tenu.id(), e.toString());
@@ -251,9 +255,10 @@ public class PaiementService implements PayerUseCase, TraiterPaiementsUseCase {
 
     /**
      * La mise en séquestre a échoué ou sa réponse s'est perdue : jamais de nouvel essai. On RELIT le
-     * séquestre de la commande. Tenu : on continue avec lui. Absent : la tentative est abandonnée et
-     * l'acheteur peut réessayer. Relecture impossible : le paiement reste EN_COURS, la tâche de
-     * rattrapage tranchera (sauf refus certain du Kernel, qui ne laisse aucun doute).
+     * séquestre de la commande. Présent : on continue avec lui. On n'abandonne que sur un refus
+     * CERTAIN du Kernel (4xx hors 408, 409, 429) : l'acheteur peut alors réessayer. Erreur incertaine
+     * (délai, 5xx, 409, réponse illisible) sans séquestre relu, ou relecture impossible : le paiement
+     * reste EN_COURS (409 PAIEMENT_A_VERIFIER) et la tâche de rattrapage tranche après le délai.
      */
     private Mono<Paiement> apresEchec(Paiement enCours, Throwable erreur) {
         EchecPrestataire echec = erreur instanceof EchecPrestataire e ? e
@@ -267,9 +272,17 @@ public class PaiementService implements PayerUseCase, TraiterPaiementsUseCase {
                             relecture.toString());
                     return echec.certain() ? Mono.just(Optional.empty()) : Mono.error(aVerifier());
                 })
-                .flatMap(relu -> relu.isPresent()
-                        ? continuerAvec(enCours, relu.get())
-                        : reglement.abandonner(enCours, raison).then(Mono.<Paiement>error(erreurAcheteur(raison))));
+                .flatMap(relu -> {
+                    if (relu.isPresent()) {
+                        return continuerAvec(enCours, relu.get());
+                    }
+                    if (!echec.certain()) {
+                        JOURNAL.warn("Mise en séquestre de la commande {} incertaine ({}) : le paiement reste en cours.",
+                                enCours.commandeId(), echec.getMessage());
+                        return Mono.error(aVerifier());
+                    }
+                    return reglement.abandonner(enCours, raison).then(Mono.<Paiement>error(erreurAcheteur(raison)));
+                });
     }
 
     // ------------------------------------------------------------------ vérification, libération, remboursement
@@ -296,6 +309,36 @@ public class PaiementService implements PayerUseCase, TraiterPaiementsUseCase {
                             : issueInattendue(paiement, s));
             default -> Mono.just(paiement);
         };
+    }
+
+    /**
+     * Reprise par le rattrapage (ou un administrateur) d'une décision déjà enregistrée. Pour une
+     * libération ou un remboursement, le séquestre est RELU avant tout envoi : déjà libéré ou
+     * remboursé, on le constate ; encore tenu, seulement là, on envoie l'ordre ; dans un autre état
+     * (inconnu, gelé), on n'envoie rien, on journalise et un administrateur est alerté.
+     */
+    private Mono<Paiement> reprendre(Paiement paiement) {
+        if (paiement.etat() != EtatPaiement.LIBERATION && paiement.etat() != EtatPaiement.REMBOURSEMENT) {
+            return mener(paiement);
+        }
+        return prestataire.sequestre(paiement.sequestreId())
+                .switchIfEmpty(Mono.error(() -> new IllegalStateException(
+                        "Séquestre " + paiement.sequestreId() + " introuvable au Kernel")))
+                .flatMap(s -> {
+                    if (paiement.etat() == EtatPaiement.LIBERATION && s.statut() == Sequestre.Statut.LIBERE) {
+                        return reglement.constaterLiberation(paiement);
+                    }
+                    if (paiement.etat() == EtatPaiement.REMBOURSEMENT && s.statut() == Sequestre.Statut.REMBOURSE) {
+                        return reglement.constaterRemboursement(paiement);
+                    }
+                    if (s.statut() == Sequestre.Statut.TENU) {
+                        return mener(paiement);
+                    }
+                    JOURNAL.error("ALERTE séquestre {} dans l'état {} ({}) alors que le paiement {} est en {} : rien "
+                            + "n'est envoyé, à examiner par un administrateur.", s.id(), s.statut(), s.brut(),
+                            paiement.id(), paiement.etat());
+                    return issueInattendue(paiement, s);
+                });
     }
 
     /** L'appel a échoué : le séquestre est relu ; s'il est déjà dans l'état voulu, l'appel avait abouti. */
@@ -335,9 +378,9 @@ public class PaiementService implements PayerUseCase, TraiterPaiementsUseCase {
     }
 
     /**
-     * Un paiement resté EN_COURS (réponse perdue, état inconnu) est relu quand l'acheteur le consulte,
-     * même après l'expiration de la commande, où la tâche de rattrapage s'arrête : un séquestre tenu
-     * qui apparaît est honoré, jamais ignoré. Lecture seule ; aucune erreur n'est remontée.
+     * Un paiement resté EN_COURS (réponse perdue, état inconnu) est aussi relu quand l'acheteur le
+     * consulte, sans attendre la tâche de rattrapage : un séquestre qui apparaît est honoré (ou rendu
+     * si ses parts diffèrent), jamais ignoré. Aucune erreur n'est remontée.
      */
     private Mono<Void> relireSiEnCours(Paiement paiement) {
         if (paiement.etat() != EtatPaiement.EN_COURS) {
@@ -351,6 +394,42 @@ public class PaiementService implements PayerUseCase, TraiterPaiementsUseCase {
                     return Mono.empty();
                 })
                 .then();
+    }
+
+    /**
+     * Administration : rembourser un séquestre bloqué, AVANT libération seulement (motif PANNE). Tenu :
+     * remboursé. En libération : seulement si le Kernel le dit encore tenu (le {@code release} n'a pas
+     * abouti). Déjà en remboursement : l'ordre est repris (relu d'abord).
+     */
+    @Override
+    public Mono<Paiement> rembourserParAdministrateur(UUID paiementId) {
+        return contexte.administrateurPlateforme()
+                .flatMap(admin -> paiements.trouver(paiementId)
+                        .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Paiement introuvable.")))
+                        .flatMap(p -> switch (p.etat()) {
+                            case TENU -> decisionAdministrateur(p);
+                            case LIBERATION -> prestataire.sequestre(p.sequestreId())
+                                    .filter(s -> s.statut() == Sequestre.Statut.TENU)
+                                    .switchIfEmpty(Mono.error(() -> new Erreurs.Conflit("PAIEMENT_NON_REMBOURSABLE",
+                                            "Le séquestre n'est plus tenu chez Yowyob (libéré ou état inconnu) : "
+                                                    + "il ne peut plus être remboursé.")))
+                                    .flatMap(s -> decisionAdministrateur(p));
+                            case REMBOURSEMENT -> reprendre(p);
+                            default -> Mono.error(new Erreurs.Conflit("PAIEMENT_NON_REMBOURSABLE",
+                                    "Seul un séquestre tenu et pas encore libéré peut être remboursé (paiement "
+                                            + p.etat() + ")."));
+                        }))
+                .then(Mono.defer(() -> paiements.trouver(paiementId)))
+                .onErrorMap(PaiementService::traduire);
+    }
+
+    private Mono<Paiement> decisionAdministrateur(Paiement bloque) {
+        JOURNAL.warn("Remboursement du séquestre {} (paiement {}) décidé par un administrateur.",
+                bloque.sequestreId(), bloque.id());
+        return reglement.deciderRemboursementAdministrateur(bloque)
+                .switchIfEmpty(Mono.error(() -> new Erreurs.Conflit("PAIEMENT_MODIFIE",
+                        "Le paiement a changé pendant la demande : relisez-le.")))
+                .flatMap(this::mener);
     }
 
     @Override
@@ -371,7 +450,7 @@ public class PaiementService implements PayerUseCase, TraiterPaiementsUseCase {
     public Mono<Long> rattraper() {
         Instant maintenant = horloge.maintenant();
         return paiements.aRattraper(maintenant.minus(proprietes.delaiRattrapage()),
-                        maintenant.minus(AGE_MIN_DECISION), maintenant, LOT)
+                        maintenant.minus(AGE_MIN_DECISION), LOT)
                 .concatMap(p -> rattraper(p)
                         .onErrorResume(e -> {
                             JOURNAL.warn("Rattrapage du paiement {} en échec : {}", p.id(), e.toString());
@@ -384,12 +463,13 @@ public class PaiementService implements PayerUseCase, TraiterPaiementsUseCase {
     }
 
     /**
-     * Soumis sans issue : le séquestre est relu au Kernel (tenu : confirmation ; aucun : la commande
-     * redevient payable). Tenu, en libération ou en remboursement : mené à son terme.
+     * Soumis sans issue depuis le délai : le séquestre est relu au Kernel, même si la commande a expiré
+     * (présent : confirmation ; aucun : la commande redevient payable). Tenu, en libération ou en
+     * remboursement : mené à son terme, en relisant le séquestre avant tout ordre.
      */
     private Mono<Paiement> rattraper(Paiement paiement) {
         if (paiement.etat() != EtatPaiement.EN_COURS) {
-            return mener(paiement);
+            return reprendre(paiement);
         }
         return prestataire.sequestreDe(paiement.commandeId())
                 .filter(s -> s.statut() != Sequestre.Statut.REMBOURSE)

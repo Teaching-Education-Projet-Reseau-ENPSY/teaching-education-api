@@ -53,7 +53,7 @@ class PaiementTest {
         Paiement nouveau = Paiement.preparer(abandonne.id(), c, "org-v1", PartsSequestre.calculer(1_000,
                 BigDecimal.ZERO), PF, T0);
 
-        assertThat(abandonne.etat().preparable()).isTrue();
+        assertThat(abandonne.preparable()).isTrue();
         assertThat(nouveau.id()).isEqualTo(abandonne.id());
         assertThat(nouveau.motif()).isNull();
     }
@@ -107,10 +107,46 @@ class PaiementTest {
 
     @Test
     void unEtatInconnuNEstNiTenuNiRendu() {
-        Sequestre inconnu = new Sequestre("e", Sequestre.Statut.INCONNU, "PENDING", 10);
+        Sequestre inconnu = new Sequestre("e", Sequestre.Statut.INCONNU, "PENDING", 10L, null, null);
         assertThat(inconnu.inconnu()).isTrue();
         assertThat(inconnu.argentPreleve()).isFalse();
         assertThat(new Sequestre("e", Sequestre.Statut.TENU, 10).argentPreleve()).isTrue();
         assertThat(new Sequestre("e", Sequestre.Statut.REMBOURSE, 10).argentPreleve()).isFalse();
+    }
+
+    @Test
+    void unSequestreNeConcordeQueSiMontantEtPartsSontLesMemes() {
+        Paiement p = prepare(commande(2_500)).enCours(T0);
+
+        assertThat(new Sequestre("e", Sequestre.Statut.TENU, "HELD", 2_500L, 2_375L, 125L).concorde(p)).isTrue();
+        // Ce que le Kernel ne donne pas n'est pas comparé.
+        assertThat(new Sequestre("e", Sequestre.Statut.TENU, "HELD", null, null, null).concorde(p)).isTrue();
+        assertThat(new Sequestre("e", Sequestre.Statut.TENU, "HELD", 2_400L, null, null).concorde(p)).isFalse();
+        assertThat(new Sequestre("e", Sequestre.Statut.TENU, "HELD", 2_500L, 2_400L, 100L).concorde(p)).isFalse();
+    }
+
+    @Test
+    void unSequestreRenduSansAvoirEteTenuLaisseRepreparer() {
+        Paiement enCours = prepare(commande(1_000)).enCours(T0);
+
+        Paiement aRendre = enCours.aRendreSansTenue("e1");
+        Paiement rendu = aRendre.rembourse(T0);
+        Paiement apresTenue = enCours.tenu("e1", T0).remboursement(Paiement.DOUBLON).rembourse(T0);
+
+        assertThat(aRendre.etat()).isEqualTo(EtatPaiement.REMBOURSEMENT);
+        assertThat(aRendre.motif()).isEqualTo(Paiement.PANNE);
+        assertThat(aRendre.sequestreId()).isEqualTo("e1");
+        assertThat(rendu.preparable()).isTrue();
+        assertThat(apresTenue.preparable()).isFalse();
+    }
+
+    @Test
+    void unAdministrateurNeRembourseQuAvantLaLiberation() {
+        Paiement tenu = prepare(commande(1_000)).enCours(T0).tenu("e1", T0);
+
+        assertThat(tenu.remboursementParAdministrateur().motif()).isEqualTo(Paiement.PANNE);
+        assertThat(tenu.liberation().remboursementParAdministrateur().etat()).isEqualTo(EtatPaiement.REMBOURSEMENT);
+        assertThatThrownBy(() -> tenu.liberation().libere(T0).remboursementParAdministrateur())
+                .isInstanceOf(TransitionInterditeException.class);
     }
 }

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Module vente — offres, tarification dégressive, commandes et paiement
-  version: 2.0.0
+  version: 2.1.0
   description: |
     M7. CU35 « Fixer les prix de l'offre » (RF-VTE-01), CU28 « Acheter des unités », CU29
     « Proposer le cours complet », CU30 « Passer au cours complet » (RF-VTE-02, RF-VTE-03), CU10
@@ -54,17 +54,24 @@ info:
        - 422 `CODE_REFUSE` ou `SOLDE_INSUFFISANT` (recharger le portefeuille par Mobile Money chez
          Yowyob), 409 `PAIEMENT_NON_ABOUTI` : rien n'a été prélevé, la commande reste payable avec
          un nouveau code ;
-       - 409 `PAIEMENT_A_VERIFIER` : Yowyob ne répond pas ; ne pas payer une seconde fois, le serveur
-         tranche en quelques minutes (tâche de rattrapage).
+       - 409 `PAIEMENT_A_VERIFIER` : Yowyob ne répond pas ou sa réponse est incertaine ; le paiement
+         reste en cours, ne pas payer une seconde fois : le serveur relit le séquestre et tranche en
+         quelques minutes (tâche de rattrapage). Une tentative n'est abandonnée que sur un refus
+         certain de Yowyob.
+       - séquestre dont le montant ou les parts ne correspondent pas : jamais tenu, remboursé en entier
+         (motif `PANNE`), la commande redevient payable.
     5. Sans paiement sous 24 heures, la commande expire.
 
     **Paiement définitif, sans avoir** (décisions des 25 et 27/12/2026). Seuls un doublon ou un
     cours devenu indisponible avant la libération sont remboursés, en argent, dans le portefeuille
-    Yowyob de l'acheteur. L'avoir n'existe plus : `avoirUtilise` vaut toujours 0.
+    Yowyob de l'acheteur. L'avoir n'existe plus : `avoirUtilise` vaut toujours 0. Hors de ces deux
+    cas, un séquestre bloqué peut être remboursé par un administrateur avant sa libération
+    (motif `PANNE`, `POST /api/vente/admin/paiements/{paiementId}/rembourser`).
 
     **Mode de paiement obligatoire** : `VENTE_MODE_PAIEMENT` (SIMULE ou KERNEL) n'a pas de valeur par
     défaut ; s'il manque, l'application refuse de démarrer. En KERNEL, sans portefeuille de la
-    plateforme ou sans compte de service, la vente est désactivée : 503 `VENTE_DESACTIVEE`, aucun
+    plateforme, sans compte de service ou sans les noms d'état tenu, libéré et remboursé
+    (`VENTE_STATUTS_*`), la vente est désactivée : 503 `VENTE_DESACTIVEE`, aucun
     séquestre n'est créé (on ne bloque jamais un argent qu'on ne pourrait pas libérer).
 
     **États et erreurs du Kernel** : non donnés par la spécification. Les noms reconnus se configurent ;
@@ -73,7 +80,9 @@ info:
 
     **Kernel simulé** (`VENTE_MODE_PAIEMENT=SIMULE`, développement et jalon), même format que le
     séquestre : tout code convient, sauf `000000` (code refusé), `111111` (solde insuffisant),
-    `222222` (séquestre créé mais réponse perdue : relu) et `333333` (panne avant la création).
+    `222222` (séquestre créé mais réponse perdue : relu) et `333333` (panne avant la création :
+    409 `PAIEMENT_A_VERIFIER`, puis abandon par la tâche de rattrapage, aucun séquestre trouvé).
+    Seul le Kernel simulé renseigne `apercuCode` ; en mode KERNEL il est toujours nul.
     L'organisation `sans-portefeuille` n'a pas de portefeuille.
 
     **Événements publiés** (docs/evenements.md) :
@@ -82,7 +91,7 @@ info:
     |---|---|---|---|
     | `vente.paiement.confirme` | M8 (droits), M9 (notification) | `paiement-confirme:<paiementId>` | paiementId, commandeId, acheteurId, montantXaf, avoirUtiliseXaf (0), montantTotalXaf, operateur (`PORTEFEUILLE`), confirmeLe, sequestreId, sousCommandes[vendeurId, montantXaf, unites[], lignes[coursId, uniteIds[], coursComplet, montantXaf]] |
     | `vente.sequestre.libere` | M8 (registre) | `sequestre-libere:<sequestreId>` | sequestreId, paiementId, commandeId, vendeurId (organisation Yowyob), acheteurId, montantXaf, partVendeurXaf, partPlateformeXaf, libereLe |
-    | `vente.paiement.rembourse` | M8 (révocation, registre) | `paiement-rembourse:<paiementId>` | paiementId, commandeId, acheteurId, sequestreId, montantXaf, avoirRestitueXaf (0), motif (`DOUBLON` ou `COURS_INDISPONIBLE`), rembourseLe |
+    | `vente.paiement.rembourse` | M8 (révocation, registre) | `paiement-rembourse:<paiementId>` | paiementId, commandeId, acheteurId, sequestreId, montantXaf, avoirRestitueXaf (0), motif (`DOUBLON`, `COURS_INDISPONIBLE` ou `PANNE`), rembourseLe |
 
     `vente.paiement.converti_en_avoir` n'est plus publié depuis l'abandon de l'avoir.
 
@@ -403,6 +412,32 @@ paths:
         '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
         '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
 
+  /api/vente/admin/paiements/{paiementId}/rembourser:
+    parameters:
+      - name: paiementId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Rembourser un séquestre bloqué, avant libération seulement — administrateur de la plateforme
+      description: |
+        Motif `PANNE`. Paiement `TENU` : remboursé. Paiement `LIBERATION` : seulement si le Kernel dit
+        le séquestre encore tenu (le `release` n'a pas abouti). Paiement `REMBOURSEMENT` : l'ordre est
+        repris, après relecture du séquestre. Remboursement accepté : `etat: REMBOURSE`, commande
+        `REMBOURSEE` si elle était payée, `vente.paiement.rembourse`. Kernel sans réponse :
+        `etat: REMBOURSEMENT`, la tâche de rattrapage termine.
+      responses:
+        '200':
+          description: Paiement après l'ordre
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaiementReponse' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+        '409':
+          description: PAIEMENT_NON_REMBOURSABLE (libéré, remboursé, abandonné, ou séquestre plus tenu), PAIEMENT_MODIFIE
+
   /api/vente/vendeur:
     get:
       summary: Organisation retenue pour encaisser mes ventes de formateur indépendant (lecture seule)
@@ -630,7 +665,10 @@ components:
         devise: { type: string, example: XAF }
         challengeToken: { type: string }
         expireDansSec: { type: integer, format: int64, nullable: true }
-        apercuCode: { type: string, nullable: true }
+        apercuCode:
+          type: string
+          nullable: true
+          description: Indice du Kernel simulé seulement ; toujours nul en mode KERNEL (le code n'arrive que par Yowyob)
     PaiementReponse:
       type: object
       properties:
@@ -645,7 +683,7 @@ components:
         motif:
           type: string
           nullable: true
-          description: CODE_REFUSE, SOLDE_INSUFFISANT, AUCUN_SEQUESTRE (tentative abandonnée) ; DOUBLON, COURS_INDISPONIBLE (remboursement)
+          description: CODE_REFUSE, SOLDE_INSUFFISANT, REFUSE, AUCUN_SEQUESTRE (tentative abandonnée) ; DOUBLON, COURS_INDISPONIBLE, PANNE (remboursement ; PANNE = parts discordantes, séquestre trouvé après abandon, ou décision d'un administrateur)
         creeLe: { type: string, format: date-time }
         tenuLe: { type: string, format: date-time, nullable: true }
         libereLe: { type: string, format: date-time, nullable: true }
