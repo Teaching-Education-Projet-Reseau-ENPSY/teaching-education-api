@@ -420,6 +420,29 @@ class InstitutionsIntegrationTest {
                 .expectBody().jsonPath("$.etat").isEqualTo("SUSPENDUE");
 
         assertThat(etatInstitution.estActive(id).block()).isFalse();
+
+        // 7. Isolation inter-institutions (RNF-06) : un admin d'une autre institution ne voit ni les
+        // pièces ni l'historique de cette institution, même avec X-Institution-Id forgé.
+        UUID autreInstitution = UUID.randomUUID();
+        autorisations.attribuer(autreInstitution, "admin-autre-inst", RoleCampus.ADMINISTRATEUR).block();
+        client.get().uri("/api/institutions/{id}", id)
+                .headers(h -> {
+                    h.setBearerAuth(jeton("admin-autre-inst"));
+                    h.set("X-Institution-Id", id.toString());
+                })
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.nom").isEqualTo("Institut Littoral")
+                .jsonPath("$.emailInstitutionnel").doesNotExist()
+                .jsonPath("$.piecesReferences").doesNotExist();
+        client.get().uri("/api/institutions/{id}/historique", id)
+                .headers(h -> {
+                    h.setBearerAuth(jeton("admin-autre-inst"));
+                    h.set("X-Institution-Id", id.toString());
+                })
+                .exchange()
+                .expectStatus().isForbidden();
     }
 
     private String rattacherJustificatif(String proprietaire, String kernelFileId) {
