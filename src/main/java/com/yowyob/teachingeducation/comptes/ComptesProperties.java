@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
+import org.springframework.util.unit.DataSize;
 
 /**
  * Paramètres du module comptes. Publier une nouvelle politique de confidentialité : changer sa
@@ -23,12 +24,17 @@ public record ComptesProperties(@DefaultValue Politique politique, @DefaultValue
      *
      * @param conservation   durée pendant laquelle une archive prête reste téléchargeable
      * @param preparationMax au-delà, une préparation est jugée interrompue et passe à ECHEC
-     * @param secret         clé de signature des liens de téléchargement provisoires ; vide, une clé
+     * @param secret         clé de signature des liens de téléchargement provisoires, 32 octets au
+     *                       moins. Obligatoire hors des profils local, dev et test : l'application
+     *                       refuse de démarrer sans elle. Dans ces profils seulement, vide, une clé
      *                       aléatoire est tirée au démarrage (les liens ne survivent pas à un
      *                       redémarrage et ne valent que pour l'instance qui les a délivrés)
+     * @param tailleMax      taille maximale d'une archive, gardée en base en attendant le stockage
+     *                       de fichiers de M9 ; au-delà, l'export passe à ECHEC
      */
     public record Exports(@DefaultValue("P7D") Duration conservation,
             @DefaultValue("PT30M") Duration preparationMax,
-            @DefaultValue("") String secret) {
+            @DefaultValue("") String secret,
+            @DefaultValue("10MB") DataSize tailleMax) {
     }
 }

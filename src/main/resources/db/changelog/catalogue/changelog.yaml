@@ -505,3 +505,53 @@ databaseChangeLog:
               - column: { name: expire_le, type: timestamp with time zone, constraints: { nullable: false } }
       rollback:
         - dropTable: { tableName: catalogue_previsualisation }
+
+  - changeSet:
+      id: catalogue-006-notes-unites
+      author: M6
+      changes:
+        # ---------------------------------------------------------------- notes de version d'une unité (TE-08-11)
+        - createTable:
+            tableName: catalogue_note_unite
+            columns:
+              - column:
+                  name: version_id
+                  type: uuid
+                  constraints: { nullable: false, foreignKeyName: fk_catalogue_note_unite_version, references: catalogue_cours_version(id) }
+              - column: { name: unite_id, type: uuid, constraints: { nullable: false } }
+              - column: { name: note, type: varchar(500), constraints: { nullable: false } }
+              - column: { name: ecrite_par, type: varchar(64), constraints: { nullable: false } }
+              - column: { name: ecrite_le, type: timestamp with time zone, constraints: { nullable: false } }
+        - addPrimaryKey:
+            tableName: catalogue_note_unite
+            columnNames: version_id, unite_id
+            constraintName: pk_catalogue_note_unite
+      rollback:
+        - dropTable: { tableName: catalogue_note_unite }
+
+  - changeSet:
+      id: catalogue-007-revocation-previsualisation
+      author: M6
+      comment: >-
+        Identifiant d'un lien de prévisualisation, pour le lister sans son jeton et le révoquer avant
+        son expiration ; index pour supprimer les liens expirés.
+      changes:
+        - addColumn:
+            tableName: catalogue_previsualisation
+            columns:
+              - column: { name: id, type: uuid, defaultValueComputed: gen_random_uuid(), constraints: { nullable: false, unique: true, uniqueConstraintName: uk_catalogue_previsualisation_id } }
+        - createIndex:
+            tableName: catalogue_previsualisation
+            indexName: ix_catalogue_previsualisation_cours
+            columns:
+              - column: { name: cours_id }
+              - column: { name: expire_le }
+        - createIndex:
+            tableName: catalogue_previsualisation
+            indexName: ix_catalogue_previsualisation_expiration
+            columns:
+              - column: { name: expire_le }
+      rollback:
+        - dropIndex: { tableName: catalogue_previsualisation, indexName: ix_catalogue_previsualisation_expiration }
+        - dropIndex: { tableName: catalogue_previsualisation, indexName: ix_catalogue_previsualisation_cours }
+        - dropColumn: { tableName: catalogue_previsualisation, columnName: id }

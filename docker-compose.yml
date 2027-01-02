@@ -11,6 +11,8 @@ services:
       APP_PORT: "8080"
       DB_HOST: postgres
       DB_PORT: "5432"
+      # Liens d'export signés : obligatoire hors des profils local, dev et test (32 octets au moins).
+      TEACHING_COMPTES_EXPORTS_SECRET: "${TEACHING_COMPTES_EXPORTS_SECRET:-}"
     depends_on:
       postgres:
         condition: service_healthy

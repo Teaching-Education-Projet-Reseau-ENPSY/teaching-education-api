@@ -106,13 +106,15 @@ teaching:
     taches-actives: ${TEACHING_COMPTES_TACHES_ACTIVES:true}
     reprise-suppressions: ${TEACHING_COMPTES_REPRISE_SUPPRESSIONS:PT1H}
     # Exports des données (CU02) : durée de disponibilité d'une archive, délai au-delà duquel une
-    # préparation est jugée interrompue, fréquence du nettoyage, et clé de signature des liens de
-    # téléchargement provisoires (à fixer en production ; vide, une clé aléatoire par démarrage).
+    # préparation est jugée interrompue, fréquence du nettoyage, clé de signature des liens de
+    # téléchargement provisoires (32 octets au moins ; obligatoire hors des profils local, dev et
+    # test, sinon l'API refuse de démarrer) et taille maximale d'une archive.
     exports:
       conservation: ${TEACHING_COMPTES_EXPORTS_CONSERVATION:P7D}
       preparation-max: ${TEACHING_COMPTES_EXPORTS_PREPARATION_MAX:PT30M}
       nettoyage: ${TEACHING_COMPTES_EXPORTS_NETTOYAGE:PT1H}
       secret: ${TEACHING_COMPTES_EXPORTS_SECRET:}
+      taille-max: ${TEACHING_COMPTES_EXPORTS_TAILLE_MAX:10MB}
 
 springdoc:
   swagger-ui:

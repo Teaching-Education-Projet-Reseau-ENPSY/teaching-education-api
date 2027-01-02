@@ -7,6 +7,7 @@ import com.yowyob.teachingeducation.catalogue.application.port.in.LireContenusUs
 import com.yowyob.teachingeducation.catalogue.application.port.in.PrevisualiserCoursUseCase;
 import com.yowyob.teachingeducation.catalogue.application.port.out.AttributionsRepositoryPort;
 import com.yowyob.teachingeducation.catalogue.application.port.out.CoursRepositoryPort;
+import com.yowyob.teachingeducation.catalogue.application.port.out.JournalPort;
 import com.yowyob.teachingeducation.catalogue.application.port.out.PrevisualisationsPort;
 import com.yowyob.teachingeducation.shared.securite.ContexteRequete;
 import com.yowyob.teachingeducation.shared.web.Erreurs;
@@ -20,6 +21,7 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
@@ -35,9 +37,12 @@ public class PrevisualisationService implements PrevisualiserCoursUseCase {
     private final PrevisualisationsPort liens;
     private final LireContenusUseCase contenus;
     private final HabilitationCours habilitation;
+    private final JournalPort journal;
 
     public PrevisualisationService(ContexteRequete contexte, CoursRepositoryPort depot,
-            AttributionsRepositoryPort attributions, PrevisualisationsPort liens, LireContenusUseCase contenus) {
+            AttributionsRepositoryPort attributions, PrevisualisationsPort liens, LireContenusUseCase contenus,
+            JournalPort journal) {
+        this.journal = journal;
         this.depot = depot;
         this.liens = liens;
         this.contenus = contenus;
@@ -50,9 +55,27 @@ public class PrevisualisationService implements PrevisualiserCoursUseCase {
             String jeton = jeton();
             Instant maintenant = Instant.now();
             Instant expire = maintenant.plus(Duration.ofDays(DUREE_JOURS));
-            return liens.enregistrer(empreinte(jeton), coursId, v.numero(), a.acteurId(), maintenant, expire)
-                    .thenReturn(new Previsualisation(jeton, coursId, v.numero(), expire));
+            UUID id = UUID.randomUUID();
+            // les liens expirés ne servent plus : ils sont supprimés à chaque création
+            return liens.purgerExpires(maintenant)
+                    .then(liens.enregistrer(id, empreinte(jeton), coursId, v.numero(), a.acteurId(), maintenant, expire))
+                    .thenReturn(new Previsualisation(id, jeton, coursId, v.numero(), expire));
         })));
+    }
+
+    @Override
+    public Flux<LienPrevisualisation> liens(UUID coursId) {
+        return traduire(habilitation.acteur(coursId)).flatMapMany(a -> liens.actifs(coursId, Instant.now())
+                .map(l -> new LienPrevisualisation(l.id(), l.numero(), l.creePar(), l.creeLe(), l.expireLe())));
+    }
+
+    @Override
+    public Mono<Void> revoquer(UUID coursId, UUID lienId) {
+        return traduire(habilitation.acteur(coursId).flatMap(a -> liens.actifs(coursId, Instant.now())
+                .filter(l -> l.id().equals(lienId)).next()
+                .switchIfEmpty(Mono.error(() -> new Erreurs.RessourceIntrouvable("Lien de prévisualisation introuvable.")))
+                .flatMap(l -> liens.supprimer(lienId, coursId))
+                .then(journal.journaliser(a.acteurId(), "PREVISUALISATION_REVOQUEE", coursId, lienId.toString()))));
     }
 
     @Override

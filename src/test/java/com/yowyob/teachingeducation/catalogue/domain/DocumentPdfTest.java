@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -16,10 +17,20 @@ import org.junit.jupiter.api.Test;
 class DocumentPdfTest {
 
     private static final String EMPREINTE_GABARIT_1 = "4f75fe858b7fbfcf6d6c3953019e1edb742aac23b354f55733c9b27b8ddd578b";
+    private static final String EMPREINTE_GABARIT_2 = "1b01fccc11946ae1dd80e709da6dae796737cd81fda7570f21166117d077c0bf";
 
     @Test
     void leGabarit1EstFige() {
         assertThat(DocumentPdf.empreinte(DocumentPdf.generer(document(1)))).isEqualTo(EMPREINTE_GABARIT_1);
+    }
+
+    @Test
+    void leGabarit2EstFigeEtDonneLaPageDuSiteWeb() {
+        byte[] pdf = DocumentPdf.generer(document(2));
+        assertThat(DocumentPdf.empreinte(pdf)).isEqualTo(EMPREINTE_GABARIT_2);
+        assertThat(new String(pdf, StandardCharsets.ISO_8859_1))
+                .contains("sur Teaching/Education, page /verifier/ABCDEFGHJKMNPQRSTVWX")
+                .doesNotContain("/api/");
     }
 
     @Test
