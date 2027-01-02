@@ -17,14 +17,15 @@ import com.yowyob.teachingeducation.vente.application.port.in.SuivreCatalogueUse
 import com.yowyob.teachingeducation.vente.application.port.in.TraiterPaiementsUseCase;
 import com.yowyob.teachingeducation.vente.application.port.out.PrestatairePaiementPort;
 import com.yowyob.teachingeducation.vente.domain.CoursVendable;
-import com.yowyob.teachingeducation.vente.domain.EtatPrestataire;
+import com.yowyob.teachingeducation.vente.domain.DefiPaiement;
 import com.yowyob.teachingeducation.vente.domain.Paiement;
-import com.yowyob.teachingeducation.vente.domain.ResultatPrestataire;
+import com.yowyob.teachingeducation.vente.domain.Sequestre;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
@@ -53,8 +54,9 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
- * Module vente sur une vraie base (contrat docs/contrats/vente.yaml), prestataire simulé : parcours
- * d'achat complet, idempotence des confirmations (T11), réservation des unités, avoir, expiration.
+ * Module vente sur une vraie base (contrat docs/contrats/vente.yaml), Kernel de test au format du
+ * séquestre : parcours d'achat complet, une seule tentative par commande sous concurrence réelle,
+ * réponse perdue, plantage et rattrapage, doublon remboursé sous concurrence, expiration.
  */
 @Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
@@ -70,9 +72,9 @@ class VenteIntegrationTest {
 
     static final String TENANT = "tenant-teaching-test";
     static final RSAKey CLE = genererCle();
-    static final String NUMERO_OK = "677123456";
-    static final String NUMERO_REFUS = "600000000";
-    static final String NUMERO_INCOHERENT = "600000002";
+    static final String CODE_OK = "482913";
+    static final String CODE_REFUSE = "000000";
+    static final String CODE_REPONSE_PERDUE = "222222";
     static final String ADMIN = "admin-vente-test";
 
     @Container
@@ -90,40 +92,98 @@ class VenteIntegrationTest {
     }
 
     /**
-     * Prestataire de test, prioritaire sur le simulé : il compte ses appels par paiement, ralentit la
-     * création de session (pour provoquer les courses) et laisse « sans nouvelle » les numéros de
-     * {@link #EN_ATTENTE}.
+     * Kernel de test, prioritaire sur le simulé : séquestres par commande, appels comptés, mise en
+     * séquestre ralentie (pour provoquer les courses), relecture en panne pour les commandes de
+     * {@link #EN_PANNE}.
      */
-    static final class PrestataireDeTest implements PrestatairePaiementPort {
-        static final Set<String> EN_ATTENTE = ConcurrentHashMap.newKeySet();
-        static final Map<String, AtomicInteger> SESSIONS = new ConcurrentHashMap<>();
-        static final Map<String, AtomicInteger> DEBITS = new ConcurrentHashMap<>();
+    static final class KernelDeTest implements PrestatairePaiementPort {
+        static final Map<UUID, Sequestre> SEQUESTRES = new ConcurrentHashMap<>();
+        static final Map<String, UUID> COMMANDE_DE = new ConcurrentHashMap<>();
+        static final Map<UUID, AtomicInteger> CREATIONS = new ConcurrentHashMap<>();
+        static final Map<UUID, AtomicInteger> LIBERATIONS = new ConcurrentHashMap<>();
+        static final Map<UUID, AtomicInteger> REMBOURSEMENTS = new ConcurrentHashMap<>();
+        static final Set<UUID> EN_PANNE = ConcurrentHashMap.newKeySet();
 
-        @Override
-        public Mono<String> creerSession(Paiement paiement, String libelle) {
-            return Mono.delay(Duration.ofMillis(300))
-                    .map(t -> {
-                        SESSIONS.computeIfAbsent(paiement.cleIdempotence(), k -> new AtomicInteger()).incrementAndGet();
-                        return "test-" + paiement.cleIdempotence();
-                    });
+        static int compte(Map<UUID, AtomicInteger> compteur, String commandeId) {
+            AtomicInteger n = compteur.get(UUID.fromString(commandeId));
+            return n == null ? 0 : n.get();
+        }
+
+        static Sequestre tenir(UUID commandeId, long montant) {
+            return SEQUESTRES.computeIfAbsent(commandeId, c -> {
+                Sequestre s = new Sequestre("esc-" + UUID.randomUUID(), Sequestre.Statut.TENU, montant);
+                COMMANDE_DE.put(s.id(), c);
+                return s;
+            });
         }
 
         @Override
-        public Mono<Void> demanderDebit(Paiement paiement) {
-            return Mono.fromRunnable(() ->
-                    DEBITS.computeIfAbsent(paiement.cleIdempotence(), k -> new AtomicInteger()).incrementAndGet());
+        public Mono<String> portefeuilleAcheteur(String jetonAcheteur) {
+            return Mono.just("w-acheteur");
         }
 
         @Override
-        public Mono<ResultatPrestataire> consulter(Paiement paiement) {
-            String numero = paiement.numero() == null ? "" : paiement.numero();
-            if (EN_ATTENTE.contains(numero)) {
-                return Mono.just(ResultatPrestataire.enCours());
+        public Mono<String> portefeuilleOrganisation(String organisationId) {
+            return organisationId.startsWith("org-sans-") ? Mono.empty() : Mono.just("w-" + organisationId);
+        }
+
+        @Override
+        public Mono<DefiPaiement> demanderCode(Paiement paiement, String jetonAcheteur) {
+            return Mono.just(new DefiPaiement("defi-" + UUID.randomUUID(), 300L, null));
+        }
+
+        @Override
+        public Mono<Sequestre> creerSequestre(Paiement p, String jetonDefi, String code, String jetonAcheteur) {
+            return Mono.delay(Duration.ofMillis(300)).flatMap(t -> {
+                CREATIONS.computeIfAbsent(p.commandeId(), k -> new AtomicInteger()).incrementAndGet();
+                return switch (code) {
+                    case CODE_REFUSE -> Mono.error(new EchecPrestataire(true, Paiement.CODE_REFUSE, "code", null));
+                    case CODE_REPONSE_PERDUE -> {
+                        tenir(p.commandeId(), p.montant());
+                        yield Mono.error(new EchecPrestataire(false, null, "délai dépassé", null));
+                    }
+                    default -> Mono.just(tenir(p.commandeId(), p.montant()));
+                };
+            });
+        }
+
+        @Override
+        public Mono<Sequestre> sequestreDe(UUID commandeId) {
+            return EN_PANNE.contains(commandeId) ? Mono.error(new IllegalStateException("Kernel injoignable"))
+                    : Mono.justOrEmpty(SEQUESTRES.get(commandeId));
+        }
+
+        @Override
+        public Mono<Sequestre> sequestre(String id) {
+            return Mono.justOrEmpty(COMMANDE_DE.get(id)).map(SEQUESTRES::get);
+        }
+
+        @Override
+        public Mono<Sequestre> liberer(String id) {
+            return changer(id, Sequestre.Statut.LIBERE, LIBERATIONS);
+        }
+
+        @Override
+        public Mono<Sequestre> rembourser(String id, String motif) {
+            return changer(id, Sequestre.Statut.REMBOURSE, REMBOURSEMENTS);
+        }
+
+        @Override
+        public Mono<Sequestre> geler(String id, String motif) {
+            return changer(id, Sequestre.Statut.GELE, new ConcurrentHashMap<>());
+        }
+
+        private static synchronized Mono<Sequestre> changer(String id, Sequestre.Statut cible,
+                Map<UUID, AtomicInteger> compteur) {
+            UUID commande = COMMANDE_DE.get(id);
+            Sequestre s = commande == null ? null : SEQUESTRES.get(commande);
+            if (s == null || s.statut() == Sequestre.Statut.LIBERE || s.statut() == Sequestre.Statut.REMBOURSE) {
+                return Mono.error(new EchecPrestataire(true, null, "refusé (409)", null));
             }
-            EtatPrestataire etat = NUMERO_REFUS.equals(numero) ? EtatPrestataire.ECHOUE : EtatPrestataire.CONFIRME;
-            long ecart = NUMERO_INCOHERENT.equals(numero) ? 1 : 0;
-            return Mono.just(new ResultatPrestataire(etat, paiement.montant() + ecart, paiement.devise(),
-                    paiement.cleIdempotence()));
+            compteur.computeIfAbsent(commande, k -> new AtomicInteger()).incrementAndGet();
+            Sequestre nouveau = new Sequestre(id, cible, s.montant());
+            SEQUESTRES.put(commande, nouveau);
+            return Mono.just(nouveau);
         }
     }
 
@@ -131,8 +191,8 @@ class VenteIntegrationTest {
     static class Doubles {
         @Bean
         @Primary
-        PrestatairePaiementPort prestataireDeTest() {
-            return new PrestataireDeTest();
+        PrestatairePaiementPort kernelDeTest() {
+            return new KernelDeTest();
         }
 
         @Bean
@@ -178,18 +238,22 @@ class VenteIntegrationTest {
         b = UUID.randomUUID();
         c = UUID.randomUUID();
         catalogue.coursPublie(new CoursVendable(cours, vendeur, 1, true, Set.of(a, b, c))).block();
-        client.put().uri("/api/vente/cours/{c}/offre", cours)
-                .headers(h -> h.setBearerAuth(jeton(vendeur)))
+        fixerOffre(vendeur, cours).expectStatus().isOk()
+                .expectBody().jsonPath("$.enVente").isEqualTo(true).jsonPath("$.version").isEqualTo(1);
+    }
+
+    // ------------------------------------------------------------------ outils
+
+    private WebTestClient.ResponseSpec fixerOffre(String qui, UUID coursId) {
+        return client.put().uri("/api/vente/cours/{c}/offre", coursId)
+                .headers(h -> h.setBearerAuth(jeton(qui)))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(Map.of("prixComplet", 12_000, "unites", List.of(
                         Map.of("uniteId", a, "prixBase", 8_000),
                         Map.of("uniteId", b, "prixBase", 4_000),
                         Map.of("uniteId", c, "prixBase", 4_000))))
-                .exchange().expectStatus().isOk()
-                .expectBody().jsonPath("$.enVente").isEqualTo(true).jsonPath("$.version").isEqualTo(1);
+                .exchange();
     }
-
-    // ------------------------------------------------------------------ outils
 
     private String devis(String qui, Object... unites) {
         return client.post().uri("/api/vente/devis")
@@ -213,21 +277,32 @@ class VenteIntegrationTest {
                 .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
     }
 
-    private WebTestClient.ResponseSpec payer(String qui, String commandeId, String numero) {
-        return client.post().uri("/api/vente/commandes/{id}/paiements", commandeId)
+    private WebTestClient.ResponseSpec demanderCode(String qui, String commandeId) {
+        return client.post().uri("/api/vente/commandes/{id}/paiement/code", commandeId)
                 .headers(h -> h.setBearerAuth(jeton(qui)))
-                .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(Map.of("operateur", "MTN", "numero", numero))
                 .exchange();
     }
 
-    private String paiement(String qui, String commandeId, String numero) {
-        return payer(qui, commandeId, numero).expectStatus().isCreated()
-                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+    /** Demande le code et renvoie le challengeToken. */
+    private String code(String qui, String commandeId) {
+        return demanderCode(qui, commandeId).expectStatus().isOk()
+                .expectBody(Map.class).returnResult().getResponseBody().get("challengeToken").toString();
     }
 
-    private WebTestClient.BodyContentSpec verifier(String qui, String paiementId) {
-        return client.post().uri("/api/vente/paiements/{id}/verification", paiementId)
+    private WebTestClient.ResponseSpec payer(String qui, String commandeId, String defi, String code) {
+        return client.post().uri("/api/vente/commandes/{id}/paiement", commandeId)
+                .headers(h -> h.setBearerAuth(jeton(qui)))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("challengeToken", defi, "code", code))
+                .exchange();
+    }
+
+    private WebTestClient.BodyContentSpec payerAvecCode(String qui, String commandeId, String code) {
+        return payer(qui, commandeId, code(qui, commandeId), code).expectStatus().isOk().expectBody();
+    }
+
+    private WebTestClient.BodyContentSpec lireCommande(String qui, String commandeId) {
+        return client.get().uri("/api/vente/commandes/{id}", commandeId)
                 .headers(h -> h.setBearerAuth(jeton(qui)))
                 .exchange().expectStatus().isOk().expectBody();
     }
@@ -236,7 +311,51 @@ class VenteIntegrationTest {
         return base.sql(sql).bind("v", valeur).map(l -> l.get("n", Long.class)).one().block();
     }
 
-    // ------------------------------------------------------------------ parcours
+    private String etatPaiement(String commandeId) {
+        return base.sql("SELECT etat FROM vente_paiement_sequestre WHERE commande_id = :c")
+                .bind("c", UUID.fromString(commandeId)).map(l -> l.get("etat", String.class)).one().block();
+    }
+
+    private String idPaiement(String commandeId) {
+        return base.sql("SELECT id FROM vente_paiement_sequestre WHERE commande_id = :c")
+                .bind("c", UUID.fromString(commandeId)).map(l -> l.get("id", UUID.class).toString()).one().block();
+    }
+
+    private long evenements(String cle) {
+        return compter("SELECT count(*) AS n FROM socle_evenement_sortant WHERE cle_idempotence = :v", cle);
+    }
+
+    /**
+     * Plantage simulé : le code a été soumis et l'argent mis en séquestre, mais notre API est tombée
+     * avant d'enregistrer le résultat (paiement EN_COURS depuis 10 minutes).
+     */
+    private void plantageApresMiseEnSequestre(String qui, String commandeId) {
+        code(qui, commandeId);
+        UUID id = UUID.fromString(commandeId);
+        base.sql("UPDATE vente_commande SET etat = 'PAIEMENT_EN_COURS' WHERE id = :c").bind("c", id).then().block();
+        base.sql("UPDATE vente_paiement_sequestre SET etat = 'EN_COURS', en_cours_depuis = now() - interval '10 minutes' "
+                + "WHERE commande_id = :c").bind("c", id).then().block();
+        long montant = base.sql("SELECT montant FROM vente_paiement_sequestre WHERE commande_id = :c").bind("c", id)
+                .map(l -> l.get("montant", java.math.BigDecimal.class).longValueExact()).one().block();
+        KernelDeTest.tenir(id, montant);
+    }
+
+    /** Seconde commande des mêmes unités, passée par un chemin imprévu : le filet doit la rattraper. */
+    private String doublonDe(String qui, String commandeId) {
+        UUID id = UUID.randomUUID();
+        base.sql("""
+                        INSERT INTO vente_commande (id, acheteur_id, devis_id, etat, lignes, montant_total, avoir_utilise,
+                            cree_le, expire_le)
+                        SELECT :id, acheteur_id, :devis, 'EN_ATTENTE', lignes, montant_total, 0, now(),
+                            now() + interval '24 hours'
+                        FROM vente_commande WHERE id = :origine
+                        """)
+                .bind("id", id).bind("devis", UUID.randomUUID()).bind("origine", UUID.fromString(commandeId))
+                .then().block();
+        return id.toString();
+    }
+
+    // ------------------------------------------------------------------ offre et vendeur
 
     @Test
     void lOffreEstPubliqueSansJeton() {
@@ -258,128 +377,26 @@ class VenteIntegrationTest {
     }
 
     @Test
-    void unAchatCompletDuDevisALaFacture() {
-        String devisId = devis(awa, a);
-        String commandeId = commander(awa, devisId).expectStatus().isCreated()
-                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
-        // Valider deux fois le même devis rend la même commande.
-        commander(awa, devisId).expectStatus().isOk().expectBody().jsonPath("$.id").isEqualTo(commandeId);
+    void unVendeurSansPortefeuilleNeFixePasDePrix() {
+        // L'organisation de sa session (org-sans-…) n'a pas de portefeuille : rien n'est retenu.
+        String sansPortefeuille = "sans-" + UUID.randomUUID();
+        UUID autre = UUID.randomUUID();
+        catalogue.coursPublie(new CoursVendable(autre, sansPortefeuille, 1, true, Set.of(a, b, c))).block();
 
-        String paiementId = paiement(awa, commandeId, NUMERO_OK);
-        payer(awa, commandeId, NUMERO_OK).expectStatus().isOk().expectBody().jsonPath("$.id").isEqualTo(paiementId);
-
-        verifier(awa, paiementId)
-                .jsonPath("$.etat").isEqualTo("CONFIRME")
-                .jsonPath("$.etatCommande").isEqualTo("PAYEE")
-                .jsonPath("$.numeroMasque").isEqualTo("6•••••456");
-
-        client.get().uri("/api/vente/commandes/{id}/facture", commandeId)
-                .headers(h -> h.setBearerAuth(jeton(awa)))
-                .exchange().expectStatus().isOk()
-                .expectBody()
-                .jsonPath("$.montantPaye").isEqualTo(8_000)
-                .jsonPath("$.numero").exists();
-        assertThat(compter("SELECT count(*) AS n FROM vente_facture WHERE commande_id = :v AND numero LIKE 'FV-%'",
-                UUID.fromString(commandeId))).isEqualTo(1);
-
-        // Le suivant bénéficie de la remise : B ne coûte plus 4 000.
-        client.post().uri("/api/vente/devis")
-                .headers(h -> h.setBearerAuth(jeton(awa)))
-                .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(Map.of("articles", List.of(Map.of("coursId", cours, "coursComplet", true))))
-                .exchange().expectStatus().isCreated()
-                .expectBody().jsonPath("$.total").isEqualTo(4_000);
-    }
-
-    @Test
-    void cinqConfirmationsNeCreentQuUnEvenementEtUneFacture() {
-        String commandeId = commande(awa, a);
-        String paiementId = paiement(awa, commandeId, NUMERO_OK);
-
-        for (int i = 0; i < 5; i++) {
-            verifier(awa, paiementId).jsonPath("$.etat").isEqualTo("CONFIRME");
-        }
-
-        assertThat(compter("SELECT count(*) AS n FROM socle_evenement_sortant WHERE cle_idempotence = :v",
-                "paiement-confirme:" + paiementId)).isEqualTo(1);
-        assertThat(compter("SELECT count(*) AS n FROM vente_facture WHERE commande_id = :v",
-                UUID.fromString(commandeId))).isEqualTo(1);
-        assertThat(compter("SELECT count(*) AS n FROM vente_reservation WHERE commande_id = :v",
-                UUID.fromString(commandeId))).isZero();
-    }
-
-    @Test
-    void uneSeuleCommandeEnAttenteParCours() {
-        // Point 5 de la revue : sans cette règle, des commandes d'une unité créées avant d'en payer
-        // une seule dépassaient ensemble le prix du cours complet.
-        String premier = devis(awa, a);
-        String second = devis(awa, b);
-        commander(awa, premier).expectStatus().isCreated();
-
-        commander(awa, second).expectStatus().isEqualTo(HttpStatus.CONFLICT)
-                .expectBody().jsonPath("$.code").isEqualTo("COMMANDE_EN_COURS");
-        // La transaction annulée ne laisse ni commande ni réservation pour le second devis.
-        assertThat(compter("SELECT count(*) AS n FROM vente_commande WHERE devis_id = :v", UUID.fromString(second)))
+        fixerOffre(sansPortefeuille, autre).expectStatus().isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT)
+                .expectBody().jsonPath("$.code").isEqualTo("VENDEUR_SANS_PORTEFEUILLE");
+        assertThat(compter("SELECT count(*) AS n FROM vente_compte_vendeur WHERE vendeur_id = :v", sansPortefeuille))
                 .isZero();
     }
 
     @Test
-    void unRefusFaitEchouerLaCommandeEtLibereLesUnites() {
-        String commandeId = commande(awa, a);
-        String paiementId = paiement(awa, commandeId, NUMERO_REFUS);
+    void unCoursDInstitutionNEstPasVendableTantQueSonOrganisationNEstPasConnue() {
+        UUID autre = UUID.randomUUID();
+        String prof = "prof-" + UUID.randomUUID();
+        catalogue.coursPublie(new CoursVendable(autre, prof, 1, true, Set.of(a, b, c), UUID.randomUUID())).block();
 
-        verifier(awa, paiementId)
-                .jsonPath("$.etat").isEqualTo("ECHOUE")
-                .jsonPath("$.etatCommande").isEqualTo("ECHOUEE");
-        assertThat(compter("SELECT count(*) AS n FROM vente_reservation WHERE commande_id = :v",
-                UUID.fromString(commandeId))).isZero();
-        // L'unité peut de nouveau être commandée.
-        commande(awa, a);
-    }
-
-    @Test
-    void lesAchatsDUnAutreSontIntrouvables() {
-        String commandeId = commande(awa, a);
-
-        client.get().uri("/api/vente/commandes/{id}", commandeId)
-                .headers(h -> h.setBearerAuth(jeton(bob)))
-                .exchange().expectStatus().isNotFound();
-        payer(bob, commandeId, NUMERO_OK).expectStatus().isNotFound();
-    }
-
-    @Test
-    void uneCommandeCouverteParLAvoirEstPayeeDEmblee() {
-        base.sql("""
-                        INSERT INTO vente_avoir_mouvement (id, acheteur_id, montant, commande_id, paiement_id, motif, cree_le)
-                        VALUES (:id, :a, 10000, :c, :p, 'DEBIT_NON_HONORE', now())
-                        """)
-                .bind("id", UUID.randomUUID()).bind("a", awa).bind("c", UUID.randomUUID()).bind("p", UUID.randomUUID())
-                .then().block();
-
-        commander(awa, devis(awa, a)).expectStatus().isCreated()
-                .expectBody()
-                .jsonPath("$.etat").isEqualTo("PAYEE")
-                .jsonPath("$.avoirUtilise").isEqualTo(8_000)
-                .jsonPath("$.montantAPayer").isEqualTo(0);
-        client.get().uri("/api/vente/avoir").headers(h -> h.setBearerAuth(jeton(awa)))
-                .exchange().expectStatus().isOk()
-                .expectBody().jsonPath("$.solde").isEqualTo(2_000);
-    }
-
-    @Test
-    void uneCommandeNonPayeeExpireEtRendSesUnites() {
-        String commandeId = commande(awa, a);
-        base.sql("UPDATE vente_commande SET expire_le = :t WHERE id = :id")
-                .bind("t", Instant.now().minusSeconds(60)).bind("id", UUID.fromString(commandeId)).then().block();
-
-        traitements.expirerCommandes().block();
-
-        client.get().uri("/api/vente/commandes/{id}", commandeId)
-                .headers(h -> h.setBearerAuth(jeton(awa)))
-                .exchange().expectStatus().isOk()
-                .expectBody().jsonPath("$.etat").isEqualTo("EXPIREE");
-        payer(awa, commandeId, NUMERO_OK).expectStatus().isEqualTo(HttpStatus.CONFLICT)
-                .expectBody().jsonPath("$.code").isEqualTo("COMMANDE_NON_PAYABLE");
+        fixerOffre(prof, autre).expectStatus().isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT)
+                .expectBody().jsonPath("$.code").isEqualTo("VENDEUR_SANS_PORTEFEUILLE");
     }
 
     @Test
@@ -395,110 +412,234 @@ class VenteIntegrationTest {
                 .expectBody().jsonPath("$.code").isEqualTo("PRIX_COMPLET_TROP_HAUT");
     }
 
+    // ------------------------------------------------------------------ parcours
+
     @Test
-    void unDoubleClicNeDeclencheQuUneDemandeDeDebit() {
-        // Point 7 de la revue : huit demandes simultanées pour la même commande.
+    void unAchatCompletDuDevisALaLiberation() {
+        String devisId = devis(awa, a);
+        String commandeId = commander(awa, devisId).expectStatus().isCreated()
+                .expectBody(Map.class).returnResult().getResponseBody().get("id").toString();
+        // Valider deux fois le même devis rend la même commande.
+        commander(awa, devisId).expectStatus().isOk().expectBody().jsonPath("$.id").isEqualTo(commandeId);
+
+        demanderCode(awa, commandeId).expectStatus().isOk().expectBody()
+                .jsonPath("$.montant").isEqualTo(8_000)
+                .jsonPath("$.challengeToken").exists();
+        payerAvecCode(awa, commandeId, CODE_OK)
+                .jsonPath("$.etat").isEqualTo("LIBERE")
+                .jsonPath("$.etatCommande").isEqualTo("PAYEE")
+                .jsonPath("$.sequestreId").exists();
+        String paiementId = idPaiement(commandeId);
+
+        assertThat(compter("SELECT (part_vendeur + part_plateforme)::bigint AS n FROM vente_paiement_sequestre WHERE id = :v",
+                UUID.fromString(paiementId))).isEqualTo(8_000);
+        assertThat(evenements("paiement-confirme:" + paiementId)).isEqualTo(1);
+        assertThat(compter("SELECT count(*) AS n FROM socle_evenement_sortant WHERE type = 'vente.sequestre.libere' "
+                + "AND charge::text LIKE '%' || :v || '%'", paiementId)).isEqualTo(1);
+        assertThat(KernelDeTest.compte(KernelDeTest.CREATIONS, commandeId)).isEqualTo(1);
+        assertThat(KernelDeTest.compte(KernelDeTest.LIBERATIONS, commandeId)).isEqualTo(1);
+        assertThat(compter("SELECT count(*) AS n FROM vente_reservation WHERE commande_id = :v",
+                UUID.fromString(commandeId))).isZero();
+        assertThat(compter("SELECT count(*) AS n FROM vente_compte_vendeur WHERE vendeur_id = :v", vendeur))
+                .isEqualTo(1);
+
+        client.get().uri("/api/vente/commandes/{id}/facture", commandeId)
+                .headers(h -> h.setBearerAuth(jeton(awa)))
+                .exchange().expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.montantPaye").isEqualTo(8_000)
+                .jsonPath("$.operateur").isEqualTo("PORTEFEUILLE")
+                .jsonPath("$.numero").exists();
+
+        // Le suivant bénéficie de la remise : le reste du cours ne coûte plus 8 000.
+        client.post().uri("/api/vente/devis")
+                .headers(h -> h.setBearerAuth(jeton(awa)))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("articles", List.of(Map.of("coursId", cours, "coursComplet", true))))
+                .exchange().expectStatus().isCreated()
+                .expectBody().jsonPath("$.total").isEqualTo(4_000);
+    }
+
+    @Test
+    void uneSeuleCommandeEnAttenteParCours() {
+        String premier = devis(awa, a);
+        String second = devis(awa, b);
+        commander(awa, premier).expectStatus().isCreated();
+
+        commander(awa, second).expectStatus().isEqualTo(HttpStatus.CONFLICT)
+                .expectBody().jsonPath("$.code").isEqualTo("COMMANDE_EN_COURS");
+        assertThat(compter("SELECT count(*) AS n FROM vente_commande WHERE devis_id = :v", UUID.fromString(second)))
+                .isZero();
+    }
+
+    @Test
+    void unCodeRefuseLaisseLaCommandePayable() {
         String commandeId = commande(awa, a);
+
+        payer(awa, commandeId, code(awa, commandeId), CODE_REFUSE)
+                .expectStatus().isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT)
+                .expectBody().jsonPath("$.code").isEqualTo("CODE_REFUSE");
+
+        lireCommande(awa, commandeId).jsonPath("$.etat").isEqualTo("EN_ATTENTE");
+        assertThat(etatPaiement(commandeId)).isEqualTo("ABANDONNE");
+        payerAvecCode(awa, commandeId, CODE_OK).jsonPath("$.etat").isEqualTo("LIBERE");
+    }
+
+    @Test
+    void lesAchatsDUnAutreSontIntrouvables() {
+        String commandeId = commande(awa, a);
+
+        client.get().uri("/api/vente/commandes/{id}", commandeId)
+                .headers(h -> h.setBearerAuth(jeton(bob)))
+                .exchange().expectStatus().isNotFound();
+        demanderCode(bob, commandeId).expectStatus().isNotFound();
+    }
+
+    @Test
+    void uneCommandeNonPayeeExpireEtRendSesUnites() {
+        String commandeId = commande(awa, a);
+        base.sql("UPDATE vente_commande SET expire_le = :t WHERE id = :id")
+                .bind("t", Instant.now().minusSeconds(60)).bind("id", UUID.fromString(commandeId)).then().block();
+
+        traitements.expirerCommandes().block();
+
+        lireCommande(awa, commandeId).jsonPath("$.etat").isEqualTo("EXPIREE");
+        demanderCode(awa, commandeId).expectStatus().isEqualTo(HttpStatus.CONFLICT)
+                .expectBody().jsonPath("$.code").isEqualTo("COMMANDE_NON_PAYABLE");
+    }
+
+    // ------------------------------------------------------------------ double paiement
+
+    @Test
+    void unDoubleClicNeSoumetQuUneTentative() {
+        // Huit soumissions simultanées du même code pour la même commande.
+        String commandeId = commande(awa, a);
+        String defi = code(awa, commandeId);
         WebClient web = WebClient.create("http://localhost:" + port);
         String j = jeton(awa);
 
         List<Integer> statuts = Flux.range(0, 8)
-                .flatMap(i -> web.post().uri("/api/vente/commandes/{id}/paiements", commandeId)
+                .flatMap(i -> web.post().uri("/api/vente/commandes/{id}/paiement", commandeId)
                         .headers(h -> h.setBearerAuth(j))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .bodyValue(Map.of("operateur", "MTN", "numero", NUMERO_OK))
+                        .bodyValue(Map.of("challengeToken", defi, "code", CODE_OK))
                         .exchangeToMono(r -> r.releaseBody().thenReturn(r.statusCode().value())), 8)
                 .collectList().block(Duration.ofSeconds(30));
 
-        assertThat(statuts).hasSize(8).allMatch(s -> s == 200 || s == 201);
-        assertThat(statuts).filteredOn(s -> s == 201).hasSize(1);
-        String cle = "commande-" + commandeId;
-        assertThat(PrestataireDeTest.SESSIONS.get(cle).get()).isEqualTo(1);
-        assertThat(PrestataireDeTest.DEBITS.get(cle).get()).isEqualTo(1);
+        assertThat(statuts).hasSize(8).allMatch(s -> s == 200 || s == 409);
+        assertThat(statuts).filteredOn(s -> s == 200).hasSize(1);
+        assertThat(KernelDeTest.compte(KernelDeTest.CREATIONS, commandeId)).isEqualTo(1);
+        assertThat(evenements("paiement-confirme:" + idPaiement(commandeId))).isEqualTo(1);
     }
 
     @Test
-    void deuxConfirmationsSimultaneesNePaientPasDeuxFoisLeMemeCours() {
-        // Point 6 de la revue : une commande expirée et une nouvelle, confirmées en même temps.
-        for (int essai = 0; essai < 10; essai++) {
-            String acheteur = "concurrent-" + UUID.randomUUID();
-            String numero = String.format("6770%05d", essai);
-            PrestataireDeTest.EN_ATTENTE.add(numero);
-
-            String ancienne = commande(acheteur, a);
-            String paiementAncien = paiement(acheteur, ancienne, numero);
-            base.sql("UPDATE vente_commande SET expire_le = :t WHERE id = :id")
-                    .bind("t", Instant.now().minusSeconds(60)).bind("id", UUID.fromString(ancienne)).then().block();
-            traitements.expirerCommandes().block();
-            String nouvelle = commande(acheteur, a);
-            String paiementNouveau = paiement(acheteur, nouvelle, numero);
-
-            PrestataireDeTest.EN_ATTENTE.remove(numero);
-            WebClient web = WebClient.create("http://localhost:" + port);
-            String j = jeton(acheteur);
-            Flux.just(paiementAncien, paiementNouveau)
-                    .flatMap(p -> web.post().uri("/api/vente/paiements/{id}/verification", p)
-                            .headers(h -> h.setBearerAuth(j))
-                            .exchangeToMono(r -> r.releaseBody().thenReturn(r.statusCode().value())), 2)
-                    .collectList().block(Duration.ofSeconds(30));
-
-            assertThat(compter("SELECT count(*) AS n FROM vente_commande WHERE acheteur_id = :v AND etat = 'PAYEE'",
-                    acheteur)).as("essai %d : commandes payées", essai).isEqualTo(1);
-            assertThat(compter("SELECT count(*) AS n FROM vente_commande WHERE acheteur_id = :v AND etat = 'COMPENSEE'",
-                    acheteur)).as("essai %d : commandes compensées", essai).isEqualTo(1);
-        }
-    }
-
-    @Test
-    void desPaiementsSansReponseNeBloquentPasLeRapprochementDesAutres() {
-        // Point 9 de la revue : 150 paiements anciens sans réponse, puis un paiement confirmé.
-        String bloque = "677999999";
-        PrestataireDeTest.EN_ATTENTE.add(bloque);
-        for (int i = 0; i < 150; i++) {
-            base.sql("""
-                            INSERT INTO vente_paiement (id, commande_id, acheteur_id, operateur, numero, montant, devise,
-                                etat, cle_idempotence, session_id, debit_demande_le, cree_le)
-                            VALUES (:id, :c, 'bloque', 'MTN', :n, 1000, 'XAF', 'INCONNU', :cle, :s, now(),
-                                now() - interval '2 hours')
-                            """)
-                    .bind("id", UUID.randomUUID()).bind("c", UUID.randomUUID()).bind("n", bloque)
-                    .bind("cle", "bloque-" + UUID.randomUUID()).bind("s", "bloque-" + i).then().block();
-        }
-        PrestataireDeTest.EN_ATTENTE.add(NUMERO_OK);
+    void uneReponsePerdueEstRelueEtJamaisRejouee() {
         String commandeId = commande(awa, a);
-        String paiementId = paiement(awa, commandeId, NUMERO_OK);
-        base.sql("UPDATE vente_paiement SET cree_le = now() - interval '30 minutes' WHERE id = :id")
-                .bind("id", UUID.fromString(paiementId)).then().block();
-        PrestataireDeTest.EN_ATTENTE.remove(NUMERO_OK);
+
+        payerAvecCode(awa, commandeId, CODE_REPONSE_PERDUE)
+                .jsonPath("$.etat").isEqualTo("LIBERE")
+                .jsonPath("$.etatCommande").isEqualTo("PAYEE");
+
+        assertThat(KernelDeTest.compte(KernelDeTest.CREATIONS, commandeId)).isEqualTo(1);
+    }
+
+    @Test
+    void unPlantageApresLaMiseEnSequestreEstRattrape() {
+        String commandeId = commande(awa, a);
+        plantageApresMiseEnSequestre(awa, commandeId);
+
+        traitements.rattraper().block();
+        traitements.rattraper().block();
+
+        assertThat(etatPaiement(commandeId)).isEqualTo("LIBERE");
+        lireCommande(awa, commandeId).jsonPath("$.etat").isEqualTo("PAYEE");
+        assertThat(KernelDeTest.compte(KernelDeTest.LIBERATIONS, commandeId)).isEqualTo(1);
+        assertThat(compter("SELECT count(*) AS n FROM socle_evenement_sortant WHERE type = 'vente.paiement.confirme' "
+                + "AND charge::text LIKE '%' || :v || '%'", commandeId)).isEqualTo(1);
+    }
+
+    @Test
+    void deuxSequestresDeLaMemeUniteNeSontJamaisLiberesTousLesDeux() {
+        // Deux séquestres tenus pour la même unité, rattrapés par deux passages simultanés : verrou de
+        // l'acheteur et transitions conditionnelles. Un est libéré, l'autre remboursé.
+        for (int essai = 0; essai < 5; essai++) {
+            String acheteur = "concurrent-" + UUID.randomUUID();
+            String premiere = commande(acheteur, a);
+            String seconde = doublonDe(acheteur, premiere);
+            plantageApresMiseEnSequestre(acheteur, premiere);
+            plantageApresMiseEnSequestre(acheteur, seconde);
+
+            Flux.merge(Mono.fromCallable(() -> traitements.rattraper().block()).subscribeOn(Schedulers.boundedElastic()),
+                            Mono.fromCallable(() -> traitements.rattraper().block()).subscribeOn(Schedulers.boundedElastic()))
+                    .blockLast(Duration.ofSeconds(30));
+
+            assertThat(compter("SELECT count(*) AS n FROM vente_paiement_sequestre WHERE acheteur_id = :v "
+                    + "AND etat = 'LIBERE'", acheteur)).as("essai %d : libérés", essai).isEqualTo(1);
+            assertThat(compter("SELECT count(*) AS n FROM vente_paiement_sequestre WHERE acheteur_id = :v "
+                    + "AND etat = 'REMBOURSE'", acheteur)).as("essai %d : remboursés", essai).isEqualTo(1);
+            assertThat(KernelDeTest.compte(KernelDeTest.LIBERATIONS, premiere)
+                    + KernelDeTest.compte(KernelDeTest.LIBERATIONS, seconde)).as("essai %d", essai).isEqualTo(1);
+            assertThat(compter("SELECT count(*) AS n FROM vente_commande WHERE acheteur_id = :v AND etat = 'REMBOURSEE'",
+                    acheteur)).as("essai %d : commandes remboursées", essai).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void unDoublonPayeParLeParcoursNormalEstRembourse() {
+        String premiere = commande(awa, a);
+        payerAvecCode(awa, premiere, CODE_OK).jsonPath("$.etat").isEqualTo("LIBERE");
+        String seconde = doublonDe(awa, premiere);
+
+        payerAvecCode(awa, seconde, CODE_OK)
+                .jsonPath("$.etat").isEqualTo("REMBOURSE")
+                .jsonPath("$.motif").isEqualTo("DOUBLON")
+                .jsonPath("$.etatCommande").isEqualTo("REMBOURSEE");
+
+        assertThat(KernelDeTest.compte(KernelDeTest.REMBOURSEMENTS, seconde)).isEqualTo(1);
+        assertThat(compter("SELECT count(*) AS n FROM socle_evenement_sortant WHERE type = 'vente.paiement.rembourse' "
+                + "AND charge::text LIKE '%' || :v || '%'", seconde)).isEqualTo(1);
+    }
+
+    @Test
+    void desPaiementsSansReponseNeBloquentPasLeRattrapageDesAutres() {
+        // 150 paiements anciens dont le Kernel ne répond pas, puis un séquestre tenu à rattraper.
+        for (int i = 0; i < 150; i++) {
+            UUID commande = UUID.randomUUID();
+            KernelDeTest.EN_PANNE.add(commande);
+            base.sql("""
+                            INSERT INTO vente_paiement_sequestre (id, commande_id, acheteur_id, vendeur_id,
+                                organisation_vendeur, montant, part_vendeur, part_plateforme, taux_commission, devise,
+                                portefeuille_acheteur, portefeuille_vendeur, portefeuille_plateforme, etat, cree_le,
+                                en_cours_depuis)
+                            VALUES (:id, :c, 'bloque', 'v', 'org-v', 1000, 950, 50, 0.05, 'XAF', 'w-a', 'w-v', 'w-p', 'EN_COURS',
+                                now() - interval '2 hours', now() - interval '2 hours')
+                            """)
+                    .bind("id", UUID.randomUUID()).bind("c", commande).then().block();
+        }
+        String commandeId = commande(awa, a);
+        plantageApresMiseEnSequestre(awa, commandeId);
 
         try {
-            traitements.rapprocher().block();
-            traitements.rapprocher().block();
+            traitements.rattraper().block();
+            traitements.rattraper().block();
 
-            client.get().uri("/api/vente/commandes/{id}", commandeId)
-                    .headers(h -> h.setBearerAuth(jeton(awa)))
-                    .exchange().expectStatus().isOk()
-                    .expectBody().jsonPath("$.etat").isEqualTo("PAYEE");
+            lireCommande(awa, commandeId).jsonPath("$.etat").isEqualTo("PAYEE");
         } finally {
-            base.sql("DELETE FROM vente_paiement WHERE acheteur_id = 'bloque'").then().block();
+            base.sql("DELETE FROM vente_paiement_sequestre WHERE acheteur_id = 'bloque'").then().block();
         }
     }
 
     @Test
-    void unDebitIncoherentPasseEnAnomalieVisibleDeLAdministrateur() {
+    void seulLAdministrateurVoitLesPaiementsParEtat() {
         String commandeId = commande(awa, a);
-        String paiementId = paiement(awa, commandeId, NUMERO_INCOHERENT);
+        payerAvecCode(awa, commandeId, CODE_OK);
+        String paiementId = idPaiement(commandeId);
 
-        verifier(awa, paiementId).jsonPath("$.etat").isEqualTo("ANOMALIE").jsonPath("$.etatCommande")
-                .isEqualTo("EN_ATTENTE");
-        assertThat(compter("SELECT count(*) AS n FROM socle_evenement_sortant WHERE cle_idempotence = :v",
-                "paiement-confirme:" + paiementId)).isZero();
-
-        client.get().uri("/api/vente/admin/paiements-en-anomalie?taille=100")
+        client.get().uri("/api/vente/admin/paiements?etat=LIBERE&taille=100")
                 .headers(h -> h.setBearerAuth(jeton(ADMIN)))
                 .exchange().expectStatus().isOk()
                 .expectBody().jsonPath("$.elements[?(@.id == '" + paiementId + "')]").exists();
-        client.get().uri("/api/vente/admin/paiements-en-anomalie")
+        client.get().uri("/api/vente/admin/paiements?etat=LIBERE")
                 .headers(h -> h.setBearerAuth(jeton(awa)))
                 .exchange().expectStatus().isForbidden();
     }
@@ -517,6 +658,7 @@ class VenteIntegrationTest {
                     .claim("preferredUsername", utilisateur)
                     .claim("email", utilisateur + "@exemple.test")
                     .claim("permissions", List.of())
+                    .claim("organizationId", "org-" + utilisateur)
                     .build();
             SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(CLE.getKeyID()).build(), claims);
             jwt.sign(new RSASSASigner(CLE));

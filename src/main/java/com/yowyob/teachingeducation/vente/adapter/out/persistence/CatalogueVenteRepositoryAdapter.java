@@ -30,7 +30,8 @@ class CatalogueVenteRepositoryAdapter implements CatalogueVenteRepositoryPort {
 
     @Override
     public Mono<CoursVendable> cours(UUID coursId) {
-        return base.sql("SELECT cours_id, vendeur_id, version, publie, unites FROM vente_cours WHERE cours_id = :c")
+        return base.sql("SELECT cours_id, vendeur_id, version, publie, unites, institution_id FROM vente_cours "
+                        + "WHERE cours_id = :c")
                 .bind("c", coursId)
                 .map(CatalogueVenteRepositoryAdapter::lireCours)
                 .one();
@@ -42,14 +43,14 @@ class CatalogueVenteRepositoryAdapter implements CatalogueVenteRepositoryPort {
      */
     @Override
     public Mono<Void> enregistrerCours(CoursVendable cours) {
-        return base.sql("""
-                        INSERT INTO vente_cours (cours_id, vendeur_id, version, publie, unites, maj_le)
+        DatabaseClient.GenericExecuteSpec requete = base.sql("""
+                        INSERT INTO vente_cours (cours_id, vendeur_id, version, publie, unites, institution_id, maj_le)
                         VALUES (:c, :vendeur, :version, :publie AND NOT EXISTS (
                                     SELECT 1 FROM vente_cours_retrait r WHERE r.cours_id = :c AND r.version >= :version),
-                                :unites, :maintenant)
+                                :unites, :institution, :maintenant)
                         ON CONFLICT (cours_id) DO UPDATE
                         SET vendeur_id = EXCLUDED.vendeur_id, version = EXCLUDED.version, publie = EXCLUDED.publie,
-                            unites = EXCLUDED.unites, maj_le = EXCLUDED.maj_le
+                            unites = EXCLUDED.unites, institution_id = EXCLUDED.institution_id, maj_le = EXCLUDED.maj_le
                         WHERE vente_cours.version <= EXCLUDED.version
                         """)
                 .bind("c", cours.coursId())
@@ -57,8 +58,8 @@ class CatalogueVenteRepositoryAdapter implements CatalogueVenteRepositoryPort {
                 .bind("version", cours.version())
                 .bind("publie", cours.publie())
                 .bind("unites", Colonnes.joindre(cours.unites()))
-                .bind("maintenant", Instant.now())
-                .then();
+                .bind("maintenant", Instant.now());
+        return Colonnes.lier(requete, "institution", cours.institutionId(), UUID.class).then();
     }
 
     @Override
@@ -118,7 +119,7 @@ class CatalogueVenteRepositoryAdapter implements CatalogueVenteRepositoryPort {
         Boolean publie = l.get("publie", Boolean.class);
         return new CoursVendable(l.get("cours_id", UUID.class), l.get("vendeur_id", String.class),
                 version == null ? 0 : version, Boolean.TRUE.equals(publie),
-                Colonnes.separer(l.get("unites", String.class)));
+                Colonnes.separer(l.get("unites", String.class)), l.get("institution_id", UUID.class));
     }
 
     private static OffreVendeur lireOffre(Readable l) {

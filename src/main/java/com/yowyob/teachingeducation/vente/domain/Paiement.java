@@ -4,118 +4,175 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Tentative de paiement d'une commande (cahier de conception, figure 2.12 ; CU10).
+ * Paiement d'une commande par le séquestre du Kernel (docs/kernel/sequestre.md ; CU10). Un seul par
+ * commande : une tentative abandonnée (code refusé, solde insuffisant) est préparée de nouveau sous le
+ * même identifiant, qui sert de clé aux événements ({@code paiement-confirme:<id>}).
  *
- * <p>Créé avec une clé d'idempotence déterministe, transmise au prestataire : rejouer la demande
- * ne crée pas un second débit. Il n'est confirmé qu'une seule fois, après vérification de l'état, du
- * montant, de la devise et de la référence ; un paiement confirmé est définitif.
- *
- * @param numero      numéro Mobile Money (9 chiffres), effacé à la suppression du compte
- * @param sessionId      identifiant de la session de paiement chez le prestataire, nul tant qu'elle
- *                       n'est pas créée
- * @param debitDemandeLe instant où la demande de débit a été acceptée par le prestataire, nul avant
+ * @param vendeurId          vendeur du cours (identifiant utilisateur de la place de marché)
+ * @param organisationVendeur organisation Yowyob du vendeur, propriétaire du portefeuille MERCHANT ;
+ *                           nulle pour une commande gratuite
+ * @param parts              montant et parts, FIGÉS à la préparation
+ * @param portefeuilles      portefeuilles payeur, vendeur et plateforme, figés avec les parts ; nuls pour
+ *                           une commande gratuite
+ * @param sequestreId        identifiant du séquestre chez le Kernel, connu une fois tenu
+ * @param motif              raison d'un abandon ou d'un remboursement
+ * @param enCoursDepuis      instant où le code a été soumis (âge pour la tâche de rattrapage)
  */
-public record Paiement(UUID id, UUID commandeId, String acheteurId, Operateur operateur, String numero, long montant,
-        String devise, EtatPaiement etat, String cleIdempotence, String sessionId, Instant debitDemandeLe,
-        Instant creeLe, Instant confirmeLe) {
+public record Paiement(UUID id, UUID commandeId, String acheteurId, String vendeurId, String organisationVendeur,
+        PartsSequestre parts, Portefeuilles portefeuilles, EtatPaiement etat, String sequestreId, String motif,
+        Instant creeLe, Instant enCoursDepuis, Instant tenuLe, Instant libereLe, Instant rembourseLe) {
 
     public static final String DEVISE = "XAF";
+    /** {@code subjectType} de nos séquestres. */
+    public static final String SUJET = "TE_COMMANDE";
+
+    public static final String DOUBLON = "DOUBLON";
+    /** Séquestre à rendre hors du parcours normal : parts discordantes, séquestre égaré, administrateur. */
+    public static final String PANNE = "PANNE";
+    public static final String COURS_INDISPONIBLE = "COURS_INDISPONIBLE";
+    public static final String CODE_REFUSE = "CODE_REFUSE";
+    public static final String SOLDE_INSUFFISANT = "SOLDE_INSUFFISANT";
+    public static final String AUCUN_SEQUESTRE = "AUCUN_SEQUESTRE";
+    /** Refus du Kernel (4xx) dont le code d'erreur n'est pas reconnu : rien n'a été prélevé. */
+    public static final String REFUSE = "REFUSE";
 
     public Paiement {
-        if (id == null || commandeId == null || acheteurId == null || operateur == null || devise == null
-                || etat == null || cleIdempotence == null || creeLe == null) {
+        if (id == null || commandeId == null || acheteurId == null || vendeurId == null || parts == null
+                || etat == null || creeLe == null) {
             throw new IllegalArgumentException("Paiement incomplet.");
         }
-        if (montant < 0) {
-            throw new IllegalArgumentException("Le montant d'un paiement ne peut pas être négatif.");
+        if (parts.montant() > 0 && (organisationVendeur == null || portefeuilles == null)) {
+            throw new IllegalArgumentException("Un séquestre désigne l'organisation et les portefeuilles.");
         }
     }
 
-    /** Clé d'idempotence déterministe : une seule demande de débit par commande. */
-    public static String cle(UUID commandeId) {
-        return "commande-" + commandeId;
+    /** Portefeuilles Yowyob du séquestre. */
+    public record Portefeuilles(String acheteur, String vendeur, String plateforme) {
+        public Portefeuilles {
+            if (acheteur == null || vendeur == null || plateforme == null) {
+                throw new IllegalArgumentException("Les trois portefeuilles du séquestre sont obligatoires.");
+            }
+        }
     }
 
-    /** Paiement Mobile Money de ce qui reste à payer sur la commande. */
-    public static Paiement initier(Commande commande, Operateur operateur, String numero, Instant le) {
-        if (operateur == null || !operateur.estMobileMoney()) {
-            throw new IllegalArgumentException("Choisissez MTN ou Orange Money.");
+    /**
+     * Préparation (avant la demande du code) d'une commande payable.
+     *
+     * @param id identifiant d'une tentative précédente abandonnée, ou nul pour un premier paiement
+     */
+    public static Paiement preparer(UUID id, Commande commande, String organisationVendeur, PartsSequestre parts,
+            Portefeuilles portefeuilles, Instant le) {
+        if (!commande.estPayable(le)) {
+            throw new TransitionInterditeException("Seule une commande en attente, dans son délai, peut être payée.");
         }
-        if (commande.etat() != EtatCommande.EN_ATTENTE) {
-            throw new TransitionInterditeException("Seule une commande en attente peut être payée.");
+        if (parts.montant() != commande.montantAPayer()) {
+            throw new IllegalArgumentException("Le séquestre porte exactement le montant de la commande.");
         }
-        if (commande.montantAPayer() <= 0) {
-            throw new TransitionInterditeException("Cette commande est entièrement couverte par votre avoir.");
-        }
-        return new Paiement(UUID.randomUUID(), commande.id(), commande.acheteurId(), operateur,
-                NumeroMobileMoney.normaliser(numero), commande.montantAPayer(), DEVISE, EtatPaiement.INITIE,
-                cle(commande.id()), null, null, le, null);
+        return new Paiement(id == null ? UUID.randomUUID() : id, commande.id(), commande.acheteurId(),
+                commande.vendeurId(), organisationVendeur, parts, portefeuilles, EtatPaiement.PREPARE, null, null, le,
+                null, null, null, null);
     }
 
-    /** Commande entièrement couverte par l'avoir : réglée sans prestataire, confirmée d'emblée. */
-    public static Paiement parAvoir(Commande commande, Instant le) {
+    /**
+     * Commande de montant nul (passage au cours complet déjà entièrement payé) : réglée sans séquestre
+     * ni appel au Kernel, directement à l'état final LIBERE.
+     */
+    public static Paiement sansSequestre(Commande commande, Instant le) {
         if (commande.montantAPayer() != 0) {
-            throw new IllegalArgumentException("L'avoir ne couvre pas toute la commande.");
+            throw new IllegalArgumentException("Seule une commande gratuite se règle sans séquestre.");
         }
-        return new Paiement(UUID.randomUUID(), commande.id(), commande.acheteurId(), Operateur.AVOIR, null, 0, DEVISE,
-                EtatPaiement.CONFIRME, cle(commande.id()), null, null, le, le);
+        return new Paiement(UUID.randomUUID(), commande.id(), commande.acheteurId(), commande.vendeurId(), null,
+                PartsSequestre.aucune(), null, EtatPaiement.LIBERE, null, null, le, null, le, le, null);
+    }
+
+    public long montant() {
+        return parts.montant();
+    }
+
+    public String devise() {
+        return DEVISE;
     }
 
     public boolean estDe(String utilisateurId) {
         return acheteurId.equals(utilisateurId);
     }
 
-    public Paiement avecSession(String session) {
-        return new Paiement(id, commandeId, acheteurId, operateur, numero, montant, devise, etat, cleIdempotence,
-                session, debitDemandeLe, creeLe, confirmeLe);
+    /**
+     * Une nouvelle préparation (demande de code) est permise : préparation en cours, tentative
+     * abandonnée, ou séquestre rendu avant d'avoir été tenu (parts discordantes).
+     */
+    public boolean preparable() {
+        return etat.preparable() || etat == EtatPaiement.REMBOURSE && tenuLe == null;
     }
 
-    public Paiement avecDebitDemande(Instant le) {
-        return new Paiement(id, commandeId, acheteurId, operateur, numero, montant, devise, etat, cleIdempotence,
-                sessionId, le, creeLe, confirmeLe);
+    public Paiement enCours(Instant le) {
+        exiger(etat == EtatPaiement.PREPARE, "en cours");
+        return copie(EtatPaiement.EN_COURS, sequestreId, null, le, tenuLe, libereLe, rembourseLe);
     }
 
-    /** Même opérateur et même numéro que ceux de la demande (numéro normalisé). */
-    public boolean memeMoyen(Operateur autreOperateur, String autreNumero) {
-        try {
-            return operateur == autreOperateur && numero != null
-                    && numero.equals(NumeroMobileMoney.normaliser(autreNumero));
-        } catch (IllegalArgumentException e) {
-            return false;
+    public Paiement tenu(String sequestre, Instant le) {
+        exiger(etat == EtatPaiement.EN_COURS, "tenu");
+        if (sequestre == null || sequestre.isBlank()) {
+            throw new IllegalArgumentException("Identifiant de séquestre manquant.");
         }
+        return copie(EtatPaiement.TENU, sequestre, null, enCoursDepuis, le, libereLe, rembourseLe);
     }
 
-    /** Débit incohérent : sorti du rapprochement automatique, à examiner par un administrateur. */
-    public Paiement anomalie() {
-        exigerEnCours("en anomalie");
-        return vers(EtatPaiement.ANOMALIE, null);
+    /** Aucun argent n'a été bloqué : la commande redevient payable. */
+    public Paiement abandonne(String raison) {
+        exiger(etat == EtatPaiement.EN_COURS, "abandonné");
+        return copie(EtatPaiement.ABANDONNE, null, raison, enCoursDepuis, tenuLe, libereLe, rembourseLe);
     }
 
-    public Paiement confirme(Instant le) {
-        exigerEnCours("confirmé");
-        return vers(EtatPaiement.CONFIRME, le);
+    /** Vérification réussie : la libération est décidée (avant l'appel au Kernel). */
+    public Paiement liberation() {
+        exiger(etat == EtatPaiement.TENU, "en libération");
+        return copie(EtatPaiement.LIBERATION, sequestreId, motif, enCoursDepuis, tenuLe, libereLe, rembourseLe);
     }
 
-    public Paiement echoue() {
-        exigerEnCours("échoué");
-        return vers(EtatPaiement.ECHOUE, null);
+    public Paiement libere(Instant le) {
+        exiger(etat == EtatPaiement.LIBERATION, "libéré");
+        return copie(EtatPaiement.LIBERE, sequestreId, motif, enCoursDepuis, tenuLe, le, rembourseLe);
     }
 
-    public Paiement inconnu() {
-        if (etat != EtatPaiement.INITIE) {
-            throw new TransitionInterditeException("Seul un paiement initié peut devenir inconnu.");
-        }
-        return vers(EtatPaiement.INCONNU, null);
+    /** Doublon ou cours indisponible : le remboursement est décidé (avant l'appel au Kernel). */
+    public Paiement remboursement(String raison) {
+        exiger(etat == EtatPaiement.TENU, "en remboursement");
+        return copie(EtatPaiement.REMBOURSEMENT, sequestreId, raison, enCoursDepuis, tenuLe, libereLe, rembourseLe);
     }
 
-    private Paiement vers(EtatPaiement cible, Instant le) {
-        return new Paiement(id, commandeId, acheteurId, operateur, numero, montant, devise, cible, cleIdempotence,
-                sessionId, debitDemandeLe, creeLe, le);
+    /**
+     * Séquestre trouvé mais refusé (montant ou parts discordants), ou trouvé après l'abandon de la
+     * tentative : il n'est jamais tenu, il est rendu avec le motif PANNE ; la commande redeviendra payable.
+     */
+    public Paiement aRendreSansTenue(String sequestre) {
+        exiger(etat == EtatPaiement.EN_COURS || etat == EtatPaiement.ABANDONNE, "à rendre");
+        return copie(EtatPaiement.REMBOURSEMENT, sequestre, PANNE, enCoursDepuis, tenuLe, libereLe, rembourseLe);
     }
 
-    private void exigerEnCours(String cible) {
-        if (!etat.estEnCours()) {
-            throw new TransitionInterditeException("Un paiement " + etat + " ne peut pas être " + cible + ".");
+    /**
+     * Remboursement décidé par un administrateur pour un séquestre bloqué, avant libération seulement
+     * (tenu, ou en libération sans release accepté).
+     */
+    public Paiement remboursementParAdministrateur() {
+        exiger(etat == EtatPaiement.TENU || etat == EtatPaiement.LIBERATION, "remboursé par un administrateur");
+        return copie(EtatPaiement.REMBOURSEMENT, sequestreId, PANNE, enCoursDepuis, tenuLe, libereLe, rembourseLe);
+    }
+
+    public Paiement rembourse(Instant le) {
+        exiger(etat == EtatPaiement.REMBOURSEMENT, "remboursé");
+        return copie(EtatPaiement.REMBOURSE, sequestreId, motif, enCoursDepuis, tenuLe, libereLe, le);
+    }
+
+    private Paiement copie(EtatPaiement cible, String sequestre, String raison, Instant enCours, Instant tenu,
+            Instant libere, Instant rembourse) {
+        return new Paiement(id, commandeId, acheteurId, vendeurId, organisationVendeur, parts, portefeuilles, cible,
+                sequestre, raison, creeLe, enCours, tenu, libere, rembourse);
+    }
+
+    private void exiger(boolean condition, String cible) {
+        if (!condition) {
+            throw new TransitionInterditeException("Un paiement " + etat + " ne peut pas devenir " + cible + ".");
         }
     }
 }

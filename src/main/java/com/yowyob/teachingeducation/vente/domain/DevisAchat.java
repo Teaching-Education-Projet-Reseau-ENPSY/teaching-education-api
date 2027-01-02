@@ -31,6 +31,7 @@ public record DevisAchat(UUID id, String acheteurId, List<LigneDevis> lignes, In
 
     public static DevisAchat nouveau(String acheteurId, List<LigneDevis> lignes, Instant maintenant,
             Duration prixGaranti) {
+        Commande.exigerUnSeulVendeur(lignes.stream().map(LigneDevis::vendeurId).toList());
         return new DevisAchat(UUID.randomUUID(), acheteurId, lignes, maintenant, maintenant.plus(prixGaranti));
     }
 

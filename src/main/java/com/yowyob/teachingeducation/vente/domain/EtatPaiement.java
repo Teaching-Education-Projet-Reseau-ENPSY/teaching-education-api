@@ -3,25 +3,34 @@ package com.yowyob.teachingeducation.vente.domain;
 import java.util.Set;
 
 /**
- * États d'un paiement (cahier de conception, figure 2.12). Un paiement confirmé est définitif.
+ * États du paiement d'une commande par le séquestre du Kernel (docs/kernel/sequestre.md).
  *
  * <pre>
- *   INITIE ──notification vérifiée──▶ CONFIRME
- *   INITIE ──refus ou annulation──▶ ECHOUE
- *   INITIE ──aucune nouvelle──▶ INCONNU ──rapprochement toutes les 15 min──▶ CONFIRME | ECHOUE
- *   INITIE | INCONNU ──débit incohérent (montant, devise, référence)──▶ ANOMALIE
+ *   PREPARE ──code saisi──▶ EN_COURS ──séquestre tenu──▶ TENU
+ *   EN_COURS ──code refusé, solde insuffisant, aucun séquestre à la relecture──▶ ABANDONNE
+ *   ABANDONNE ──nouvelle demande de code──▶ PREPARE
+ *   TENU ──vérification réussie──▶ LIBERATION ──release accepté──▶ LIBERE
+ *   TENU ──doublon ou cours indisponible──▶ REMBOURSEMENT ──refund accepté──▶ REMBOURSE
  * </pre>
  *
- * <p>ANOMALIE sort le paiement du rapprochement automatique : aucun droit n'est accordé, et un
- * administrateur de la plateforme doit examiner le débit (CU10, exception 5d).
+ * <p>LIBERATION et REMBOURSEMENT enregistrent la DÉCISION avant l'appel au Kernel : si la réponse se
+ * perd, la tâche de rattrapage relit le séquestre et termine, sans jamais changer de décision.
  */
 public enum EtatPaiement {
-    INITIE, INCONNU, CONFIRME, ECHOUE, ANOMALIE;
+    PREPARE, EN_COURS, TENU, LIBERATION, LIBERE, REMBOURSEMENT, REMBOURSE, ABANDONNE;
 
-    /** États dont on attend encore l'issue auprès du prestataire. */
-    public static final Set<EtatPaiement> EN_COURS = Set.of(INITIE, INCONNU);
+    /** L'argent est (ou a été) bloqué dans un séquestre au nom de la commande. */
+    public static final Set<EtatPaiement> SEQUESTRE_CREE = Set.of(TENU, LIBERATION, LIBERE, REMBOURSEMENT, REMBOURSE);
 
-    public boolean estEnCours() {
-        return EN_COURS.contains(this);
+    /** États qui attendent encore une action de notre part, repris par la tâche de rattrapage. */
+    public static final Set<EtatPaiement> A_RATTRAPER = Set.of(EN_COURS, TENU, LIBERATION, REMBOURSEMENT);
+
+    /** Une nouvelle préparation (demande de code) est permise. */
+    public boolean preparable() {
+        return this == PREPARE || this == ABANDONNE;
+    }
+
+    public boolean estFinal() {
+        return this == LIBERE || this == REMBOURSE;
     }
 }

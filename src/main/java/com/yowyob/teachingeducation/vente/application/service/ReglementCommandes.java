@@ -2,27 +2,22 @@ package com.yowyob.teachingeducation.vente.application.service;
 
 import com.yowyob.teachingeducation.shared.evenement.EvenementAPublier;
 import com.yowyob.teachingeducation.shared.evenement.PublicationEvenements;
-import com.yowyob.teachingeducation.vente.application.port.out.AvoirRepositoryPort;
 import com.yowyob.teachingeducation.vente.application.port.out.CatalogueVenteRepositoryPort;
 import com.yowyob.teachingeducation.vente.application.port.out.CommandeRepositoryPort;
 import com.yowyob.teachingeducation.vente.application.port.out.FactureRepositoryPort;
 import com.yowyob.teachingeducation.vente.application.port.out.PaiementRepositoryPort;
 import com.yowyob.teachingeducation.vente.application.service.EvenementsVente.PaiementConfirme;
-import com.yowyob.teachingeducation.vente.application.service.EvenementsVente.PaiementConvertiEnAvoir;
+import com.yowyob.teachingeducation.vente.application.service.EvenementsVente.PaiementRembourse;
+import com.yowyob.teachingeducation.vente.application.service.EvenementsVente.SequestreLibere;
 import com.yowyob.teachingeducation.vente.domain.Commande;
 import com.yowyob.teachingeducation.vente.domain.CoursVendable;
 import com.yowyob.teachingeducation.vente.domain.EtatCommande;
 import com.yowyob.teachingeducation.vente.domain.EtatPaiement;
 import com.yowyob.teachingeducation.vente.domain.Facture;
-import com.yowyob.teachingeducation.vente.domain.MotifAvoir;
-import com.yowyob.teachingeducation.vente.domain.MouvementAvoir;
 import com.yowyob.teachingeducation.vente.domain.Paiement;
-import com.yowyob.teachingeducation.vente.domain.RegleDebitTardif;
-import com.yowyob.teachingeducation.vente.domain.ResultatPrestataire;
-import java.time.Duration;
+import com.yowyob.teachingeducation.vente.domain.Sequestre;
 import java.time.Instant;
 import java.time.ZoneId;
-import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -31,16 +26,16 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
- * Effets d'un paiement sur sa commande : c'est ici que se trouvent les garanties de CU10 et de la
- * règle 3.3 du modèle mathématique.
+ * Effets, EN TRANSACTION, de chaque étape du séquestre sur le paiement et sa commande. Les appels au
+ * Kernel sont faits hors transaction par {@link PaiementService} ; ici, seulement leur résultat.
  *
  * <ul>
  *   <li>Chaque changement d'état est une transition CONDITIONNELLE en base (« seulement s'il est
- *       encore en cours ») : une confirmation rejouée, ou reçue en même temps par le retour de
- *       l'apprenant et par le rapprochement, n'a d'effet qu'une fois (T11).</li>
- *   <li>Les droits ne sont pas créés ici : l'événement {@code vente.paiement.confirme} est publié
- *       dans la MÊME transaction que le passage à l'état payé ; M8 crée les droits.</li>
- *   <li>Un débit confirmé est toujours honoré ou converti en avoir, jamais ignoré ni rendu.</li>
+ *       encore dans l'état attendu ») : deux requêtes simultanées, ou une requête et la tâche de
+ *       rattrapage, n'ont d'effet qu'une fois.</li>
+ *   <li>Un événement est publié dans la MÊME transaction que la transition qui le justifie :
+ *       {@code vente.paiement.confirme} au passage à TENU, {@code vente.sequestre.libere} à LIBERE,
+ *       {@code vente.paiement.rembourse} à REMBOURSE. Chacun ne l'est donc qu'une fois.</li>
  * </ul>
  */
 @Component
@@ -51,19 +46,17 @@ class ReglementCommandes {
 
     private final CommandeRepositoryPort commandes;
     private final PaiementRepositoryPort paiements;
-    private final AvoirRepositoryPort avoirs;
     private final FactureRepositoryPort factures;
     private final CatalogueVenteRepositoryPort catalogue;
     private final PublicationEvenements evenements;
     private final TransactionalOperator transaction;
     private final HorlogeVente horloge;
 
-    ReglementCommandes(CommandeRepositoryPort commandes, PaiementRepositoryPort paiements, AvoirRepositoryPort avoirs,
+    ReglementCommandes(CommandeRepositoryPort commandes, PaiementRepositoryPort paiements,
             FactureRepositoryPort factures, CatalogueVenteRepositoryPort catalogue, PublicationEvenements evenements,
             TransactionalOperator transaction, HorlogeVente horloge) {
         this.commandes = commandes;
         this.paiements = paiements;
-        this.avoirs = avoirs;
         this.factures = factures;
         this.catalogue = catalogue;
         this.evenements = evenements;
@@ -71,205 +64,237 @@ class ReglementCommandes {
         this.horloge = horloge;
     }
 
-    // ------------------------------------------------------------------ résultats du prestataire
-
-    /** Applique ce que le prestataire rapporte d'un paiement en cours. */
-    Mono<Void> appliquer(Paiement paiement, ResultatPrestataire resultat, Duration delaiAvantInconnu) {
-        return switch (resultat.etat()) {
-            case CONFIRME -> resultat.concorde(paiement) ? confirmer(paiement) : anomalie(paiement, resultat);
-            case ECHOUE -> echouer(paiement);
-            case EN_COURS -> paiement.etat() == EtatPaiement.INITIE
-                    && paiement.creeLe().plus(delaiAvantInconnu).isBefore(horloge.maintenant())
-                    ? marquerInconnu(paiement)
-                    : Mono.empty();
-        };
-    }
+    // ------------------------------------------------------------------ soumission du code
 
     /**
-     * Débit vérifié : le paiement devient confirmé, une seule fois, et la commande est réglée. Le
-     * verrou de l'acheteur, pris en premier, sérialise ses confirmations simultanées : la seconde voit
-     * l'achat payé par la première et la compense au lieu de la payer une seconde fois.
+     * Une seule tentative à la fois : la commande passe de EN_ATTENTE à PAIEMENT_EN_COURS par une
+     * mise à jour conditionnelle. Vide si une autre requête l'a déjà fait (double clic, deux onglets).
      */
-    Mono<Void> confirmer(Paiement paiement) {
-        Mono<Void> effet = Mono.defer(() -> {
-            Instant maintenant = horloge.maintenant();
-            Paiement confirme = paiement.confirme(maintenant);
-            return avoirs.verrouiller(paiement.acheteurId())
-                    .then(paiements.changerEtat(confirme, EtatPaiement.EN_COURS))
-                    .flatMap(applique -> applique
-                            ? commandes.trouver(paiement.commandeId()).flatMap(c -> regler(c, confirme, maintenant))
-                            : Mono.<Void>empty());
+    Mono<Paiement> soumettre(Commande commande, Paiement prepare) {
+        Mono<Paiement> effet = Mono.defer(() -> {
+            Paiement enCours = prepare.enCours(horloge.maintenant());
+            return commandes.changerEtat(commande.enPaiement(), EtatCommande.EN_ATTENTE)
+                    .flatMap(gagne -> gagne
+                            ? paiements.changerEtat(enCours, EtatPaiement.PREPARE)
+                                    .flatMap(ok -> ok ? Mono.just(enCours) : Mono.<Paiement>error(
+                                            new IllegalStateException("Le paiement " + prepare.id()
+                                                    + " a changé pendant sa soumission.")))
+                            : Mono.<Paiement>empty());
         });
         return transaction.transactional(effet);
     }
 
-    /** Refus ou annulation : aucun droit, les unités et l'avoir sont libérés. */
-    Mono<Void> echouer(Paiement paiement) {
-        Mono<Void> effet = Mono.defer(() -> {
-            Instant maintenant = horloge.maintenant();
-            return paiements.changerEtat(paiement.echoue(), EtatPaiement.EN_COURS)
-                    .flatMap(applique -> applique
-                            ? commandes.trouver(paiement.commandeId())
-                                    .filter(c -> c.etat() == EtatCommande.EN_ATTENTE)
-                                    .flatMap(c -> commandes.changerEtat(c.echouee(maintenant), EtatCommande.EN_ATTENTE)
-                                            .flatMap(ok -> ok ? liberer(c, maintenant) : Mono.<Void>empty()))
-                            : Mono.<Void>empty());
-        });
-        return transaction.transactional(effet);
-    }
-
-    /** 24 heures sans confirmation : la commande expire ; le rapprochement du paiement continue. */
-    Mono<Void> expirer(Commande commande) {
-        Mono<Void> effet = Mono.defer(() -> {
-            Instant maintenant = horloge.maintenant();
-            return commandes.changerEtat(commande.expiree(), EtatCommande.EN_ATTENTE)
-                    .flatMap(ok -> ok ? liberer(commande, maintenant) : Mono.<Void>empty());
-        });
-        return transaction.transactional(effet);
-    }
-
-    Mono<Void> marquerInconnu(Paiement paiement) {
-        return Mono.defer(() -> paiements.changerEtat(paiement.inconnu(), Set.of(EtatPaiement.INITIE)).then());
-    }
+    // ------------------------------------------------------------------ issue de la mise en séquestre
 
     /**
-     * CU10, exception 5d : montant, devise ou référence incohérents. Rien n'est accordé ; le paiement
-     * passe en ANOMALIE, sort du rapprochement automatique et apparaît à l'administrateur.
-     */
-    private Mono<Void> anomalie(Paiement paiement, ResultatPrestataire resultat) {
-        JOURNAL.warn("ANOMALIE paiement {} (commande {}) : le prestataire rapporte un débit de {} {} réf. {}, "
-                        + "attendu {} {} réf. {}. Aucun droit accordé.", paiement.id(), paiement.commandeId(),
-                resultat.montant(), resultat.devise(), resultat.reference(), paiement.montant(), paiement.devise(),
-                paiement.cleIdempotence());
-        return Mono.defer(() -> paiements.changerEtat(paiement.anomalie(), EtatPaiement.EN_COURS).then());
-    }
-
-    // ------------------------------------------------------------------ règlement d'une commande
-
-    /**
-     * Règle une commande dont le paiement vient d'être confirmé. À appeler DANS une transaction.
+     * Séquestre tenu : enregistré, commande payée et {@code vente.paiement.confirme} publié (M8 crée
+     * les droits), une seule fois. La facture attend la libération. Renvoie le paiement TENU, ou vide
+     * si une autre voie (requête, tâche de rattrapage) l'avait déjà enregistré : c'est alors elle qui
+     * mène la suite.
      *
-     * <ul>
-     *   <li>commande en attente : honorée, sauf si un autre achat a été payé entre-temps sur un de ses
-     *       cours (son prix figé n'est plus juste) ;</li>
-     *   <li>commande expirée (débit tardif) : règle 3.3, honorée ou compensée ;</li>
-     *   <li>commande déjà réglée ou échouée (débit en double) : montant porté à l'avoir.</li>
-     * </ul>
+     * <p>Un séquestre dont le montant ou les parts diffèrent de ceux figés dans le paiement n'est
+     * jamais tenu : le paiement passe en REMBOURSEMENT (motif PANNE) et le séquestre sera rendu. Un
+     * séquestre trouvé alors que la tentative a été abandonnée est rendu de la même façon.
      */
-    Mono<Void> regler(Commande commande, Paiement confirme, Instant maintenant) {
-        return Mono.defer(() -> switch (commande.etat()) {
-            case EN_ATTENTE -> droitsModifies(commande)
-                    .flatMap(modifies -> modifies
-                            ? compenser(commande, confirme, maintenant)
-                            : honorer(commande, confirme, maintenant));
-            case EXPIREE -> Mono.zip(
-                            droitsModifies(commande),
-                            toutesPubliees(commande),
-                            avoirReconstituable(commande))
-                    .flatMap(t -> RegleDebitTardif.decider(t.getT1(), t.getT2(), t.getT3())
-                            == RegleDebitTardif.Decision.HONORER
-                            ? reprendreAvoir(commande, maintenant).then(honorer(commande, confirme, maintenant))
-                            : compenser(commande, confirme, maintenant));
-            case ECHOUEE -> compenser(commande, confirme, maintenant);
-            case PAYEE, COMPENSEE -> crediter(commande, confirme, maintenant);
+    Mono<Paiement> tenir(Paiement enCours, Sequestre sequestre) {
+        if (!sequestre.concorde(enCours)) {
+            JOURNAL.error("ALERTE séquestre {} de la commande {} : {} XAF (vendeur {}, plateforme {}) au lieu de "
+                    + "{} XAF (vendeur {}, plateforme {}) : il n'est pas tenu et sera remboursé (PANNE).",
+                    sequestre.id(), enCours.commandeId(), sequestre.montant(), sequestre.partVendeur(),
+                    sequestre.partPlateforme(), enCours.montant(), enCours.parts().partVendeur(),
+                    enCours.parts().partPlateforme());
+            return rendreSansTenue(enCours, sequestre, EtatPaiement.EN_COURS);
+        }
+        Mono<Paiement> effet = Mono.defer(() -> {
+            Instant maintenant = horloge.maintenant();
+            Paiement tenu = enCours.tenu(sequestre.id(), maintenant);
+            return paiements.changerEtat(tenu, EtatPaiement.EN_COURS)
+                    .flatMap(applique -> applique
+                            ? commandes.trouver(enCours.commandeId())
+                                    .flatMap(c -> payer(c, tenu, maintenant))
+                                    .thenReturn(tenu)
+                            : signalerSiAbandonne(enCours, sequestre));
         });
+        return transaction.transactional(effet);
     }
 
-    private Mono<Void> honorer(Commande commande, Paiement confirme, Instant maintenant) {
-        return Mono.defer(() -> honorerMaintenant(commande, confirme, maintenant));
+    /** Le paiement n'était plus EN_COURS : abandonné entre-temps, le séquestre trouvé est rendu. */
+    private Mono<Paiement> signalerSiAbandonne(Paiement enCours, Sequestre sequestre) {
+        return paiements.trouver(enCours.id())
+                .filter(p -> p.etat() == EtatPaiement.ABANDONNE)
+                .flatMap(abandonne -> {
+                    JOURNAL.error("ALERTE séquestre {} trouvé pour la commande {} dont le paiement {} est ABANDONNE : "
+                            + "il est remboursé (PANNE).", sequestre.id(), enCours.commandeId(), enCours.id());
+                    return paiements.changerEtat(abandonne.aRendreSansTenue(sequestre.id()), EtatPaiement.ABANDONNE)
+                            .flatMap(ok -> ok ? paiements.trouver(enCours.id()) : Mono.<Paiement>empty());
+                });
     }
 
-    private Mono<Void> honorerMaintenant(Commande commande, Paiement confirme, Instant maintenant) {
+    /** EN_COURS → REMBOURSEMENT (PANNE) : le séquestre est rendu sans jamais avoir été tenu. */
+    private Mono<Paiement> rendreSansTenue(Paiement paiement, Sequestre sequestre, EtatPaiement attendu) {
+        Paiement aRendre = paiement.aRendreSansTenue(sequestre.id());
+        return transaction.transactional(Mono.defer(() -> paiements.changerEtat(aRendre, attendu)
+                .flatMap(ok -> ok ? Mono.just(aRendre) : Mono.<Paiement>empty())));
+    }
+
+    /**
+     * Administration : un séquestre bloqué (tenu, ou en libération dont le {@code release} n'a pas
+     * abouti) sera remboursé, motif PANNE. Vide si le paiement a changé entre-temps.
+     */
+    Mono<Paiement> deciderRemboursementAdministrateur(Paiement bloque) {
+        Paiement decision = bloque.remboursementParAdministrateur();
+        return transaction.transactional(Mono.defer(() -> paiements.changerEtat(decision, bloque.etat())
+                .flatMap(ok -> ok ? Mono.just(decision) : Mono.<Paiement>empty())));
+    }
+
+    private Mono<Void> payer(Commande commande, Paiement tenu, Instant maintenant) {
         Commande payee = commande.payee(maintenant);
-        return commandes.changerEtat(payee, commande.etat())
+        return commandes.changerEtat(payee, EtatCommande.PAIEMENT_EN_COURS)
                 .flatMap(ok -> ok ? Mono.just(payee) : Mono.error(new IllegalStateException(
-                        "La commande " + commande.id() + " a changé d'état pendant son règlement ; nouvel essai.")))
+                        "La commande " + commande.id() + " n'était plus en cours de paiement.")))
                 .flatMap(p -> commandes.liberer(p.id())
-                        .then(emettreFacture(p, confirme, maintenant))
                         .then(evenements.publier(EvenementAPublier.de(EvenementsVente.PAIEMENT_CONFIRME,
-                                EvenementsVente.clePaiementConfirme(confirme.id()), null,
-                                PaiementConfirme.de(p, confirme)))))
+                                EvenementsVente.clePaiementConfirme(tenu.id()), null,
+                                PaiementConfirme.de(p, tenu)))))
                 .then();
     }
 
-    private Mono<Void> compenser(Commande commande, Paiement confirme, Instant maintenant) {
-        return Mono.defer(() -> compenserMaintenant(commande, confirme, maintenant));
+    /** Aucun argent bloqué (code refusé, solde insuffisant, aucun séquestre) : la commande redevient payable. */
+    Mono<Void> abandonner(Paiement enCours, String raison) {
+        Mono<Void> effet = Mono.defer(() -> paiements.changerEtat(enCours.abandonne(raison), EtatPaiement.EN_COURS)
+                .flatMap(applique -> applique
+                        ? commandes.trouver(enCours.commandeId())
+                                .filter(c -> c.etat() == EtatCommande.PAIEMENT_EN_COURS)
+                                .flatMap(c -> commandes.changerEtat(c.redevientPayable(),
+                                        EtatCommande.PAIEMENT_EN_COURS))
+                                .then()
+                        : Mono.<Void>empty()));
+        return transaction.transactional(effet);
     }
 
-    private Mono<Void> compenserMaintenant(Commande commande, Paiement confirme, Instant maintenant) {
-        Commande compensee = commande.compensee(maintenant);
-        return commandes.changerEtat(compensee, commande.etat())
-                .flatMap(ok -> ok ? Mono.just(compensee) : Mono.error(new IllegalStateException(
-                        "La commande " + commande.id() + " a changé d'état pendant son règlement ; nouvel essai.")))
-                // Seule une commande encore en attente retient son avoir : expirée ou échouée, il est déjà rendu.
-                .flatMap(c -> (commande.etat() == EtatCommande.EN_ATTENTE ? liberer(commande, maintenant)
-                        : commandes.liberer(commande.id()))
-                        .then(crediter(c, confirme, maintenant)));
+    /**
+     * Commande gratuite (montant 0 calculé par le serveur sur le devis revalidé) : réglée sans séquestre
+     * ni code, à appeler DANS la transaction de sa création. Trace : paiement LIBERE à 0 et facture à
+     * 0 F ; {@code vente.paiement.confirme} à 0 pour que M8 crée les droits ; pas de
+     * {@code vente.sequestre.libere} (ni séquestre, ni part au registre).
+     */
+    Mono<Void> reglerSansSequestre(Commande commande) {
+        return Mono.defer(() -> {
+            Instant maintenant = horloge.maintenant();
+            Paiement gratuit = Paiement.sansSequestre(commande, maintenant);
+            Commande payee = commande.payeeSansSequestre(maintenant);
+            return paiements.preparer(gratuit)
+                    .then(commandes.changerEtat(payee, EtatCommande.EN_ATTENTE))
+                    .then(commandes.liberer(commande.id()))
+                    .then(emettreFacture(payee, maintenant))
+                    .then(evenements.publier(EvenementAPublier.de(EvenementsVente.PAIEMENT_CONFIRME,
+                            EvenementsVente.clePaiementConfirme(gratuit.id()), null,
+                            PaiementConfirme.de(payee, gratuit))))
+                    .then();
+        });
     }
 
-    /** Porte le montant débité à l'avoir de l'apprenant ; jamais versé en argent (règle 3.3). */
-    private Mono<Void> crediter(Commande commande, Paiement confirme, Instant maintenant) {
-        if (confirme.montant() <= 0) {
-            return Mono.empty();
+    // ------------------------------------------------------------------ vérification avant libération
+
+    /**
+     * Juste avant de libérer : l'acheteur possède-t-il déjà ces unités par un autre achat, et le cours
+     * est-il toujours disponible ? La DÉCISION (libérer ou rembourser) est enregistrée avant tout
+     * appel au Kernel. Le verrou de l'acheteur sérialise ses vérifications : de deux séquestres en
+     * doublon, le second voit le premier en libération et est remboursé. Vide si une autre voie a déjà
+     * décidé : c'est elle qui appelle le Kernel, jamais les deux.
+     */
+    Mono<Paiement> decider(Paiement tenu) {
+        Mono<Paiement> effet = Mono.defer(() -> commandes.verrouiller(tenu.acheteurId())
+                .then(commandes.trouver(tenu.commandeId()))
+                .flatMap(c -> Mono.zip(
+                        toutesDisponibles(c),
+                        commandes.achatsRetenus(c.acheteurId(), c.id()).any(c::recouvre)))
+                .flatMap(t -> {
+                    Paiement decision = !t.getT1() ? tenu.remboursement(Paiement.COURS_INDISPONIBLE)
+                            : t.getT2() ? tenu.remboursement(Paiement.DOUBLON)
+                            : tenu.liberation();
+                    return paiements.changerEtat(decision, EtatPaiement.TENU)
+                            .flatMap(ok -> ok ? Mono.just(decision) : Mono.<Paiement>empty());
+                }));
+        return transaction.transactional(effet);
+    }
+
+    /**
+     * {@code release} accepté : LIBERE, facture émise (cahier v2, CU28 et CU10 : la facture suit la
+     * libération) et {@code vente.sequestre.libere}, une seule fois. Un remboursement n'étant possible
+     * qu'avant la libération, une commande remboursée n'a jamais de facture : rien à annuler.
+     */
+    Mono<Paiement> constaterLiberation(Paiement enLiberation) {
+        Mono<Paiement> effet = Mono.defer(() -> {
+            Instant maintenant = horloge.maintenant();
+            Paiement libere = enLiberation.libere(maintenant);
+            return paiements.changerEtat(libere, EtatPaiement.LIBERATION)
+                    .flatMap(ok -> ok
+                            ? commandes.trouver(libere.commandeId())
+                                    .flatMap(c -> emettreFacture(c, maintenant))
+                                    .then(evenements.publier(EvenementAPublier.de(EvenementsVente.SEQUESTRE_LIBERE,
+                                            EvenementsVente.cleSequestreLibere(libere.sequestreId()), null,
+                                            SequestreLibere.de(libere))))
+                                    .thenReturn(libere)
+                            : paiements.trouver(enLiberation.id()));
+        });
+        return transaction.transactional(effet);
+    }
+
+    /**
+     * {@code refund} accepté : REMBOURSE, une seule fois. Commande payée : remboursée, puis
+     * {@code vente.paiement.rembourse} (M8 révoque le droit ACHAT). Séquestre rendu sans avoir été
+     * tenu (parts discordantes) : la commande redevient payable, aucun événement (aucun droit créé).
+     */
+    Mono<Paiement> constaterRemboursement(Paiement enRemboursement) {
+        Mono<Paiement> effet = Mono.defer(() -> {
+            Instant maintenant = horloge.maintenant();
+            Paiement rembourse = enRemboursement.rembourse(maintenant);
+            return paiements.changerEtat(rembourse, EtatPaiement.REMBOURSEMENT)
+                    .flatMap(ok -> ok
+                            ? commandes.trouver(rembourse.commandeId())
+                                    .flatMap(c -> apresRemboursement(c, rembourse, maintenant))
+                                    .thenReturn(rembourse)
+                            : paiements.trouver(enRemboursement.id()));
+        });
+        return transaction.transactional(effet);
+    }
+
+    private Mono<Void> apresRemboursement(Commande commande, Paiement rembourse, Instant maintenant) {
+        if (commande.etat() == EtatCommande.PAYEE) {
+            return commandes.changerEtat(commande.remboursee(maintenant), EtatCommande.PAYEE)
+                    .then(evenements.publier(EvenementAPublier.de(EvenementsVente.PAIEMENT_REMBOURSE,
+                            EvenementsVente.clePaiementRembourse(rembourse.id()), null,
+                            PaiementRembourse.de(rembourse))))
+                    .then();
         }
-        MouvementAvoir credit = MouvementAvoir.debitNonHonore(commande.acheteurId(), confirme.montant(), commande.id(),
-                confirme.id(), maintenant);
-        return avoirs.enregistrer(credit)
-                .flatMap(nouveau -> nouveau
-                        ? evenements.publier(EvenementAPublier.de(EvenementsVente.PAIEMENT_CONVERTI_EN_AVOIR,
-                                EvenementsVente.clePaiementAvoir(confirme.id()), null,
-                                new PaiementConvertiEnAvoir(confirme.id(), commande.id(), commande.acheteurId(),
-                                        confirme.montant(), maintenant))).then()
-                        : Mono.<Void>empty());
-    }
-
-    /** Libère les unités réservées et rend l'avoir que la commande retenait. */
-    private Mono<Void> liberer(Commande commande, Instant maintenant) {
-        Mono<Void> unites = commandes.liberer(commande.id());
-        if (commande.avoirUtilise() <= 0) {
-            return unites;
+        if (commande.etat() == EtatCommande.PAIEMENT_EN_COURS) {
+            return commandes.changerEtat(commande.redevientPayable(), EtatCommande.PAIEMENT_EN_COURS).then();
         }
-        return unites.then(avoirs.enregistrer(MouvementAvoir.commande(commande.acheteurId(), commande.avoirUtilise(),
-                commande.id(), MotifAvoir.RESTITUTION, maintenant))).then();
+        return Mono.empty();
     }
 
-    /** Commande expirée finalement honorée : l'avoir qu'elle utilisait (rendu à l'expiration) est repris. */
-    private Mono<Void> reprendreAvoir(Commande commande, Instant maintenant) {
-        if (commande.avoirUtilise() <= 0) {
-            return Mono.empty();
-        }
-        return avoirs.enregistrer(MouvementAvoir.commande(commande.acheteurId(), commande.avoirUtilise(), commande.id(),
-                MotifAvoir.REPRISE, maintenant)).then();
+    // ------------------------------------------------------------------ expiration
+
+    /** 24 heures sans paiement : la commande expire et ses cours sont libérés. */
+    Mono<Void> expirer(Commande commande) {
+        Mono<Void> effet = Mono.defer(() -> commandes.changerEtat(commande.expiree(), EtatCommande.EN_ATTENTE)
+                .flatMap(ok -> ok ? commandes.liberer(commande.id()) : Mono.<Void>empty()));
+        return transaction.transactional(effet);
     }
 
-    private Mono<Boolean> avoirReconstituable(Commande commande) {
-        if (commande.avoirUtilise() <= 0) {
-            return Mono.just(true);
-        }
-        return avoirs.verrouiller(commande.acheteurId())
-                .then(avoirs.solde(commande.acheteurId()))
-                .map(solde -> solde >= commande.avoirUtilise());
-    }
+    // ------------------------------------------------------------------ outils
 
-    /** Un autre achat a-t-il été payé, depuis le devis, sur un cours de la commande ? */
-    private Mono<Boolean> droitsModifies(Commande commande) {
-        return Flux.fromIterable(commande.lignes())
-                .filter(l -> l.empreinteDroits() != null)
-                .concatMap(l -> commandes.situation(commande.acheteurId(), l.coursId())
-                        .map(s -> !s.empreinte().equals(l.empreinteDroits())))
-                .any(Boolean::booleanValue);
-    }
-
-    private Mono<Boolean> toutesPubliees(Commande commande) {
+    private Mono<Boolean> toutesDisponibles(Commande commande) {
         return Flux.fromIterable(commande.cours())
                 .concatMap(coursId -> catalogue.cours(coursId).map(CoursVendable::publie).defaultIfEmpty(false))
                 .all(Boolean::booleanValue);
     }
 
-    private Mono<Boolean> emettreFacture(Commande payee, Paiement confirme, Instant maintenant) {
+    private Mono<Boolean> emettreFacture(Commande payee, Instant maintenant) {
         int annee = maintenant.atZone(DOUALA).getYear();
         return factures.prochainNumero()
-                .map(n -> Facture.pour(payee, confirme, Facture.numero(annee, n), maintenant))
+                .map(n -> Facture.pour(payee, Facture.numero(annee, n), maintenant))
                 .flatMap(factures::inserer);
     }
 }

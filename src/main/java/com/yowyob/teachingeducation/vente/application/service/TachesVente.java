@@ -10,8 +10,9 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 /**
- * Tâches planifiées du module vente : rapprochement des paiements en cours (toutes les 15 minutes,
- * CU10 5b) et expiration des commandes non payées sous 24 heures (CU10 5e, RNF-03).
+ * Tâches planifiées du module vente : rattrapage des paiements par séquestre restés en suspens
+ * (toutes les 2 minutes ; docs/kernel/sequestre.md, « Double paiement ») et expiration des commandes
+ * non payées sous 24 heures (RNF-03). Chaque passage traite un lot limité (convention M1).
  */
 @Component
 @EnableScheduling
@@ -26,16 +27,16 @@ class TachesVente {
         this.traitements = traitements;
     }
 
-    @Scheduled(fixedDelayString = "${teaching.vente.rapprochement:PT15M}", initialDelayString = "PT1M")
-    void rapprocher() {
-        traitements.rapprocher()
+    @Scheduled(fixedDelayString = "${teaching.vente.rattrapage:PT5M}", initialDelayString = "PT1M")
+    void rattraper() {
+        traitements.rattraper()
                 .doOnNext(n -> {
                     if (n > 0) {
-                        JOURNAL.info("{} paiement(s) rapproché(s).", n);
+                        JOURNAL.info("{} paiement(s) repris par le rattrapage.", n);
                     }
                 })
                 .onErrorResume(e -> {
-                    JOURNAL.warn("Rapprochement des paiements interrompu : {}", e.toString());
+                    JOURNAL.warn("Rattrapage des paiements interrompu : {}", e.toString());
                     return Mono.empty();
                 })
                 .block();

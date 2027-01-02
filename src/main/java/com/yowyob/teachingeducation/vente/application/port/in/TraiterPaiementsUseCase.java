@@ -8,8 +8,14 @@ import reactor.core.publisher.Mono;
  */
 public interface TraiterPaiementsUseCase {
 
-    /** Rapprochement : interroge le prestataire pour chaque paiement en cours (toutes les 15 min). */
-    Mono<Long> rapprocher();
+    /**
+     * Rattrapage, filet de sécurité (la relecture se fait d'abord tout de suite, dans la requête de
+     * l'acheteur, CU10 5a). Un paiement soumis depuis plus de 5 minutes est RELU au Kernel (GET du
+     * séquestre, jamais de nouvelle demande de paiement) jusqu'à l'expiration de sa commande (tenu :
+     * confirmation ; aucun séquestre : la commande redevient payable) ; un séquestre tenu, en
+     * libération ou en remboursement est mené à son terme.
+     */
+    Mono<Long> rattraper();
 
     /** Expire les commandes en attente depuis plus de 24 heures (RNF-03). */
     Mono<Long> expirerCommandes();

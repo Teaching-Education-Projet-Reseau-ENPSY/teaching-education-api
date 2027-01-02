@@ -3,7 +3,6 @@ package com.yowyob.teachingeducation.vente.adapter.out.persistence;
 import com.yowyob.teachingeducation.vente.application.port.out.FactureRepositoryPort;
 import com.yowyob.teachingeducation.vente.domain.Facture;
 import com.yowyob.teachingeducation.vente.domain.LigneCommande;
-import com.yowyob.teachingeducation.vente.domain.Operateur;
 import io.r2dbc.spi.Readable;
 import java.util.List;
 import java.util.UUID;
@@ -50,7 +49,7 @@ class FactureRepositoryAdapter implements FactureRepositoryPort {
                         .bind("total", Colonnes.montant(f.montantTotal()))
                         .bind("avoir", Colonnes.montant(f.avoirUtilise()))
                         .bind("paye", Colonnes.montant(f.montantPaye()))
-                        .bind("operateur", f.operateur().name())
+                        .bind("operateur", f.moyen())
                         .bind("le", f.emiseLe())
                         .fetch().rowsUpdated())
                 .map(n -> n > 0);
@@ -72,6 +71,6 @@ class FactureRepositoryAdapter implements FactureRepositoryPort {
         return new Facture(l.get("id", UUID.class), l.get("numero", String.class), l.get("commande_id", UUID.class),
                 l.get("acheteur_id", String.class), List.of(lignes), Colonnes.montant(l, "montant_total"),
                 Colonnes.montant(l, "avoir_utilise"), Colonnes.montant(l, "montant_paye"),
-                Operateur.valueOf(l.get("operateur", String.class)), Colonnes.instant(l, "emise_le"));
+                l.get("operateur", String.class), Colonnes.instant(l, "emise_le"));
     }
 }

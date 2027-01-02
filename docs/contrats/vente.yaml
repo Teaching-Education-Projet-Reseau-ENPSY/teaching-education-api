@@ -1,12 +1,12 @@
 openapi: 3.0.3
 info:
   title: Module vente — offres, tarification dégressive, commandes et paiement
-  version: 1.0.0
+  version: 2.1.0
   description: |
     M7. CU35 « Fixer les prix de l'offre » (RF-VTE-01), CU28 « Acheter des unités », CU29
     « Proposer le cours complet », CU30 « Passer au cours complet » (RF-VTE-02, RF-VTE-03), CU10
-    « Payer par Mobile Money » (RF-VTE-04, RNF-03). Calculs : « Modèle mathématique de la
-    solution », chapitres 2 et 3.
+    « Payer » (RF-VTE-04, RNF-03) par le **séquestre du Kernel** (docs/kernel/sequestre.md, matrice
+    K27 à K32). Calculs : « Modèle mathématique de la solution », chapitres 2 et 3.
 
     **Place de marché publique.** Aucune route ne prend d'en-tête `X-Institution-Id`. Toutes les
     routes `/api/vente/**` exigent un jeton et agissent pour l'utilisateur connecté (`sub`) ;
@@ -16,54 +16,90 @@ info:
     **Montants.** Francs CFA (XAF), entiers. Les calculs sont exacts (aucune virgule flottante) ;
     l'arrondi porte sur la valeur d'un ensemble d'unités, jamais sur un achat isolé.
 
+    **Qui encaisse.** L'organisation Yowyob qui reçoit la part du vendeur n'est jamais choisie
+    librement : celle de l'institution du cours (lue chez M3), ou, pour un formateur indépendant,
+    celle du jeton de sa session, retenue à son premier prix (refusée si c'est l'organisation d'une
+    institution : 422 `ORGANISATION_D_INSTITUTION`). Sans portefeuille : 422
+    `VENDEUR_SANS_PORTEFEUILLE`, pas de prix, donc pas de vente. Le portefeuille est revérifié à chaque
+    paiement.
+
     **Parcours d'achat.**
     1. `POST /api/vente/devis` : le frontend envoie le panier (un article par cours : des unités,
        ou `coursComplet: true`). La réponse donne le prix dégressif de chaque ligne, garanti
        jusqu'à `prixGarantiJusqua` (15 minutes), et `proposerCoursComplet` quand le prix atteint
        90 % du complément (CU29) : le frontend propose alors de remplacer l'article par
-       `coursComplet: true` et redemande un devis.
+       `coursComplet: true` et redemande un devis. **Un panier ne porte que les cours d'un seul
+       vendeur** (422 `PANIER_PLUSIEURS_VENDEURS`) : chaque vendeur est payé par son propre
+       séquestre, avec son propre code.
     2. `POST /api/vente/commandes` avec le `devisId` : contrôle du prix garanti (409
        `PRIX_GARANTI_EXPIRE`) et des droits (409 `DROITS_MODIFIES` si un autre achat a eu lieu
-       depuis le devis), **une seule commande en attente par cours** (409 `COMMANDE_EN_COURS` :
-       sinon plusieurs commandes calculées sur les mêmes achats passés dépasseraient ensemble le
-       prix du cours complet), déduction de l'avoir.
-       Une sous-commande par vendeur. Si l'avoir couvre tout, la commande est **payée d'emblée**
-       (`etat: PAYEE`). Rejouer la validation du même devis renvoie la même commande (200).
-    3. `POST /api/vente/commandes/{id}/paiements` (MTN ou ORANGE, numéro) : demande de débit sur le
-       téléphone de l'apprenant. Rejouer avec le même numéro renvoie le paiement en cours (200), sans
-       second débit, même en double clic. Un autre numéro ou opérateur pendant un paiement en cours :
-       409 `PAIEMENT_DEJA_EN_COURS` (attendre son issue ou l'expiration de la commande).
-    4. Au retour de l'apprenant : `POST /api/vente/paiements/{id}/verification`. Sans nouvelle, le
-       paiement passe `INCONNU` et le serveur interroge le prestataire toutes les 15 minutes. Un débit
-       incohérent (montant, devise ou référence) passe `ANOMALIE` : aucun droit, sorti du
-       rapprochement, listé pour l'administrateur (`GET /api/vente/admin/paiements-en-anomalie`).
-    5. Paiement confirmé : commande `PAYEE`, facture émise, événement `vente.paiement.confirme`
-       (M8 crée les droits). Sans confirmation sous 24 heures, la commande expire.
+       depuis le devis), **une seule commande en cours par cours** (409 `COMMANDE_EN_COURS` : pas
+       de commande pour une unité déjà en cours de paiement ailleurs). Une commande gratuite
+       (passage au cours complet déjà payé, montant calculé par le serveur) est payée d'emblée, sans
+       séquestre ni code, avec une facture à 0 F. Rejouer la
+       validation du même devis renvoie la même commande (200).
+    3. `POST /api/vente/commandes/{id}/paiement/code` : portefeuille de l'acheteur, portefeuille du
+       vendeur, parts **figées** (`PLATFORM` = prix × commission de la plateforme arrondi à l'unité,
+       `MERCHANT` = le reste), puis Yowyob envoie un code à l'acheteur. La réponse donne le
+       `challengeToken`. Peut être rejouée tant que le code n'a pas été soumis.
+    4. `POST /api/vente/commandes/{id}/paiement` avec `challengeToken` et `code` : **une seule
+       tentative à la fois** (409 `PAIEMENT_DEJA_EN_COURS` en double clic), puis mise en séquestre
+       depuis le portefeuille Yowyob de l'acheteur. Jamais rejouée par le serveur : si la réponse de
+       Yowyob se perd, le séquestre est relu. Issues :
+       - séquestre tenu → `vente.paiement.confirme` (M8 crée le droit), vérification, puis
+         **libération immédiate** (`etat: LIBERE`, part du vendeur et commission versées,
+         facture émise, `vente.sequestre.libere`) ; si l'acheteur possédait déjà l'unité par un autre achat, ou si
+         le cours a été retiré, le séquestre est **remboursé en entier** (`etat: REMBOURSE`,
+         commande `REMBOURSEE`, `vente.paiement.rembourse`) ;
+       - 422 `CODE_REFUSE` ou `SOLDE_INSUFFISANT` (recharger le portefeuille par Mobile Money chez
+         Yowyob), 409 `PAIEMENT_NON_ABOUTI` : rien n'a été prélevé, la commande reste payable avec
+         un nouveau code ;
+       - 409 `PAIEMENT_A_VERIFIER` : Yowyob ne répond pas ou sa réponse est incertaine ; le paiement
+         reste en cours, ne pas payer une seconde fois : le serveur relit le séquestre et tranche en
+         quelques minutes (tâche de rattrapage). Une tentative n'est abandonnée que sur un refus
+         certain de Yowyob.
+       - séquestre dont le montant ou les parts ne correspondent pas : jamais tenu, remboursé en entier
+         (motif `PANNE`), la commande redevient payable.
+    5. Sans paiement sous 24 heures, la commande expire.
 
-    **Paiement définitif (règle 3.1).** Aucun remboursement. Un débit confirmé que la commande ne
-    peut plus honorer (expirée et unités acquises entre-temps, cours retiré, débit en double) est
-    porté à l'**avoir** de l'apprenant (`etat: COMPENSEE`), déduit de ses commandes suivantes,
-    jamais versé en argent (règle 3.3).
+    **Paiement définitif, sans avoir** (décisions des 25 et 27/12/2026). Seuls un doublon ou un
+    cours devenu indisponible avant la libération sont remboursés, en argent, dans le portefeuille
+    Yowyob de l'acheteur. L'avoir n'existe plus : `avoirUtilise` vaut toujours 0. Hors de ces deux
+    cas, un séquestre bloqué peut être remboursé par un administrateur avant sa libération
+    (motif `PANNE`, `POST /api/vente/admin/paiements/{paiementId}/rembourser`).
 
     **Mode de paiement obligatoire** : `VENTE_MODE_PAIEMENT` (SIMULE ou KERNEL) n'a pas de valeur par
-    défaut ; s'il manque, l'application refuse de démarrer.
+    défaut ; s'il manque, l'application refuse de démarrer. En KERNEL, sans portefeuille de la
+    plateforme, sans compte de service ou sans les noms d'état tenu, libéré et remboursé
+    (`VENTE_STATUTS_*`), la vente est désactivée : 503 `VENTE_DESACTIVEE`, aucun
+    séquestre n'est créé (on ne bloque jamais un argent qu'on ne pourrait pas libérer).
 
-    **Prestataire simulé** (`VENTE_MODE_PAIEMENT=SIMULE`, développement et jalon) : le
-    numéro choisit le scénario. `600000000` refus ; `600000001` aucune nouvelle (paiement inconnu) ;
-    `600000002` débit incohérent (anomalie, aucun droit) ; tout autre numéro valide : confirmé.
+    **États et erreurs du Kernel** : non donnés par la spécification. Les noms reconnus se configurent ;
+    un état non reconnu n'est ni libéré, ni remboursé, ni abandonné (le paiement reste en cours, relu
+    plus tard) ; une erreur non reconnue donne 422 `PAIEMENT_REFUSE` (rien prélevé).
+
+    **Kernel simulé** (`VENTE_MODE_PAIEMENT=SIMULE`, développement et jalon), même format que le
+    séquestre : tout code convient, sauf `000000` (code refusé), `111111` (solde insuffisant),
+    `222222` (séquestre créé mais réponse perdue : relu) et `333333` (panne avant la création :
+    409 `PAIEMENT_A_VERIFIER`, puis abandon par la tâche de rattrapage, aucun séquestre trouvé).
+    Seul le Kernel simulé renseigne `apercuCode` ; en mode KERNEL il est toujours nul.
+    L'organisation `sans-portefeuille` n'a pas de portefeuille.
 
     **Événements publiés** (docs/evenements.md) :
 
     | Type | Abonnés | Clé d'idempotence | Charge |
     |---|---|---|---|
-    | `vente.paiement.confirme` | M8 (droits, registre), M9 (notification, facture) | `paiement-confirme:<paiementId>` | paiementId, commandeId, acheteurId, montantXaf, avoirUtiliseXaf, montantTotalXaf, operateur, confirmeLe, sousCommandes[vendeurId, montantXaf, unites[], lignes[coursId, uniteIds[], coursComplet, montantXaf]] |
-    | `vente.paiement.converti_en_avoir` | M8 (écriture AVOIR) | `paiement-avoir:<paiementId>` | paiementId, commandeId, acheteurId, montantXaf, convertiLe |
+    | `vente.paiement.confirme` | M8 (droits), M9 (notification) | `paiement-confirme:<paiementId>` | paiementId, commandeId, acheteurId, montantXaf, avoirUtiliseXaf (0), montantTotalXaf, operateur (`PORTEFEUILLE`), confirmeLe, sequestreId, sousCommandes[vendeurId, montantXaf, unites[], lignes[coursId, uniteIds[], coursComplet, montantXaf]] |
+    | `vente.sequestre.libere` | M8 (registre) | `sequestre-libere:<sequestreId>` | sequestreId, paiementId, commandeId, vendeurId (organisation Yowyob), acheteurId, montantXaf, partVendeurXaf, partPlateformeXaf, libereLe |
+    | `vente.paiement.rembourse` | M8 (révocation, registre) | `paiement-rembourse:<paiementId>` | paiementId, commandeId, acheteurId, sequestreId, montantXaf, avoirRestitueXaf (0), motif (`DOUBLON`, `COURS_INDISPONIBLE` ou `PANNE`), rembourseLe |
+
+    `vente.paiement.converti_en_avoir` n'est plus publié depuis l'abandon de l'avoir.
 
     **Événements reçus** : `catalogue.cours.publie` (coursId, version, vendeurId, unites[]) et
     `catalogue.cours.retire` (coursId, version) de M6 — un retrait reçu avant la publication de la
     même version l'emporte ; `comptes.compte.supprime` de M2 : dès qu'aucun paiement n'est en
     cours, l'identifiant de l'acheteur est remplacé par un alias anonyme dans les commandes,
-    paiements, factures et avoirs (conservés : obligation comptable) ; numéros, devis et
+    paiements et factures (conservés : obligation comptable) ; portefeuille de l'acheteur, devis et
     réservations sont effacés. Tant qu'un paiement est en cours, l'événement est représenté plus
     tard.
 
@@ -72,7 +108,8 @@ info:
     prévoir avec M9.
 
     **Paramètres à valider** (modèle mathématique, § 8.1) : seuil de proposition 90 %, garantie
-    15 minutes, expiration 24 heures, usage de l'avoir sur tout cours.
+    15 minutes, expiration 24 heures. À relever au premier essai réel avec Yowyob : valeurs de
+    `status` d'un séquestre, codes d'erreur d'un code refusé et d'un solde insuffisant.
 security:
   - jeton-kernel: []
 paths:
@@ -125,6 +162,8 @@ paths:
               schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
         '422':
           description: |
+            Encaissement impossible : VENDEUR_SANS_PORTEFEUILLE, ORGANISATION_D_INSTITUTION (session sur
+            l'organisation d'une institution pour un cours personnel), ORGANISATION_ABSENTE.
             Offre refusée : PRIX_COMPLET_TROP_BAS, PRIX_COMPLET_TROP_HAUT,
             UNITE_PLUS_CHERE_QUE_LE_COURS, OFFRE_GRATUITE, UNITE_EN_DOUBLE, UNITES_DU_COURS,
             PRIX_TROP_ELEVE, APERCU_HORS_COURS
@@ -190,7 +229,7 @@ paths:
                 devisId: { type: string, format: uuid }
       responses:
         '201':
-          description: Commande créée (EN_ATTENTE, ou PAYEE si l'avoir couvre tout)
+          description: Commande créée (EN_ATTENTE, ou PAYEE si elle est gratuite)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CommandeReponse' }
@@ -208,7 +247,7 @@ paths:
             application/json:
               schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
         '422':
-          description: COURS_NON_DISPONIBLE
+          description: COURS_NON_DISPONIBLE, PANIER_PLUSIEURS_VENDEURS
           content:
             application/json:
               schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
@@ -239,29 +278,64 @@ paths:
         '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
         '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
 
-  /api/vente/commandes/{commandeId}/paiements:
+  /api/vente/commandes/{commandeId}/paiement/code:
     parameters:
       - $ref: '#/components/parameters/CommandeId'
     post:
-      summary: Payer la commande par Mobile Money (CU10 étapes 1 à 3)
+      summary: Étape 1 — préparer le paiement (parts figées) et faire envoyer le code à l'acheteur
+      description: |
+        Avec le jeton de l'acheteur : `GET /api/payments/wallets/mine`, portefeuille de
+        l'organisation du vendeur, puis `POST /api/payments/escrows/challenge`. Peut être rejouée
+        tant que le code n'a pas été soumis (un nouveau code est alors envoyé).
+      responses:
+        '200':
+          description: Code envoyé à l'acheteur
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CodeReponse' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+        '409':
+          description: COMMANDE_NON_PAYABLE (expirée, payée, en cours de paiement), PAIEMENT_DEJA_EN_COURS, KERNEL_INDISPONIBLE
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+        '503':
+          description: VENTE_DESACTIVEE (portefeuille de la plateforme ou compte de service absent)
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+        '422':
+          description: PORTEFEUILLE_ABSENT (acheteur), VENDEUR_SANS_PORTEFEUILLE, PANIER_PLUSIEURS_VENDEURS, SOLDE_INSUFFISANT, PAIEMENT_REFUSE
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+
+  /api/vente/commandes/{commandeId}/paiement:
+    parameters:
+      - $ref: '#/components/parameters/CommandeId'
+    post:
+      summary: Étape 2 — payer avec le code reçu (mise en séquestre, puis libération immédiate)
+      description: |
+        Une seule tentative à la fois par commande. `POST /api/payments/escrows` avec le jeton de
+        l'acheteur, `subjectType: TE_COMMANDE`, `subjectId` = la commande, les parts figées à
+        l'étape 1, le `challengeToken` et le code. Jamais rejoué par le serveur : réponse perdue →
+        relecture `GET /api/payments/escrows?subjectType=TE_COMMANDE&subjectId=…`.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/PayerRequete' }
       responses:
-        '201':
-          description: Paiement initié ; l'apprenant valide sur son téléphone
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/PaiementReponse' }
         '200':
-          description: Un paiement de cette commande est déjà en cours ; il est renvoyé
+          description: |
+            Séquestre tenu : `etat` LIBERE (cas normal), LIBERATION (libération en cours, le serveur
+            termine), ou REMBOURSE (doublon, cours indisponible)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PaiementReponse' }
         '400':
-          description: PAIEMENT_INVALIDE (numéro, opérateur), REQUETE_INVALIDE
+          description: CODE_REQUIS
           content:
             application/json:
               schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
@@ -269,16 +343,33 @@ paths:
         '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
         '409':
           description: |
-            COMMANDE_NON_PAYABLE (expirée, échouée, déjà réglée) ; PAIEMENT_DEJA_EN_COURS (un paiement
-            de la commande est en cours avec un autre numéro ou opérateur)
+            PAIEMENT_DEJA_EN_COURS (double clic) ; COMMANDE_NON_PAYABLE ; CODE_NON_DEMANDE (demander
+            d'abord le code) ; PAIEMENT_NON_ABOUTI (rien prélevé, réessayer avec un nouveau code) ;
+            PAIEMENT_A_VERIFIER (Yowyob ne répond pas : ne pas repayer, le serveur tranche en
+            quelques minutes) ; KERNEL_INDISPONIBLE (relecture impossible avant l'envoi : rien envoyé)
           content:
             application/json:
               schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
-        '502':
-          description: Le prestataire de paiement (Kernel) est injoignable ; rejouer la demande
+        '503':
+          description: VENTE_DESACTIVEE
           content:
             application/json:
               schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+        '422':
+          description: CODE_REFUSE, SOLDE_INSUFFISANT (recharger le portefeuille, puis nouveau code), PAIEMENT_REFUSE (refus non reconnu)
+          content:
+            application/json:
+              schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
+    get:
+      summary: Paiement d'une de mes commandes
+      responses:
+        '200':
+          description: Paiement
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaiementReponse' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
 
   /api/vente/paiements/{paiementId}:
     parameters:
@@ -294,31 +385,15 @@ paths:
         '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
         '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
 
-  /api/vente/paiements/{paiementId}/verification:
-    parameters:
-      - $ref: '#/components/parameters/PaiementId'
-    post:
-      summary: Au retour de l'apprenant, interroger le prestataire et appliquer le résultat (CU10 étape 6)
-      description: |
-        Idempotent : une confirmation déjà appliquée n'a pas de second effet. Si le prestataire ne
-        répond pas, l'état connu est renvoyé ; le rapprochement réessaiera.
-      responses:
-        '200':
-          description: État après vérification
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/PaiementReponse' }
-        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
-        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
-
-  /api/vente/admin/paiements-en-anomalie:
+  /api/vente/admin/paiements:
     get:
-      summary: Paiements en anomalie, à examiner — administrateur de la plateforme
-      description: |
-        Débit rapporté par le prestataire dont le montant, la devise ou la référence ne concordent
-        pas (CU10, 5d). Aucun droit n'a été accordé ; le paiement n'est plus rapproché
-        automatiquement.
+      summary: Paiements dans un état donné — administrateur de la plateforme
+      description: Par exemple TENU ou LIBERATION restés bloqués (compte de service manquant, Kernel en panne).
       parameters:
+        - name: etat
+          in: query
+          required: true
+          schema: { type: string, enum: [PREPARE, EN_COURS, TENU, LIBERATION, LIBERE, REMBOURSEMENT, REMBOURSE, ABANDONNE] }
         - $ref: 'exemple.yaml#/components/parameters/Page'
         - $ref: 'exemple.yaml#/components/parameters/Taille'
       responses:
@@ -337,11 +412,52 @@ paths:
         '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
         '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
 
+  /api/vente/admin/paiements/{paiementId}/rembourser:
+    parameters:
+      - name: paiementId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Rembourser un séquestre bloqué, avant libération seulement — administrateur de la plateforme
+      description: |
+        Motif `PANNE`. Paiement `TENU` : remboursé. Paiement `LIBERATION` : seulement si le Kernel dit
+        le séquestre encore tenu (le `release` n'a pas abouti). Paiement `REMBOURSEMENT` : l'ordre est
+        repris, après relecture du séquestre. Remboursement accepté : `etat: REMBOURSE`, commande
+        `REMBOURSEE` si elle était payée, `vente.paiement.rembourse`. Kernel sans réponse :
+        `etat: REMBOURSEMENT`, la tâche de rattrapage termine.
+      responses:
+        '200':
+          description: Paiement après l'ordre
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaiementReponse' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '403': { $ref: 'exemple.yaml#/components/responses/AccesRefuse' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+        '409':
+          description: PAIEMENT_NON_REMBOURSABLE (libéré, remboursé, abandonné, ou séquestre plus tenu), PAIEMENT_MODIFIE
+
+  /api/vente/vendeur:
+    get:
+      summary: Organisation retenue pour encaisser mes ventes de formateur indépendant (lecture seule)
+      responses:
+        '200':
+          description: Organisation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CompteVendeurReponse' }
+        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
+        '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
+
   /api/vente/commandes/{commandeId}/facture:
     parameters:
       - $ref: '#/components/parameters/CommandeId'
     get:
       summary: Facture d'une de mes commandes payées
+      description: |
+        Émise à la libération du séquestre (cahier v2, CU28 et CU10), jamais modifiée ni supprimée. Une
+        commande remboursée (avant libération) n'en a pas.
       responses:
         '200':
           description: Facture
@@ -351,7 +467,7 @@ paths:
         '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
         '404': { $ref: 'exemple.yaml#/components/responses/Introuvable' }
         '422':
-          description: FACTURE_INDISPONIBLE (commande non payée)
+          description: FACTURE_INDISPONIBLE (commande non payée, versement au vendeur en cours, ou commande remboursée)
           content:
             application/json:
               schema: { $ref: 'exemple.yaml#/components/schemas/ErreurApi' }
@@ -367,20 +483,6 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SituationReponse' }
-        '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
-
-  /api/vente/avoir:
-    get:
-      summary: Solde de mon avoir (règle 3.3), déduit automatiquement de ma prochaine commande
-      responses:
-        '200':
-          description: Solde
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  solde: { type: integer, format: int64, example: 0 }
         '401': { $ref: 'exemple.yaml#/components/responses/NonAuthentifie' }
 
 components:
@@ -519,9 +621,12 @@ components:
       properties:
         id: { type: string, format: uuid }
         devisId: { type: string, format: uuid }
-        etat: { type: string, enum: [EN_ATTENTE, PAYEE, ECHOUEE, EXPIREE, COMPENSEE] }
+        etat:
+          type: string
+          enum: [EN_ATTENTE, PAIEMENT_EN_COURS, PAYEE, EXPIREE, REMBOURSEE, ECHOUEE, COMPENSEE]
+          description: ECHOUEE et COMPENSEE ne concernent que les commandes de l'ancien paiement Mobile Money
         montantTotal: { $ref: '#/components/schemas/Montant' }
-        avoirUtilise: { $ref: '#/components/schemas/Montant' }
+        avoirUtilise: { $ref: '#/components/schemas/Montant', description: Toujours 0 (plus d'avoir) }
         montantAPayer: { $ref: '#/components/schemas/Montant' }
         devise: { type: string, example: XAF }
         sousCommandes:
@@ -545,26 +650,54 @@ components:
         pages: { type: integer }
     PayerRequete:
       type: object
-      required: [operateur, numero]
+      required: [challengeToken, code]
       properties:
-        operateur: { type: string, enum: [MTN, ORANGE] }
-        numero: { type: string, example: '677123456', description: 9 chiffres commençant par 6 (237 accepté) }
+        challengeToken: { type: string, description: Reçu à l'étape 1 }
+        code: { type: string, example: '482913', description: Code reçu de Yowyob }
+    CodeReponse:
+      type: object
+      properties:
+        paiementId: { type: string, format: uuid }
+        commandeId: { type: string, format: uuid }
+        montant: { $ref: '#/components/schemas/Montant' }
+        partVendeur: { $ref: '#/components/schemas/Montant' }
+        partPlateforme: { $ref: '#/components/schemas/Montant' }
+        devise: { type: string, example: XAF }
+        challengeToken: { type: string }
+        expireDansSec: { type: integer, format: int64, nullable: true }
+        apercuCode:
+          type: string
+          nullable: true
+          description: Indice du Kernel simulé seulement ; toujours nul en mode KERNEL (le code n'arrive que par Yowyob)
     PaiementReponse:
       type: object
       properties:
         id: { type: string, format: uuid }
         commandeId: { type: string, format: uuid }
-        etat: { type: string, enum: [INITIE, INCONNU, CONFIRME, ECHOUE, ANOMALIE] }
-        operateur: { type: string, enum: [MTN, ORANGE, AVOIR] }
-        numeroMasque: { type: string, example: '6•••••456', nullable: true }
+        etat: { type: string, enum: [PREPARE, EN_COURS, TENU, LIBERATION, LIBERE, REMBOURSEMENT, REMBOURSE, ABANDONNE] }
         montant: { $ref: '#/components/schemas/Montant' }
+        partVendeur: { $ref: '#/components/schemas/Montant' }
+        partPlateforme: { $ref: '#/components/schemas/Montant' }
         devise: { type: string, example: XAF }
+        sequestreId: { type: string, nullable: true }
+        motif:
+          type: string
+          nullable: true
+          description: CODE_REFUSE, SOLDE_INSUFFISANT, REFUSE, AUCUN_SEQUESTRE (tentative abandonnée) ; DOUBLON, COURS_INDISPONIBLE, PANNE (remboursement ; PANNE = parts discordantes, séquestre trouvé après abandon, ou décision d'un administrateur)
         creeLe: { type: string, format: date-time }
-        confirmeLe: { type: string, format: date-time, nullable: true }
+        tenuLe: { type: string, format: date-time, nullable: true }
+        libereLe: { type: string, format: date-time, nullable: true }
+        rembourseLe: { type: string, format: date-time, nullable: true }
         etatCommande:
           type: string
           nullable: true
-          enum: [EN_ATTENTE, PAYEE, ECHOUEE, EXPIREE, COMPENSEE]
+          enum: [EN_ATTENTE, PAIEMENT_EN_COURS, PAYEE, EXPIREE, REMBOURSEE, ECHOUEE, COMPENSEE]
+    CompteVendeurReponse:
+      type: object
+      properties:
+        organisationId: { type: string }
+        portefeuilleId: { type: string }
+        verifieLe: { type: string, format: date-time }
     FactureReponse:
       type: object
       properties:
@@ -576,7 +709,7 @@ components:
         avoirUtilise: { $ref: '#/components/schemas/Montant' }
         montantPaye: { $ref: '#/components/schemas/Montant' }
         devise: { type: string, example: XAF }
-        operateur: { type: string, enum: [MTN, ORANGE, AVOIR] }
+        operateur: { type: string, enum: [PORTEFEUILLE, MTN, ORANGE, AVOIR], description: PORTEFEUILLE depuis le séquestre }
         emiseLe: { type: string, format: date-time }
     SituationReponse:
       type: object

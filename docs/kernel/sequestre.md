@@ -100,3 +100,29 @@ n'est plus publié ; le code d'avoir de M8 reste en place sans être appelé.
 4. Un second `POST /api/payments/escrows` avec les mêmes `subjectType` et `subjectId` est-il refusé ? Quelles
    sont les valeurs possibles de `status` ? (La lecture par `subjectType`/`subjectId` ne renvoie qu'un
    séquestre, ce qui le laisse penser ; nos protections ne dépendent pas de la réponse.)
+
+## Implémentation (M7, module `vente`)
+
+- Routes : `POST /api/vente/commandes/{id}/paiement/code` (étapes 1 à 3), puis
+  `POST /api/vente/commandes/{id}/paiement` avec `challengeToken` et `code` (étapes 4 à 6). Contrat :
+  `docs/contrats/vente.yaml`.
+- **Un seul vendeur par panier** (422 `PANIER_PLUSIEURS_VENDEURS`) : un séquestre par vendeur demande
+  un code par séquestre ; plutôt que de faire saisir plusieurs codes, une commande porte un vendeur.
+- Commission : paramètre commercial de la plateforme (`LireParametresCommerciauxUseCase`, M9).
+- Qui encaisse : l'organisation Kernel de l'institution du cours (port de M3, en attente), ou, pour un
+  formateur indépendant, l'organisation de sa session retenue à son premier prix ; jamais choisie
+  librement. Sans portefeuille, pas de prix.
+- Sans portefeuille de la plateforme, compte de service ou noms d'état tenu / libéré / remboursé
+  (`VENTE_STATUTS_*`) : vente désactivée (503 `VENTE_DESACTIVEE`).
+- États et `errorCode` non supposés : configurables, un état non reconnu n'est jamais décidé.
+- Abandon d'une tentative seulement sur un refus CERTAIN du Kernel (4xx sauf 408, 409, 429). Erreur
+  incertaine sans séquestre relu : le paiement reste en cours (409 `PAIEMENT_A_VERIFIER`).
+- Tâche de rattrapage toutes les 5 minutes (`teaching.vente.rattrapage`) : un paiement soumis sans
+  issue depuis plus de 2 minutes (`teaching.vente.delai-rattrapage`) est considéré comme inconnu et
+  relu au Kernel, même si la commande a expiré. Libérations et remboursements décidés : le séquestre
+  est relu avant tout envoi (déjà fait : constaté ; encore tenu : envoyé ; autre état : rien, alerte).
+- Séquestre relu dont le montant ou les parts diffèrent du paiement : jamais tenu, remboursé (motif
+  `PANNE`), alerte. Un administrateur peut rembourser un séquestre bloqué avant sa libération :
+  `POST /api/vente/admin/paiements/{id}/rembourser` (motif `PANNE`).
+- Développement : `VENTE_MODE_PAIEMENT=SIMULE`, séquestre simulé au même format.
+

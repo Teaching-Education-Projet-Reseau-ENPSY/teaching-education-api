@@ -10,17 +10,23 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
-/** CU35 : le vendeur fixe les prix ; lecture publique de l'offre pour la fiche du cours. */
+/**
+ * CU35 : le vendeur fixe les prix ; lecture publique de l'offre pour la fiche du cours. Un prix n'est
+ * fixé que si l'organisation qui encaisse le cours a un portefeuille Yowyob (séquestre).
+ */
 @Service
 public class OffreService implements GererOffreUseCase {
 
     private final ContexteRequete contexte;
     private final CatalogueVenteRepositoryPort catalogue;
+    private final VendeurService vendeurs;
     private final HorlogeVente horloge;
 
-    public OffreService(ContexteRequete contexte, CatalogueVenteRepositoryPort catalogue, HorlogeVente horloge) {
+    public OffreService(ContexteRequete contexte, CatalogueVenteRepositoryPort catalogue, VendeurService vendeurs,
+            HorlogeVente horloge) {
         this.contexte = contexte;
         this.catalogue = catalogue;
+        this.vendeurs = vendeurs;
         this.horloge = horloge;
     }
 
@@ -33,7 +39,9 @@ public class OffreService implements GererOffreUseCase {
                             if (!cours.estVenduPar(moi.id())) {
                                 return Mono.error(new Erreurs.AccesRefuse("Seul le vendeur du cours fixe ses prix."));
                             }
-                            return catalogue.offre(coursId).map(Optional::of).defaultIfEmpty(Optional.empty())
+                            // Sans portefeuille, aucune vente ne pourrait lui verser sa part (séquestre).
+                            return vendeurs.verifierAvantPrix(moi, cours)
+                                    .then(catalogue.offre(coursId)).map(Optional::of).defaultIfEmpty(Optional.empty())
                                     .map(precedente -> OffreVendeur.fixer(cours, precedente.orElse(null),
                                             commande.unites(), commande.prixComplet(), commande.modeVente(),
                                             commande.apercus(), horloge.maintenant()))
